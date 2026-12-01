@@ -8,6 +8,7 @@ import { ToolPopover, ToolPopoverClose } from '../ui/WorkbenchUI'
 import type { CellTarget } from './viewTypes'
 import { ContactEditor, useStateCatalog, stateLabel } from './Contacts'
 import { FollowupCustomerPicker } from './Timeline'
+import { CompanyOrders } from './Orders'
 
 function revision(record: Contact) {
   return { id: record.id, revision: record.record_revision, epoch: record.data_epoch }
@@ -16,8 +17,8 @@ function revision(record: Contact) {
 const companyKey = (value: string) => value.replace(/[A-Z]/g, char => char.toLowerCase())
 const companyTarget = ({ id, revision, epoch }: CompanyProfile): CellTarget => ({ id, revision, epoch })
 
-export function CompanyContacts({ id, back, open, history }: {
-  id: string; back: () => void; open: (id: string) => void; history: (id: string) => void
+export function CompanyContacts({ id, back, open, history, openOrders }: {
+  id: string; back: () => void; open: (id: string) => void; history: (id: string) => void; openOrders: (id: string) => void
 }) {
   const [offset, setOffset] = useState(0)
   const [candidate, setCandidate] = useState('')
@@ -188,6 +189,7 @@ export function CompanyContacts({ id, back, open, history }: {
           </div>
         </section>
     </div>
+    <CompanyOrders anchor={id} open={openOrders} />
   </section>
 }
 

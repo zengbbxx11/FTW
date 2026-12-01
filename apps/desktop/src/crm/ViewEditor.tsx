@@ -36,7 +36,7 @@ export function ViewEditor({ value, change, save, cancel, pending, available, ca
         <Field label="国家 / 地区"><input value={q.country} onChange={event => configure({ query: { ...q, country: event.target.value } })} /></Field>
         <Field label="客户范围"><Select value={q.quick_view} onChange={event => configure({ query: { ...q, quick_view: event.target.value as typeof q.quick_view } })}>
           <option value="">全部</option><option value="worklist">客户工作清单</option><option value="priority">重点客户</option><option value="sample">样品客户</option><option value="in_progress">跟进中</option></Select></Field>
-        <Field label="客户阶段"><Select value={q.stage} onChange={event => configure({ query: { ...q, stage: event.target.value } })}>
+        <Field label="客户阶段"><Select statusField="stage" value={q.stage} onChange={event => configure({ query: { ...q, stage: event.target.value } })}>
           <option value="">全部阶段</option>{Object.entries(stages).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</Select></Field>
         <Field label="客户等级"><input value={q.level} onChange={event => configure({ query: { ...q, level: event.target.value } })} /></Field>
         <Field label="客户类型"><input value={q.customer_type} onChange={event => configure({ query: { ...q, customer_type: event.target.value } })} /></Field>

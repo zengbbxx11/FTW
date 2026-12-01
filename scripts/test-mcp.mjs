@@ -60,7 +60,7 @@ async function exercise(protocol, token) {
       'list_email_templates', 'list_inbox', 'list_lead_candidates', 'list_lead_evidence', 'query_customers', 'read_inbox_body', 'render_email_template', 'request_email_approval', 'send_approved_email', 'send_authorized_email', 'set_customer_field_values',
       'suggest_customer_detail', 'sync_mailbox', 'update_customer',
       'archive_customer_view', 'edit_customer_activity', 'edit_email_draft', 'get_customer_change_history', 'get_mail_task', 'list_customer_documents', 'query_customer_view', 'read_customer_document', 'save_customer_view', 'upload_customer_document',
-      'list_sample_records', 'save_customer_field_definition',
+      'list_sample_records', 'list_customer_orders', 'manage_customer_order', 'save_customer_field_definition',
       'list_customer_duplicates', 'merge_customers', 'set_customer_archived', 'list_company_directory', 'update_agent_run_review',
       'classify_inbox_messages', 'delete_customer_view', 'get_customer_development_overview', 'get_customer_document_mail_asset',
       'import_customer_csv', 'export_customer_csv',
@@ -97,7 +97,7 @@ async function exercise(protocol, token) {
       return JSON.parse(response.result.content[0].text)
     }
     const context = await call('get_workbench_context')
-    assert.equal(context.schema_version, 30)
+    assert.equal(context.schema_version, 31)
     assert.equal(context.agent.id, 'local-mcp')
     assert.deepEqual(context.sender_accounts, [])
     const full = await call('get_workbench_definitions', { kind: 'states' })
@@ -265,7 +265,7 @@ try {
     }
     throw new Error('Core did not start for the isolated MCP fixture')
   })()
-  assert.equal(health.schemaVersion, 30)
+  assert.equal(health.schemaVersion, 31)
   await exercise('2025-06-18')
   for (const protocol of ['2025-06-18', '2025-11-25']) {
     const token = randomBytes(32).toString('hex')

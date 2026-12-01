@@ -18,6 +18,9 @@ import { LeadEvidencePanel } from './LeadEvidence'
 import { ContactHistory } from './ContactHistory'
 import { useViewLayout } from './useViewLayout'
 import { metricScope } from './viewSummary'
+import { CustomerOrders, OrderSummary, useOrders } from './Orders'
+import { StatusColorSettings } from './StatusColors'
+import { SampleQuickEditor, sampleSummary } from './SampleQuickEditor'
 
 const wideDrawer = '(min-width: 1440px)'
 const AdvancedFilters = lazy(() => import('./AdvancedFilters'))
@@ -68,13 +71,13 @@ export function ContactList({ compose, history, files, company, create, importCs
   const liveBulkKey = useRef(bulkKey)
   useEffect(() => { liveBulkKey.current = bulkKey }, [bulkKey])
   const [bulkSelection, setBulkSelection] = useState<{ key: string; data: BulkSelection }>({ key: '', data: { targets: {} } })
-  const [selection, setSelection] = useState<{ id: string; entry?: 'edit' | 'mail' | 'followup'; sequence: number } | null>(null)
+  const [selection, setSelection] = useState<{ id: string; entry?: 'edit' | 'mail' | 'followup' | 'orders'; sequence: number } | null>(null)
   const selected = selection?.id ?? null
   const [drawerWidth, setDrawerWidth] = useState<number | undefined>(undefined)
   const drawer = useRef<HTMLDialogElement>(null)
   const drawerTrigger = useRef<HTMLElement | null>(null)
   const search = useRef<HTMLInputElement>(null)
-  function open(id: string, entry?: 'edit' | 'mail' | 'followup') {
+  function open(id: string, entry?: 'edit' | 'mail' | 'followup' | 'orders') {
     const dialog = drawer.current
     if (!dialog) return
     if (!dialog.open) {
@@ -174,8 +177,9 @@ export function ContactList({ compose, history, files, company, create, importCs
       <div className="row-actions">
         <button className="button" onClick={importCsv}><CustomerIcon name="upload" />导入 CSV</button>
         <button className="button primary" onClick={create}><CustomerIcon name="plus" />新增客户</button>
+        <StatusColorSettings />
         <ActionMenu trigger={<IconButton label="更多客户操作"><CustomerIcon name="more" /></IconButton>}>
-          <MenuAction onSelect={samples}><CustomerIcon name="box" />样品进度跟踪</MenuAction>
+          <MenuAction onSelect={samples}><CustomerIcon name="box" />历史样品跟进</MenuAction>
           <MenuAction onSelect={() => quality(true)}><CustomerIcon name="users" />客户查重与合并</MenuAction>
           <MenuAction onSelect={() => quality()}><CustomerIcon name="shield" />客户数据质量</MenuAction>
         </ActionMenu>
@@ -199,7 +203,7 @@ export function ContactList({ compose, history, files, company, create, importCs
       </button>}>
         <h2 className="ftw-popup-heading">筛选客户</h2>
         <div className="form-grid">
-          <Field label="客户阶段"><Select value={query.stage} onChange={event => update({stage:event.target.value})}>
+          <Field label="客户阶段"><Select statusField="stage" value={query.stage} onChange={event => update({stage:event.target.value})}>
             <option value="">全部阶段</option>{Object.entries(stages).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
           </Select></Field>
           <Field label="国家或地区"><input value={query.country} onChange={event=>update({country:event.target.value})} /></Field>
@@ -267,7 +271,7 @@ export function ContactList({ compose, history, files, company, create, importCs
         const count = key === 'worklist' ? (worklistCount.isError ? undefined : worklistCount.data?.total) : overview.data![key]
         const countStatus = key === 'worklist' && count === undefined ? (worklistCount.isError ? '数量读取失败' : '数量读取中') : undefined
         return <button type="button" className="customer-metric" key={key} data-metric={key} aria-pressed={metricScope(query) === key}
-          onClick={() => selectMetric(key,label)}>
+          title={key === 'sample' ? '统计有进行中样品单或寄送批次的客户；没有单据时使用原样品进度。' : undefined} onClick={() => selectMetric(key,label)}>
           <span className="customer-metric-icon"><CustomerIcon name={symbol} /></span>
           <div><strong aria-label={countStatus} title={countStatus}>{count === undefined ? '—' : count.toLocaleString('zh-CN')}</strong><span>{label}</span></div>
         </button>
@@ -297,7 +301,7 @@ export function ContactList({ compose, history, files, company, create, importCs
         </div></>}</Empty> : <CustomerTable key={(active?.id ?? '') + JSON.stringify(requestQuery)} data={result.data.rows} available={available}
           bulkQuery={bulkQuery} selection={bulkSelection.key === bulkKey ? bulkSelection.data : { targets: {} }}
           setSelection={data => { if (liveBulkKey.current === bulkKey) setBulkSelection({ key: bulkKey, data }) }} filtering={requestQuery.keyword !== query.keyword}
-          columns={columns} catalog={catalog} density={config.density ?? 'standard'} open={open} activeRow={selected} order={query.order?.[0]}
+          columns={columns} catalog={catalog} density={config.density ?? 'standard'} open={open} openOrders={id => open(id, 'orders')} activeRow={selected} order={query.order?.[0]}
           editCustomer={id => open(id, 'edit')} showMail={id => open(id, 'mail')} emailPreview={Boolean(active?.id.startsWith('mail_'))}
           followup={id => open(id, 'followup')} company={showCompany} addField={addColumnField} changeColumns={items => layout.change({ columns: items })}
           resize={widths=>layout.change({columns:columns.map(column=>({...column,width:widths[column.field]??column.width}))})}
@@ -402,7 +406,7 @@ function BoardColumn({ query, group, value, label, open, groups, move, drag, set
     setDrag(null)
     if(event.dataTransfer.getData('application/x-ftw-contact')===drag.id&&groups.some(x=>x.id===value))move(drag,value)
   }}>
-    <h2>{label}</h2>
+    <h2>{group === 'stage' && value ? <span className="stage-tag" data-stage={value}>{label}</span> : label}</h2>
     {result.isError&&<Problem error={result.error}/>}
     {result.isPending&&<small>正在读取…</small>}
     {result.data?.rows.length===0&&<small>暂无客户</small>}
@@ -411,7 +415,7 @@ function BoardColumn({ query, group, value, label, open, groups, move, drag, set
       onDragEnd={()=>setDrag(null)}>
       <button className="text-button" onClick={()=>open(row.id)}>{row.display_name}</button>
       <small>{[row.company_name,row.country_region,row.primary_interest].filter(Boolean).join(' · ')}</small>
-      {row.archived_at===null&&<Select aria-label={'移动客户 ' + row.display_name} value={value??''}
+      {row.archived_at===null&&<Select statusField={group === 'stage' ? 'stage' : undefined} aria-label={'移动客户 ' + row.display_name} value={value??''}
         onChange={event=>move(row,event.target.value||null)}>
         {!groups.some(item=>item.id===value)&&<option value={value??''} disabled>{label}</option>}
         {groups.map(item=><option key={item.id??'unset'} value={item.id??''}>{item.label}</option>)}
@@ -466,6 +470,7 @@ export function ContactEditor({ record, saved, cancel, initialGroup = 'basic', i
   const [base, setBase] = useState(() => record && { revision: record.record_revision, epoch: record.data_epoch })
   const changed = record && base && (record.record_revision !== base.revision || record.data_epoch !== base.epoch)
   const catalog = useStateCatalog()
+  const existingOrders = useOrders(record?.id ?? '', true)
   const [duplicate, setDuplicate] = useState<Duplicate[]>([])
   const cache = useQueryClient()
   const mutation = useMutation({
@@ -526,10 +531,16 @@ export function ContactEditor({ record, saved, cancel, initialGroup = 'basic', i
   function fieldsFor(keys: Array<typeof textFields[number][0]>) {
     return keys.map(key => {
       const label = textFields.find(([field]) => field === key)![1]
+      const hasOrder = (key === 'sample_status' || key === 'bulk_order_status') && existingOrders.data?.orders.some(order => order.input.kind === (key === 'sample_status' ? 'sample' : 'bulk'))
       return <Field key={key} label={label}>
+        {hasOrder ? <><input readOnly value="由单据汇总，请在具体单据中修改" /><small>原有客户字段作为历史信息保留。</small></> : <>
         {initialCompany && !companyProfile && (key === 'company_name' || key === 'country_region') ? <input readOnly value={input[key]} /> : catalog.some(option => option.field === key)
           ? <StateSelect field={key} catalog={catalog} value={input[key]} change={value => update(key, value)} />
           : <input type={key === 'website_url' ? 'url' : 'text'} value={input[key]} onChange={event => update(key, event.target.value)} />}
+        {key === 'customer_source' && <small>在哪里发现这位客户，例如展会或平台。</small>}
+        {key === 'first_contact_channel' && <small>首次通过什么渠道联系，例如邮件或电话。</small>}
+        {key === 'customer_level' && <small>A 级为重点客户，等级由你或 Agent 按资料维护。</small>}
+        </>}
       </Field>
     })
   }
@@ -582,9 +593,9 @@ export function ContactEditor({ record, saved, cancel, initialGroup = 'basic', i
       <section className="panel" id={sectionPrefix+'basic'} data-editor-group="basic" data-active={group === 'basic'} tabIndex={-1}>
         <h2><CustomerIcon name="contact" />基本信息</h2>
         <div className="form-grid">
-          <Field label="客户名称 *"><input required autoFocus={initialGroup === 'basic'} value={input.display_name} onChange={e => update('display_name', e.target.value)} /></Field>
+          <Field label="联系人 / 客户称呼 *"><input required autoFocus={initialGroup === 'basic'} placeholder="联系人姓名，也可先填写公司称呼" value={input.display_name} onChange={e => update('display_name', e.target.value)} /></Field>
           {fieldsFor(['company_name','country_region'])}
-          <Field label="客户阶段"><Select value={input.stage} onChange={e => update('stage', e.target.value as Stage)}>
+          <Field label="客户阶段"><Select statusField="stage" value={input.stage} onChange={e => update('stage', e.target.value as Stage)}>
             {Object.entries(stages).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </Select></Field>
           {fieldsFor(['customer_level','customer_source'])}
@@ -687,8 +698,8 @@ function CustomerEditorDialog({ record, group, close }: { record: Contact; group
   </dialog>
 }
 
-const detailSections = { overview: '基本资料', channels: '联系渠道', interests: '采购需求', activity: '跟进记录', mail: '邮件往来', evidence: '调查证据', changes: '变更历史' } as const
-const detailIcons = { overview: 'contact', channels: 'mail', interests: 'box', activity: 'activity', mail: 'send', evidence: 'note', changes: 'clock' } as const
+const detailSections = { overview: '基本资料', channels: '联系渠道', interests: '采购需求', orders: '样品与订单', activity: '跟进记录', mail: '邮件往来', evidence: '调查证据', changes: '变更历史' } as const
+const detailIcons = { overview: 'contact', channels: 'mail', interests: 'box', orders: 'box', activity: 'activity', mail: 'send', evidence: 'note', changes: 'clock' } as const
 const quickFields = [
   ['company', 'company_name'], ['country', 'country_region'], ['stage', 'stage'],
   ['level', 'customer_level'], ['sample', 'sample_status'],
@@ -704,10 +715,10 @@ function outreachSyncLabel(outreach: Outreach) {
 
 export function ContactDetail({ id, entry, back, openRelated, compose, history, files, company, drawer }: {
   id: string; back: () => void; openRelated: (id: string) => void; compose: (contact: Contact) => void; history: (id: string) => void
-  files: (id: string) => void; company: (id: string) => void; drawer?: boolean; entry?: 'edit' | 'edit-channels' | 'edit-business' | 'mail' | 'followup'
+  files: (id: string) => void; company: (id: string) => void; drawer?: boolean; entry?: 'edit' | 'edit-channels' | 'edit-business' | 'mail' | 'followup' | 'orders'
 }) {
   const [editing, setEditing] = useState<EditorGroup | null>(entry === 'edit' ? 'basic' : entry === 'edit-channels' ? 'channels' : entry === 'edit-business' ? 'business' : null)
-  const [section, setSection] = useState<keyof typeof detailSections>(entry === 'mail' ? 'mail' : entry === 'followup' ? 'activity' : 'overview')
+  const [section, setSection] = useState<keyof typeof detailSections>(entry === 'mail' ? 'mail' : entry === 'followup' ? 'activity' : entry === 'orders' ? 'orders' : 'overview')
   const [copy, setCopy] = useState('')
   const [showEmpty, setShowEmpty] = useState(false)
   const [startFollowup, setStartFollowup] = useState(entry === 'followup')
@@ -716,6 +727,7 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
   const cache = useQueryClient()
   const query = useQuery({ queryKey: ['contact', id], queryFn: () => request({ action: 'get_contact', id }, 'contact') })
   const overview = useQuery({ queryKey: ['development-overview', id], queryFn: () => request({ action: 'development_overview', id }, 'development_overview') })
+  const existingOrders = useOrders(id, true)
   const recent = useQuery({
     queryKey: ['activities', id, '', 0],
     enabled: Boolean(drawer && section === 'overview' && !editing),
@@ -744,7 +756,8 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
   }
   const additionalProperties = <>
     {textFields.filter(([key]) => !quickFields.some(([, source]) => source === key)).map(([key, label]) =>
-      (input[key] || showEmpty) && <div key={key}><dt>{label}</dt><dd>{stateLabel(catalog, key, input[key])}</dd></div>)}
+      (input[key] || showEmpty || (key === 'bulk_order_status' && existingOrders.data?.orders.some(order => order.input.kind === 'bulk'))) && <div key={key}><dt>{label}</dt><dd>{key === 'bulk_order_status' && existingOrders.data?.orders.some(order => order.input.kind === 'bulk')
+        ? <button type="button" className="text-button" onClick={() => openSection('orders')}>查看批量订单</button> : stateLabel(catalog, key, input[key])}</dd></div>)}
     {(!drawer || showEmpty || record.effective_first_contact_at) && <div><dt>首次联系</dt><dd>{dateLabel(record.effective_first_contact_at)}</dd></div>}
     {(!drawer || showEmpty || record.latest_thread_reply_at) && <div><dt>最近会话来信</dt><dd>{dateLabel(record.latest_thread_reply_at)}</dd></div>}
     <div><dt>资料更新</dt><dd>{dateLabel(record.updated_at)}</dd></div>
@@ -758,9 +771,9 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
       <div className="customer-identity">
         <span className="customer-avatar" aria-hidden="true">{Array.from(input.display_name)[0]?.toUpperCase()}</span>
         <div><h1>{input.display_name}</h1>
-          <p>{input.company_name && <button className="text-button" onClick={() => company(id)}>{input.company_name}</button>}{input.company_name && input.country_region && ' · '}{input.country_region}{archived && ' · 已归档'}</p>
+          <p>{input.company_name && input.company_name.trim().toLowerCase() !== input.display_name.trim().toLowerCase() && <button className="text-button" onClick={() => company(id)}>{input.company_name}</button>}{input.company_name && input.company_name.trim().toLowerCase() !== input.display_name.trim().toLowerCase() && input.country_region && ' · '}{input.country_region}{archived && ' · 已归档'}</p>
           <span className="stage-tag" data-stage={input.stage}>{stages[input.stage]}</span>
-          {input.customer_level && <span className="customer-status" data-status="level">{stateLabel(catalog,'customer_level',input.customer_level)}</span>}
+          {input.customer_level && <span className="customer-status" data-status="level" data-value={input.customer_level}>{stateLabel(catalog,'customer_level',input.customer_level)}</span>}
         </div>
       </div>
       <div className="row-actions">
@@ -784,6 +797,9 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
     </nav>
     {section === 'evidence' && <LeadEvidencePanel id={id} contact readOnly={archived} />}
     {section === 'changes' && <ContactHistory id={id} />}
+    {section === 'orders' && <CustomerOrders contact={id} readOnly={archived} legacySample={input.sample_status} hasFormalSample={record.sample_order_count > 0}
+      hasLegacyOrder={Boolean(existingOrders.data?.orders.some(order => order.legacy_import))}
+      initialIncludeArchived={Boolean(record.sample_order_count && existingOrders.data && existingOrders.data.orders.filter(order => order.input.kind === 'sample').every(order => order.archived_at))} />}
     <div hidden={section!=='overview'}>
     {overview.isError && <p className="alert warning" role="status">开发概况暂不可用，请稍后重试。</p>}
     {overview.data && <section className="panel customer-development-summary">
@@ -802,6 +818,7 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
         </li>)}</ul>{overview.data.record.related_has_more && <small>仅显示前 20 条关联联系人，可在客户管理中继续搜索。</small>}
       </div>}
     </section>}
+    <OrderSummary contact={id} open={() => openSection('orders')} />
     {drawer && <div className="customer-contact-summary">
       {primaryEmail && <div>
         <CustomerIcon name="mail" /><span title={primaryEmail.value}>{primaryEmail.value}</span>
@@ -819,23 +836,29 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
         {!archived && <button className="text-button customer-section-edit" onClick={() => setEditing('basic')}><CustomerIcon name="edit" />编辑资料</button>}
       </div>
       <dl className="profile-grid">
-        <div><dt>客户名称</dt><dd>{input.display_name}</dd></div>
+        <div><dt>联系人 / 客户称呼</dt><dd>{input.display_name}</dd></div>
         {quickFields.map(([id, key]) => {
           const column = systemColumns.find(candidate => candidate.id === id)!
+          const hasSampleOrders = key === 'sample_status' && record.sample_order_count > 0
+          const summary = hasSampleOrders ? sampleSummary(existingOrders.data?.orders ?? []) : null
           const value = input[key]
-          if (!value && !showEmpty) return null
-          const label = key === 'stage' ? stages[input.stage] : stateLabel(catalog, key, value)
+          if (!value && !showEmpty && !hasSampleOrders && key !== 'sample_status') return null
+          const label = summary?.label ?? (key === 'stage' ? stages[input.stage] : key === 'sample_status' && !value ? '未设置' : stateLabel(catalog, key, value))
+          const content = key === 'stage' ? <span className="stage-tag" data-stage={input.stage}>{label}</span>
+            : key === 'sample_status' && label ? <span className="customer-status" data-status="sample" data-value={summary?.value ?? findState(catalog, key, value)?.code ?? value}>{label}</span> : label
           return <div key={id}><dt>{column.title}</dt><dd>
-            {drawer && !archived ? <button type="button" className="customer-edit-property" aria-label={`编辑${column.title}`}
+            {hasSampleOrders && !archived ? <button type="button" className="customer-edit-property" aria-label={`编辑${column.title}`} onClick={event => setPropertyEditor({ field: id, anchor: event.currentTarget })}>{content}<CustomerIcon name="edit" /></button> : (drawer || key === 'sample_status') && !archived ? <button type="button" className="customer-edit-property" aria-label={`编辑${column.title}`}
               onClick={event => setPropertyEditor({ field: id, anchor: event.currentTarget })}>
-              <span>{label}</span><CustomerIcon name="edit" />
-            </button> : label}
-            {propertyEditor?.field === id && <CustomerCellEditor key={id} record={record} initialValue={value} column={column}
+              <span>{content}</span><CustomerIcon name="edit" />
+            </button> : content}
+            {propertyEditor?.field === id && (hasSampleOrders ? <SampleQuickEditor contact={record.id} anchor={propertyEditor.anchor} finish={(focus = true) => {
+                const anchor = propertyEditor.anchor; setPropertyEditor(null); if (focus) requestAnimationFrame(() => anchor.focus())
+              }} showOrders={() => { setPropertyEditor(null); openSection('orders') }} /> : <CustomerCellEditor key={id} record={record} initialValue={value} column={column}
               catalog={catalog} anchor={propertyEditor.anchor} finish={(_, focus = true) => {
                 const anchor = propertyEditor.anchor
                 setPropertyEditor(current => current?.field === id ? null : current)
                 if (focus) requestAnimationFrame(() => anchor.focus())
-              }} />}
+              }} />)}
           </dd></div>
         })}
         {(!drawer || showEmpty || record.effective_last_contact_at) && <div><dt>最近联系</dt><dd>{dateLabel(record.effective_last_contact_at)}</dd></div>}
@@ -930,18 +953,25 @@ function StateSelect({ field, catalog, value, change }: {
   field: string; catalog: StateOption[]; value: string; change: (value: string) => void
 }) {
   const option = findState(catalog, field, value)
-  return <Select value={option?.code ?? value} onChange={e => change(e.target.value)}>
+  const allowCustom = field === 'customer_type' || field === 'customer_source'
+  const [custom, setCustom] = useState(false)
+  const editingCustom = allowCustom && (custom || Boolean(value && !option))
+  return <><Select statusField={field === 'sample_status' ? 'sample' : undefined} value={editingCustom ? '__custom__' : option?.code ?? value} onChange={e => {
+    if (e.target.value === '__custom__') { setCustom(true); if (option) change('') }
+    else { setCustom(false); change(e.target.value) }
+  }}>
     <option value="">未设置</option>
-    {value && !option && <option value={value}>历史值 · {value}</option>}
+    {value && !option && !allowCustom && <option value={value}>历史值 · {value}</option>}
     {catalog.filter(item => item.field === field).map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
-  </Select>
+    {allowCustom && <option value="__custom__">自定义填写</option>}
+  </Select>{editingCustom && <input aria-label={`自定义${field === 'customer_type' ? '客户类型' : '客户来源'}`} value={value} onChange={event => change(event.target.value)} />}</>
 }
 
 function StateFilter({ field, catalog, value, change }: {
   field: string; catalog: StateOption[]; value: string; change: (value: string) => void
 }) {
   const option = findState(catalog, field, value)
-  return <Select value={option?.code ?? value} onChange={event => change(event.target.value)}>
+  return <Select statusField={field === 'sample_status' ? 'sample' : undefined} value={option?.code ?? value} onChange={event => change(event.target.value)}>
     <option value="">全部</option>
     {value && !option && <option value={value}>历史值 · {value}</option>}
     {catalog.filter(item => item.field === field).map(item => <option key={item.code} value={item.code}>{item.label}</option>)}

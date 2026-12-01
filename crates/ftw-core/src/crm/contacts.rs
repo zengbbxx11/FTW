@@ -12,14 +12,19 @@ fn priority_filter() -> String {
 }
 
 fn sample_filter() -> String {
-    format!("({} IN ('planned','in_progress','in_transit','evaluating') OR (c.sample_status='' AND c.stage='sample_in_progress'))", state_sql("sample_status"))
+    format!("(EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample' AND o.archived_at IS NULL AND
+      (o.status IN ('planned','in_progress','in_transit','evaluating') OR (o.status NOT IN ('passed','complete','failed') AND EXISTS(SELECT 1 FROM crm_order_batches b WHERE b.order_id=o.id AND b.status IN ('planned','in_transit')))))
+      OR (NOT EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample')
+          AND {} IN ('planned','in_progress','in_transit','evaluating')))" , state_sql("sample_status"))
 }
 
 fn worklist_filter() -> String {
     format!(
         "({} OR (c.stage NOT IN ('paused','lost','excluded') AND (
-            c.stage IN ('replied','requirements','quote_sample','sample_in_progress','negotiation','won')
-            OR {} IN ('planned','in_progress','in_transit','evaluating','passed','complete','failed')
+            c.stage IN ('replied','requirements','quote_sample','negotiation','won')
+            OR EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample' AND o.archived_at IS NULL AND o.status<>'not_sent')
+            OR (NOT EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample')
+                AND {} IN ('planned','in_progress','in_transit','evaluating','passed','complete','failed'))
             OR outreach.last_reply_at IS NOT NULL
         )))",
         priority_filter(),
@@ -27,7 +32,8 @@ fn worklist_filter() -> String {
     )
 }
 
-const IN_PROGRESS_FILTER: &str = "c.stage IN ('contacted','replied','requirements','quote_sample','sample_in_progress','negotiation')";
+const IN_PROGRESS_FILTER: &str =
+    "c.stage IN ('contacted','replied','requirements','quote_sample','negotiation')";
 
 pub async fn stats(pool: &SqlitePool) -> Result<Reply> {
     let row = sqlx::query(&format!(
@@ -65,15 +71,17 @@ async fn query_contacts(
     actor: Actor<'_>,
     preview: bool,
 ) -> Result<Reply> {
-    let mut query = QueryBuilder::new(
-        "SELECT c.id, c.display_name, c.company_name, c.country_region, c.stage, c.customer_level, c.sample_status,
+    let mut query = QueryBuilder::new(format!(
+        "SELECT c.id, c.display_name, c.company_name, c.country_region, c.stage, c.customer_level,
+         {} sample_status,
+         (SELECT count(*) FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample') sample_order_count,
          c.archived_at, c.source, dates.effective_last, c.record_revision,
          (SELECT epoch FROM app_change_epoch) data_epoch,
          COALESCE((SELECT product_text FROM customer_interests i WHERE i.contact_id=c.id ORDER BY position LIMIT 1),'') primary_interest,
          (SELECT value FROM contact_methods WHERE contact_id = c.id AND kind = 'email'
             ORDER BY is_primary DESC, position LIMIT 1) AS email,
-         outreach.*",
-    );
+         outreach.*", display_state_sql("sample_status"),
+    ));
     if preview {
         query.push(",COUNT(*) OVER() AS total_matches");
     }
@@ -119,6 +127,7 @@ async fn query_contacts(
             stage: row.get("stage"),
             customer_level: row.get("customer_level"),
             sample_status: row.get("sample_status"),
+            sample_order_count: row.get("sample_order_count"),
             email: row.get("email"),
             last_contact_at: row.get("effective_last"),
             archived_at: row.get("archived_at"),
@@ -215,7 +224,13 @@ async fn append_match_conditions(
                 .push(" AND c.")
                 .push(column)
                 .push(" = ")
-                .push_bind(value.trim().to_owned())
+                .push_bind(
+                    if column == "stage" && value.trim() == "sample_in_progress" {
+                        "quote_sample".to_owned()
+                    } else {
+                        value.trim().to_owned()
+                    },
+                )
                 .push(" COLLATE NOCASE");
         }
     }
@@ -227,12 +242,19 @@ async fn append_match_conditions(
     ] {
         if !value.trim().is_empty() {
             let value = canonical_state(db, field, value).await?;
-            query
-                .push(" AND ")
-                .push(state_sql(field))
-                .push(" = ")
-                .push_bind(value)
-                .push(" COLLATE NOCASE");
+            query.push(" AND ");
+            if field == "sample_status" {
+                query.push("((EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample' AND o.archived_at IS NULL AND (o.status=")
+                    .push_bind(value.clone()).push(" COLLATE NOCASE OR EXISTS(SELECT 1 FROM crm_order_batches b WHERE b.order_id=o.id AND b.status IN ('planned','in_transit') AND b.status=")
+                    .push_bind(value.clone()).push(" COLLATE NOCASE)))) OR (NOT EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample') AND ")
+                    .push(state_sql(field)).push("=").push_bind(value).push(" COLLATE NOCASE))");
+            } else {
+                query
+                    .push(state_sql(field))
+                    .push(" = ")
+                    .push_bind(value)
+                    .push(" COLLATE NOCASE");
+            }
         }
     }
     if !keyword.is_empty() {
@@ -277,6 +299,13 @@ pub async fn get(pool: &SqlitePool, id: &str) -> Result<Reply> {
 pub async fn development_overview(pool: &SqlitePool, id: &str) -> Result<Reply> {
     let mut tx = pool.begin().await?;
     let contact = record_on(&mut tx, id).await?;
+    let sample_status: String = sqlx::query_scalar(&format!(
+        "SELECT {} FROM contacts c WHERE c.id=?",
+        display_state_sql("sample_status")
+    ))
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
     let activities = sqlx::query(
         "SELECT id,event_type,substr(summary,1,180) summary,occurred_at FROM activities
          WHERE contact_id=? ORDER BY occurred_at DESC,id DESC LIMIT 5",
@@ -346,7 +375,7 @@ pub async fn development_overview(pool: &SqlitePool, id: &str) -> Result<Reply> 
             country_region: contact.input.country_region,
             stage: contact.input.stage,
             customer_level: contact.input.customer_level,
-            sample_status: contact.input.sample_status,
+            sample_status,
             main_need,
             main_need_truncated,
             product_interests,
@@ -363,6 +392,8 @@ pub async fn development_overview(pool: &SqlitePool, id: &str) -> Result<Reply> 
 pub(super) async fn record_on(db: &mut SqliteConnection, id: &str) -> Result<Contact> {
     let row = sqlx::query(
         "SELECT c.*,dates.observed_first,dates.observed_last,dates.effective_first,dates.effective_last,
+                (SELECT count(*) FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample') sample_order_count,
+                (SELECT count(*) FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='bulk') bulk_order_count,
                 (SELECT epoch FROM app_change_epoch WHERE singleton=1) data_epoch, outreach.*
          FROM contacts c JOIN crm_contact_dates dates ON dates.id=c.id
          JOIN mail_contact_outreach outreach ON outreach.contact_id=c.id WHERE c.id=?",
@@ -393,6 +424,8 @@ pub(super) async fn record_on(db: &mut SqliteConnection, id: &str) -> Result<Con
             .fetch_all(&mut *db)
             .await?;
     Ok(Contact {
+        sample_order_count: row.get("sample_order_count"),
+        bulk_order_count: row.get("bulk_order_count"),
         id: row.get("id"),
         archived_at: row.get("archived_at"),
         merged_into: row.get("merged_into"),
@@ -482,6 +515,28 @@ pub async fn save(
                 .ok_or(Error::NotFound)?;
         if archived.is_some() {
             return Err(Error::ReadOnly);
+        }
+        let (old_sample, old_bulk): (String, String) =
+            sqlx::query_as("SELECT sample_status,bulk_order_status FROM contacts WHERE id=?")
+                .bind(&id)
+                .fetch_one(&mut *connection)
+                .await?;
+        for (kind, changed) in [
+            ("sample", old_sample != input.sample_status),
+            ("bulk", old_bulk != input.bulk_order_status),
+        ] {
+            if changed {
+                let has_orders: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM crm_orders WHERE contact_id=? AND kind=?)",
+                )
+                .bind(&id)
+                .bind(kind)
+                .fetch_one(&mut *connection)
+                .await?;
+                if has_orders {
+                    return Err(Error::Invalid("order_status_is_summary"));
+                }
+            }
         }
     }
     if matches!(actor.source, ftw_ipc::crm::Source::Agent) {
@@ -734,6 +789,19 @@ pub(super) fn state_sql(field: &str) -> String {
         format!("c.{field}")
     };
     format!("COALESCE((SELECT code FROM crm_state_aliases WHERE field='{field}' AND alias=trim(c.{field})), {legacy})")
+}
+
+pub(super) fn display_state_sql(field: &str) -> String {
+    let kind = if field == "sample_status" {
+        "sample"
+    } else {
+        "bulk"
+    };
+    format!("(CASE WHEN NOT EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='{kind}') THEN {}
+      WHEN NOT EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='{kind}' AND o.archived_at IS NULL) THEN 'archived'
+      WHEN (SELECT count(DISTINCT o.status) FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='{kind}' AND o.archived_at IS NULL)=1
+        THEN (SELECT min(o.status) FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='{kind}' AND o.archived_at IS NULL)
+      ELSE 'multiple' END)", state_sql(field))
 }
 
 async fn canonical_state(db: &mut SqliteConnection, field: &str, value: &str) -> Result<String> {

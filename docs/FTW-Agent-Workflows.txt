@@ -31,3 +31,6 @@ FTW · 可直接粘贴给 Codex 或 WorkBuddy 的任务模板
 
 【7｜继续处理工作台共享视图】
 请从 list_customer_views 找到「[共享视图名]」，用 query_customer_view 按当前筛选和排序读取客户。仅在我指定的范围内处理「[更新目标]」。修改前读取最新档案、字段定义和记录版本。明确的更新用 update_customer 或 set_customer_field_values，待核实结论交工作台核对。若要求批量修改阶段、等级或样品状态，先用 preview_customer_batch 核对范围和匹配数，再按授权提交 update_customer_batch。记录处理结果、冲突和待核对项。本次只管理资料与跟进，不发邮件。
+
+【8｜维护样品单与批量订单】
+先用 list_customer_orders 查询客户的已有单据及寄送批次。根据我提供的事实，通过 manage_customer_order 建立或更新具体单据、型号和批次；金额和数量使用十进制字符串。每次编辑使用最新单据版本，并为写入使用稳定 request_id。单据可关联已有客户跟进和文件；不要自行补造数量、物流或批次。已有正式单据时，不直接修改客户级样品或批量订单进度。只有我确认历史资料属于同一单时，才调用 import_legacy_samples 整理历史记录。

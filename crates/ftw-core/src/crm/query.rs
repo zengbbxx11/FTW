@@ -184,6 +184,15 @@ fn expression(
 
 fn column(builder: &mut QueryBuilder<'_, Sqlite>, catalog: &Catalog, field: &str) -> Result<()> {
     if let Some(Builtin(sql, _)) = builtin(field) {
+        if matches!(field, "sample" | "bulk_order_status") {
+            let legacy = if field == "sample" {
+                "sample_status"
+            } else {
+                "bulk_order_status"
+            };
+            builder.push(contacts::display_state_sql(legacy));
+            return Ok(());
+        }
         if let Some(state) = match field {
             "level" => Some("customer_level"),
             "sample" => Some("sample_status"),
@@ -222,6 +231,42 @@ fn rule(
     value: Option<&Value>,
 ) -> Result<()> {
     let kind = catalog.kind(field)?;
+    if matches!(field, "sample" | "bulk_order_status") {
+        let (order_kind, legacy) = if field == "sample" {
+            ("sample", "sample_status")
+        } else {
+            ("bulk", "bulk_order_status")
+        };
+        match op {
+            Operator::Eq | Operator::NotEq => {
+                let value = text(value)?;
+                if matches!(op, Operator::NotEq) {
+                    builder.push("NOT ");
+                }
+                builder
+                    .push("(EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind=")
+                    .push_bind(order_kind.to_owned())
+                    .push(" AND o.archived_at IS NULL AND (o.status=")
+                    .push_bind(value.clone())
+                    .push(" COLLATE NOCASE");
+                if field == "sample" {
+                    builder.push(" OR EXISTS(SELECT 1 FROM crm_order_batches b WHERE b.order_id=o.id AND b.status IN ('planned','in_transit') AND b.status=")
+                        .push_bind(value.clone()).push(" COLLATE NOCASE)");
+                }
+                builder.push(")) OR (NOT EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind=")
+                    .push_bind(order_kind.to_owned()).push(") AND ")
+                    .push(contacts::state_sql(legacy)).push("=").push_bind(value).push(" COLLATE NOCASE))");
+                return Ok(());
+            }
+            Operator::Empty => {
+                builder.push("(NOT EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind=")
+                    .push_bind(order_kind.to_owned()).push(") AND NULLIF(")
+                    .push(contacts::state_sql(legacy)).push(",'') IS NULL)");
+                return Ok(());
+            }
+            _ => return Err(Error::Invalid("query_operator")),
+        }
+    }
     if kind == Kind::MultiSelect {
         match op {
             Operator::Contains => {

@@ -170,7 +170,9 @@ pub struct ContactQuery {
     pub page_size: Option<u32>,
     pub group: Option<(String, Option<String>)>,
     pub keyword: String,
-    #[schemars(description = "Customer scope: empty for all, worklist, priority, sample, or in_progress")]
+    #[schemars(
+        description = "Customer scope: empty for all, worklist, priority, sample, or in_progress"
+    )]
     pub quick_view: String,
     pub country: String,
     pub stage: String,
@@ -204,6 +206,13 @@ pub enum ContactSort {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    GetStatusColors,
+    SaveStatusColors {
+        colors: std::collections::BTreeMap<String, String>,
+    },
+    Orders {
+        command: Box<crate::orders::Command>,
+    },
     UpdateCells {
         targets: Vec<crate::views::CellTarget>,
         field: String,
@@ -446,6 +455,12 @@ pub enum Command {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Result {
+    StatusColors {
+        colors: std::collections::BTreeMap<String, String>,
+    },
+    Orders {
+        data: Box<crate::orders::Result>,
+    },
     CustomFieldHistory {
         rows: Vec<CustomFieldChange>,
         has_more: bool,
@@ -628,6 +643,8 @@ pub struct DevelopmentRelated {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct ContactRow {
     #[serde(default)]
+    pub sample_order_count: i64,
+    #[serde(default)]
     pub mail_outreach: MailOutreach,
     #[serde(default)]
     pub custom_values: Vec<crate::fields::Entry>,
@@ -652,6 +669,10 @@ pub struct ContactRow {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct Contact {
+    #[serde(default)]
+    pub sample_order_count: i64,
+    #[serde(default)]
+    pub bulk_order_count: i64,
     #[serde(default)]
     pub mail_outreach: MailOutreach,
     pub id: String,

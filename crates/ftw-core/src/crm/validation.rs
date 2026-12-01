@@ -9,7 +9,6 @@ pub const STAGES: &[&str] = &[
     "replied",
     "requirements",
     "quote_sample",
-    "sample_in_progress",
     "lost",
     "negotiation",
     "won",
@@ -117,6 +116,9 @@ pub fn contact(input: &mut ContactInput) -> Result<(String, Vec<String>)> {
     text(&mut input.notes, "notes", 4000, false)?;
     if input.stage.is_empty() {
         input.stage = "prospect".to_owned();
+    }
+    if input.stage == "sample_in_progress" {
+        input.stage = "quote_sample".to_owned();
     }
     choice(&input.stage, "stage", STAGES)?;
     if let Some(first) = input.first_contact_at {

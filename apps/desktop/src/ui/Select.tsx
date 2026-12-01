@@ -9,7 +9,7 @@ import './select.css'
 type Choice = { value: string; label: string; disabled: boolean; group?: string }
 type Props = Omit<ComponentPropsWithoutRef<'button'>, 'value' | 'defaultValue' | 'onChange' | 'children'> & {
   children: ReactNode; value?: string | number; defaultValue?: string | number; required?: boolean
-  onChange?: ChangeEventHandler<HTMLSelectElement>; searchable?: boolean
+  onChange?: ChangeEventHandler<HTMLSelectElement>; searchable?: boolean; statusField?: 'stage' | 'sample'
 }
 function textOf(node: ReactNode): string {
   return Children.toArray(node).map(child => isValidElement<{ children?: ReactNode }>(child) ? textOf(child.props.children) : String(child ?? '')).join('')
@@ -24,7 +24,7 @@ function choicesOf(children: ReactNode, group?: string): Choice[] {
   return choices
 }
 
-export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ children, value, defaultValue, onChange, searchable, className = '', disabled, required, name, autoFocus, id, ...props }, forwardedRef) {
+export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ children, value, defaultValue, onChange, searchable, statusField, className = '', disabled, required, name, autoFocus, id, ...props }, forwardedRef) {
   const choices = choicesOf(children)
   const [internal, setInternal] = useState(String(defaultValue ?? choices[0]?.value ?? ''))
   const current = value === undefined ? internal : String(value)
@@ -55,7 +55,11 @@ export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ chi
   const mirror = <select hidden aria-hidden="true" tabIndex={-1} ref={native} value={current} disabled={disabled} required={required} name={name}
     onInvalid={event => { event.preventDefault(); trigger.current?.focus(); toggle(true) }}
     onChange={event => { setInternal(event.target.value); onChange?.(event) }}>{children}</select>
-  const content = <><span className="ftw-select-value">{(selected?.label ?? current) || '请选择'}</span><ChevronDown className="ftw-select-chevron" aria-hidden="true" /></>
+  function optionLabel(choice: Choice) {
+    return statusField && choice.value ? <span className="customer-status" data-stage={statusField === 'stage' ? choice.value : undefined}
+      data-status={statusField === 'sample' ? 'sample' : undefined} data-value={statusField === 'sample' ? choice.value : undefined}>{choice.label}</span> : choice.label
+  }
+  const content = <><span className="ftw-select-value">{selected ? optionLabel(selected) : current || '请选择'}</span><ChevronDown className="ftw-select-chevron" aria-hidden="true" /></>
   if (search) return <span className="ftw-select-control">
     <Popover.Root open={open} onOpenChange={toggle}>
       <Popover.Trigger asChild><button {...buttonProps} type="button" role="combobox" aria-expanded={open} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); toggle(true) } }}>{content}</button></Popover.Trigger>
@@ -64,7 +68,7 @@ export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ chi
           <div className="ftw-select-search"><Search aria-hidden="true" /><Command.Input placeholder="搜索选项…" autoFocus /></div>
           <Command.List><Command.Empty>没有匹配的选项</Command.Empty>
             {choices.map(choice => <Command.Item key={choice.value} value={choice.value || empty} keywords={[choice.label, choice.group ?? '']} disabled={choice.disabled} onSelect={() => choose(choice.value)}>
-              <span>{choice.label}</span>{current === choice.value && <Check aria-hidden="true" />}
+              <span>{optionLabel(choice)}</span>{current === choice.value && <Check aria-hidden="true" />}
             </Command.Item>)}
           </Command.List>
         </Command>
@@ -78,7 +82,7 @@ export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ chi
       <RadixSelect.Portal container={container}><RadixSelect.Content className="ftw-select-popup" position="popper" align="start" sideOffset={5} collisionPadding={10}>
         <RadixSelect.ScrollUpButton className="ftw-select-scroll"><ChevronUp aria-hidden="true" /></RadixSelect.ScrollUpButton>
         <RadixSelect.Viewport>{choices.map(choice => <RadixSelect.Item className="ftw-select-item" key={choice.value} value={choice.value || empty} disabled={choice.disabled}>
-          <RadixSelect.ItemText>{choice.label}</RadixSelect.ItemText><RadixSelect.ItemIndicator><Check aria-hidden="true" /></RadixSelect.ItemIndicator>
+          <RadixSelect.ItemText>{optionLabel(choice)}</RadixSelect.ItemText><RadixSelect.ItemIndicator><Check aria-hidden="true" /></RadixSelect.ItemIndicator>
         </RadixSelect.Item>)}</RadixSelect.Viewport>
         <RadixSelect.ScrollDownButton className="ftw-select-scroll"><ChevronDown aria-hidden="true" /></RadixSelect.ScrollDownButton>
       </RadixSelect.Content></RadixSelect.Portal>

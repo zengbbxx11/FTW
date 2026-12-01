@@ -9,6 +9,7 @@ pub(crate) mod fields;
 pub(crate) mod history;
 mod leads;
 mod merge;
+mod orders;
 pub(crate) mod quality;
 mod query;
 mod samples;
@@ -84,6 +85,63 @@ pub(crate) fn response(result: Result<Reply>) -> Response {
 
 async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Result<Reply> {
     match command {
+        Command::GetStatusColors => {
+            let value: Option<String> =
+                sqlx::query_scalar("SELECT value FROM app_settings WHERE key='crm_status_colors'")
+                    .fetch_optional(pool)
+                    .await?;
+            let colors = value
+                .map(|v| serde_json::from_str(&v))
+                .transpose()
+                .map_err(|_| Error::Invalid("status_colors"))?
+                .unwrap_or_default();
+            Ok(Reply::StatusColors { colors })
+        }
+        Command::SaveStatusColors { colors } => {
+            if !matches!(actor.source, Source::Manual) {
+                return Err(Error::ReadOnly);
+            }
+            for (key, color) in &colors {
+                let Some((field, code)) = key.split_once('.') else {
+                    return Err(Error::Invalid("status_colors"));
+                };
+                let catalog_field = match field {
+                    "stage" => "stage",
+                    "sample" => "sample_status",
+                    _ => return Err(Error::Invalid("status_colors")),
+                };
+                let exists: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM crm_state_options WHERE field=? AND code=?)",
+                )
+                .bind(catalog_field)
+                .bind(code)
+                .fetch_one(pool)
+                .await?;
+                if !(exists || (field == "sample" && code == "unknown"))
+                    || ![
+                        "gray", "blue", "teal", "green", "amber", "orange", "purple", "rose",
+                    ]
+                    .contains(&color.as_str())
+                {
+                    return Err(Error::Invalid("status_colors"));
+                }
+            }
+            let value =
+                serde_json::to_string(&colors).map_err(|_| Error::Invalid("status_colors"))?;
+            let mut tx = pool.begin().await?;
+            sqlx::query("INSERT INTO app_settings(key,value) VALUES('crm_status_colors',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')")
+                .bind(value).execute(&mut *tx).await?;
+            sqlx::query(
+                "UPDATE app_change_counters SET revision=revision+1 WHERE domain='configuration'",
+            )
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            Ok(Reply::StatusColors { colors })
+        }
+        Command::Orders { command } => Ok(Reply::Orders {
+            data: Box::new(orders::execute(pool, *command, actor).await?),
+        }),
         Command::UpdateCells {
             targets,
             field,

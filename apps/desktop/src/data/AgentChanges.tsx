@@ -14,7 +14,7 @@ const states: Record<string, string> = { applied: '已写入', pending: '待核�
 const evidenceLabels = { research: 'Agent 调查', inferred: 'Agent 推断', unverified: '未核实' }
 function display(row: AgentChange, value: string) {
   if (!value) return '（空）'
-  if (row.field === 'stage') return stages[value as keyof typeof stages] ?? value
+  if (row.field === 'stage') return value === 'sample_in_progress' ? '样品推进中（旧阶段）' : stages[value as keyof typeof stages] ?? value
   if (row.field !== 'contact_method' && row.field !== 'product_interest') return value
   try {
     const detail = JSON.parse(value)

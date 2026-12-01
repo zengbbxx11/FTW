@@ -6,6 +6,7 @@ pub mod diagnostics;
 pub mod fields;
 pub mod inbox;
 pub mod mail;
+pub mod orders;
 mod profile;
 pub mod receipt;
 pub mod views;

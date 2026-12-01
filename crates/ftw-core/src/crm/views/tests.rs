@@ -319,7 +319,7 @@ async fn worklist_migration_preserves_user_views_and_default_choices() {
         }
         pool.close().await;
         let pool = crate::storage::open(&data, dir.path()).await.unwrap();
-        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 30);
+        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 31);
         let Reply::Views { views } = list(&pool, AGENT, false).await.unwrap() else {
             panic!("views")
         };

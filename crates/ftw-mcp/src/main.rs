@@ -97,6 +97,21 @@ struct SampleQuery {
     by_batch: bool,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OrderQuery {
+    contact_id: String,
+    #[serde(default)]
+    include_archived: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OrderChange {
+    request_id: String,
+    command: ftw_ipc::orders::Command,
+}
+
 #[derive(Default, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 struct DuplicateQuery {
@@ -313,7 +328,9 @@ struct Search {
     stage: String,
     level: String,
     sample_status: String,
-    #[schemars(description = "Customer scope: empty for all, worklist, priority, sample, or in_progress")]
+    #[schemars(
+        description = "Customer scope: empty for all, worklist, priority, sample, or in_progress"
+    )]
     quick_view: String,
     page_size: Option<u32>,
     sort: ftw_ipc::crm::ContactSort,
@@ -1519,6 +1536,34 @@ impl Ftw {
     }
 
     #[tool(
+        description = "List a customer's shared sample and bulk orders, independent shipment batches, and unassigned historical sample activities."
+    )]
+    async fn list_customer_orders(&self, Parameters(input): Parameters<OrderQuery>) -> ToolResult {
+        self.crm(AgentCrm::Orders {
+            command: Box::new(ftw_ipc::orders::Command::List {
+                contact_id: input.contact_id,
+                include_archived: input.include_archived,
+            }),
+            request_id: None,
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Read or manage a shared sample/bulk order, shipment batch, or links to existing customer activities and files. Use decimal strings for quantities and money. For edits use the current order revision and epoch, and reuse request_id only for identical retries. Import legacy samples only after confirming their common order with the user."
+    )]
+    async fn manage_customer_order(
+        &self,
+        Parameters(input): Parameters<OrderChange>,
+    ) -> ToolResult {
+        self.crm(AgentCrm::Orders {
+            command: Box::new(input.command),
+            request_id: Some(input.request_id),
+        })
+        .await
+    }
+
+    #[tool(
         description = "List the same potential duplicate pairs as the desktop CRM. A match requires business verification before any merge."
     )]
     async fn list_customer_duplicates(
@@ -2279,6 +2324,7 @@ impl Ftw {
                 "id": row.id, "display_name": row.display_name, "company_name": row.company_name,
                 "country_region": row.country_region, "email": row.email, "stage": row.stage,
                 "customer_level": row.customer_level, "last_contact_at": row.last_contact_at,
+                "sample_status": row.sample_status, "sample_order_count": row.sample_order_count,
                 "record_revision": row.record_revision, "data_epoch": row.data_epoch,
                 "mail_outreach": {"status": row.mail_outreach.status}
             });

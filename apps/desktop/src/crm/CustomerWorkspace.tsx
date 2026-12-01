@@ -11,6 +11,7 @@ export function CustomerWorkspace(props: ComponentProps<typeof ContactList>) {
   const [tab, setTab] = useState<'contacts' | 'companies'>('contacts')
   const [company, setCompany] = useState<string | null>(null)
   const [contact, setContact] = useState<string | null>(null)
+  const [contactEntry, setContactEntry] = useState<'orders' | undefined>()
   function openCompany(id: string) { setCompany(id) }
   return <div className="customer-workspace-tabs">
     {!company && !contact && <nav className="row-actions customer-entity-tabs" aria-label="客户资料类型">
@@ -19,8 +20,9 @@ export function CustomerWorkspace(props: ComponentProps<typeof ContactList>) {
     </nav>}
     <div className="customer-contact-pane" hidden={Boolean(company || contact) || tab !== 'contacts'}><ContactList {...props} company={openCompany} /></div>
     <div hidden={Boolean(company || contact) || tab !== 'companies'}><CompanyDirectory open={openCompany} /></div>
-    {company && <div hidden={Boolean(contact)}><CompanyContacts id={company} back={() => setCompany(null)} open={setContact} history={props.history} /></div>}
-    {contact && <ContactDetail key={contact} id={contact} back={() => setContact(null)} openRelated={setContact} compose={props.compose} history={props.history} files={props.files} company={id => { setContact(null); setCompany(id) }} />}
+    {company && <div hidden={Boolean(contact)}><CompanyContacts id={company} back={() => setCompany(null)} open={id => { setContactEntry(undefined); setContact(id) }}
+      openOrders={id => { setContactEntry('orders'); setContact(id) }} history={props.history} /></div>}
+    {contact && <ContactDetail key={contact} id={contact} entry={contactEntry} back={() => setContact(null)} openRelated={id => { setContactEntry(undefined); setContact(id) }} compose={props.compose} history={props.history} files={props.files} company={id => { setContact(null); setCompany(id) }} />}
   </div>
 }
 

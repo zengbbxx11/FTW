@@ -23,8 +23,17 @@ Agent 用宿主中已获准的搜索或资料来源发现潜在客户。FTW 负�
 | 起草和发信 | 用 `create_email_draft` 或模板渲染创建草稿。用户选择持续授权时调用 `send_authorized_email`，选择逐封模式时调用 `request_email_approval` 并在工作台批准后用 `send_approved_email`。入队后用 `get_email_draft` 或获准的 `get_mail_task` 读回实际结果。 |
 | 收信和原会话回复 | 用 `sync_mailbox` 同步，`get_mailbox_sync_status` 核对进度与时间，`list_inbox` 和 `get_email_thread` 查会话。确认来信归属后用 `create_reply_draft`，再走相应发送模式。 |
 | 跟进和交接 | 用 `add_customer_activity` 记录电话、样品、客户反馈等独立沟通，用 `get_customer_timeline` 查看同一时间线。FTW 自动归档收发邮件事件。用共享视图继续处理客户，用 `list_agent_runs` 或获准的审计工具查询自己的操作和结果。 |
+| 样品与订单 | 用 `list_customer_orders` 查询该联系人的样品单、批量订单及批次；用 `manage_customer_order` 读取或维护具体单据、批次与已有跟进／客户文件的关联。先读取当前单据版本再修改。 |
 
 工具返回版本、数据纪元或请求回执时，将这些值用于后续写入和状态核对。交接时保留客户或候选 ID、草稿或作业 ID，以及待核对事项。工作台可直接接续同一资料。[桌面与 Agent 能力范围](ui-review/HUMAN_AGENT_PARITY.md#当前协同范围)
+
+订单工具的 `command.action` 支持 `get`、`company_directory`、`save`、`save_batch`、`set_archived`、`set_link`、`import_legacy_samples` 和 `migration_report`，与桌面共用 Core。每次写入使用稳定 `request_id`；已有单据和批次编辑使用最新单据版本与 `epoch`，备份恢复后不能使用旧数据纪元。`save` 的 `input.items` 是完整明细，保存时保留仍使用的明细 ID；已被批次引用的明细不能移除。金额和数量用十进制字符串，`total_override: null` 恢复自动汇总。旧 `sample_status` 和 `bulk_order_status` 在存在相应单据时是历史回退值，请改具体单据，不要覆盖客户级字段，即使单据已归档也不会重新把旧值当作当前进度。只有用户确认旧资料属于同一单时才调用 `import_legacy_samples`；不能推测未记录的批次或物流信息。客户阶段代码可从 `get_customer_state_catalog` 查询，旧的 `sample_in_progress` 输入兼容为 `quote_sample`。
+
+工作台快捷修改使用相同的 `save`／`save_batch` 业务规则，不会覆盖其他单据或批次。历史样品单读取时不返回 FTW 自动生成的固定整理说明；真实备注、原始跟进和需要核对的历史状态仍保留。
+
+`migration_report` 的 `notice` 是迁移时的初始提示；整理完成后的实际归属，应查看实时的 `legacy_orders_created`、`unassigned_sample_activities` 和 `issues`，不能单凭旧提示判断。
+
+单据状态代码：样品单使用 `unknown`、`not_sent`、`planned`、`in_progress`、`in_transit`、`evaluating`、`passed`、`complete`、`failed`；批量订单使用 `inquiry`、`discussing`、`confirmed`、`production`、`quality`、`shipping`、`completed`、`cancelled`；寄送批次使用 `unknown`、`planned`、`in_transit`、`delivered`、`exception`、`cancelled`。状态改变不会自动更改客户阶段。
 
 ## Codex 与 WorkBuddy
 

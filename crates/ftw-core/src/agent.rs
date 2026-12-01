@@ -14,6 +14,26 @@ struct Caller<'a> {
 pub async fn crm_call(pool: &SqlitePool, command: Command, actor_id: Option<&str>) -> Response {
     let caller = Caller { pool, actor_id };
     match command {
+        Command::Orders {
+            command,
+            request_id,
+        } => {
+            if command.is_read() {
+                caller.run(crm::Command::Orders { command }, None).await
+            } else {
+                let Some(request_id) = request_id else {
+                    return error("agent_request_id_invalid");
+                };
+                let operation = "change_customer_order";
+                if let Err(reply) = caller.claim(operation, &request_id, &command).await {
+                    return reply;
+                }
+                let response = caller
+                    .run(crm::Command::Orders { command }, Some(&request_id))
+                    .await;
+                caller.finish(operation, &request_id, response).await
+            }
+        }
         Command::GetCustomer { id } => caller.run(crm::Command::GetContact { id }, None).await,
         Command::QueryView { id, offset } => crate::crm::response(
             crate::crm::views::query_saved(pool, caller.actor(None), &id, offset).await,

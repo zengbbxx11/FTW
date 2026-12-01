@@ -6,7 +6,7 @@ export const PAGE_SIZE = 20
 
 export const stages = {
   prospect: '待开发', contacted: '已联系', replied: '已回复', requirements: '需求沟通',
-  quote_sample: '报价或样品', sample_in_progress: '样品推进中', lost: '客户流失', negotiation: '商务谈判', won: '已成交', paused: '暂停', excluded: '不开发',
+  quote_sample: '报价跟进', lost: '客户流失', negotiation: '商务谈判', won: '已成交', paused: '暂停', excluded: '不开发',
 } as const
 export type Stage = keyof typeof stages
 
@@ -85,6 +85,7 @@ export type DevelopmentOverview = {
 export type ContactRow = Pick<ContactInput, 'display_name' | 'company_name' | 'country_region' | 'stage' | 'customer_level' | 'last_contact_at'> & {
   id: string
   sample_status: string
+  sample_order_count: number
   record_revision: number
   data_epoch: string
   primary_interest: string
@@ -96,6 +97,8 @@ export type ContactRow = Pick<ContactInput, 'display_name' | 'company_name' | 'c
 }
 
 export type Contact = {
+  sample_order_count: number
+  bulk_order_count: number
   mail_outreach: Outreach
   id: string
   record_revision: number
@@ -221,6 +224,7 @@ export type CompanyProfile = CompanyProfileInput & CellTarget
 export type StateOption = { field: string; code: string; label: string; aliases: string[] }
 
 type Result =
+  | { kind: 'status_colors'; colors: Record<string, string> }
   | { kind: 'views'; views: SavedView[] }
   | { kind: 'cells_updated'; count: number }
   | { kind: 'bulk_contacts'; count: number; fingerprint: string }
@@ -248,6 +252,8 @@ type Result =
   | { kind: 'duplicates'; matches: Duplicate[] }
 
 type Command =
+  | { action: 'get_status_colors' }
+  | { action: 'save_status_colors'; colors: Record<string, string> }
   | { action: 'list_views'; include_archived?: boolean }
   | { action: 'save_view'; view: ViewInput }
   | { action: 'move_view'; id: string; expected_revision: number; direction: -1 | 1 }
@@ -312,6 +318,14 @@ export async function request<Kind extends Result['kind']>(
 }
 
 const fieldLabels: Record<string, string> = {
+  order_status_is_summary: '已有单据，请到具体样品单或订单中修改进度；其他客户资料可以正常保存。',
+  order_title: '单据名称不能为空', order_kind: '请选择样品单或批量订单', order_status: '请选择有效的单据状态',
+  order_revision: '请重新读取单据后编辑', order_epoch: '请重新读取工作台数据后编辑', order_contact: '请选择未归档的客户',
+  item_model: '请填写产品型号', item_quantity: '数量须为不超过四位小数的非负数', item_unit_price: '单价须为不超过四位小数的非负数',
+  total_override: '手动总金额须为不超过四位小数的非负数', paid_amount: '已付金额须为不超过四位小数的非负数',
+  batch_status: '请选择有效的批次状态', batch_quantity: '批次数量须为大于零且不超过四位小数的数值',
+  batch_item: '批次中的型号必须属于当前单据', order_item_has_batches: '这个型号已有寄送批次，请先调整对应批次再移除。',
+  order_link_target: '请选择当前客户的跟进记录或文件', no_legacy_sample_data: '没有可整理的历史样品资料',
   view_name: '视图名称', view_duplicate: '已有同名视图', view_default_hidden: '默认视图须保持可见',
   view_choose_default: '请先将另一个视图设为默认', view_columns: '列数、列宽或引用字段超出范围',
   view_builtin_delete: '内置视图可隐藏或归档，不能删除。',

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { StatusColorProvider } from './crm/StatusColors'
 import { Activity, BookOpen, Bot, Database, History, LayoutDashboard, Mail, Search, UserSearch, UsersRound, type LucideIcon } from 'lucide-react'
 import { AppShell } from './AppShell'
 import { ContactDetail, ContactEditor } from './crm/Contacts'
@@ -46,7 +47,7 @@ type Page =
   | { kind: 'new-contact' | 'leads' | 'new-lead' | 'system' | 'dashboard' | 'samples' | 'search' | 'agent-runs' | 'mail-analysis' | 'guide' }
   | { kind: 'activities'; activityId?: string }
   | { kind: 'data'; initialTab?: DataTab; fileContact?: string; fileDocument?: string }
-  | { kind: 'contact'; id: string; entry?: 'edit' | 'edit-channels' | 'edit-business'; returnTo?: { kind: 'company'; id: string } | { kind: 'customer-quality' } }
+  | { kind: 'contact'; id: string; entry?: 'edit' | 'edit-channels' | 'edit-business' | 'orders'; returnTo?: { kind: 'company'; id: string } | { kind: 'customer-quality' } }
   | { kind: 'company' | 'lead'; id: string }
   | { kind: 'mail'; contact?: Contact; inboxContact?: string; draftContact?: string; draftId?: string; inboxMessage?: string; inboxOnly?: boolean; reviewInbox?: boolean; folder?: Folder }
 
@@ -144,6 +145,7 @@ function App() {
         duplicatesOnly={page.duplicates} edit={(id, area) => setPage({ kind: 'contact', id, entry: area === 'basic' ? 'edit' : `edit-${area}`, returnTo: { kind: 'customer-quality' } })}
         openMail={(id, draftId) => setPage({ kind: 'mail', draftContact: id, draftId })} />}
       {page.kind === 'company' && <CompanyContacts key={page.id} id={page.id} back={contacts} history={history}
+        openOrders={id => setPage({ kind: 'contact', id, entry: 'orders', returnTo: { kind: 'company', id: page.id } })}
         open={id => setPage({ kind: 'contact', id, returnTo: { kind: 'company', id: page.id } })} />}
       {page.kind === 'samples' && <SampleWorkspace back={contacts} openContact={openContact} openActivity={openActivity} />}
       {page.kind === 'contact' && <ContactDetail key={page.id + (page.entry ?? '')} id={page.id} entry={page.entry}
@@ -174,5 +176,5 @@ const queryClient = new QueryClient({
 })
 
 createRoot(document.getElementById('root')!).render(
-  <QueryClientProvider client={queryClient}><CoreChanges /><App /></QueryClientProvider>,
+  <QueryClientProvider client={queryClient}><CoreChanges /><StatusColorProvider /><App /></QueryClientProvider>,
 )

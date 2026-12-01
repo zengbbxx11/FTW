@@ -35,7 +35,11 @@ export const systemColumns: AvailableColumn[] = [
 ]
 
 const defaultHidden = new Set(['company', 'email', 'source', 'mail_last_sent', 'mail_last_reply', 'mail_count', 'mail_subject'])
-export const initialColumns: ColumnSetting[] = systemColumns.map(column => ({
+const defaultOrder = ['name', 'stage', 'sample', 'level', 'product', 'mail_status', 'last_contact', 'country']
+export const initialColumns: ColumnSetting[] = [...systemColumns].sort((a, b) => {
+  const position = (id: string) => { const index = defaultOrder.indexOf(id); return index < 0 ? defaultOrder.length : index }
+  return position(a.id) - position(b.id)
+}).map(column => ({
   field: column.id, label: null, width: column.width, hidden: defaultHidden.has(column.id),
 }))
 

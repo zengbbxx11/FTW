@@ -11,6 +11,7 @@ import type { AvailableColumn, CellTarget, ColumnSetting } from './viewTypes'
 import { ActionMenu, IconButton, MenuAction } from '../ui/WorkbenchUI'
 
 import { CustomerIcon } from './CustomerIcon'
+import { SampleQuickEditor } from './SampleQuickEditor'
 
 const features = tableFeatures({ columnSizingFeature, columnResizingFeature, rowSelectionFeature })
 const canEdit = new Set(['name', 'company', 'country', 'stage', 'level', 'sample'])
@@ -26,6 +27,9 @@ function optionsFor(field: string, options: StateOption[]): Array<Omit<StateOpti
 }
 
 function statusLabel(field: string, value: string, options: StateOption[]) {
+  if (field === 'sample' && value === 'multiple') return '多种进度'
+  if (field === 'sample' && value === 'archived') return '样品单已归档'
+  if (field === 'sample' && value === 'unknown') return '待核对进度'
   const key = value.toLowerCase().trim()
   return optionsFor(field,options).find(option => option.code.toLowerCase() === key || option.aliases.includes(key))?.label ?? value
 }
@@ -63,7 +67,7 @@ function SystemEditor({ field, label, value, change, catalog }: {
   if (['stage','level','sample'].includes(field)) {
     const options = optionsFor(field,catalog)
     const matching = options.find(option => option.code === value || option.aliases.includes(value.trim().toLowerCase()))
-    return <Field label={label}><Select autoFocus value={matching?.code ?? value} onChange={event => change(event.target.value)}>
+    return <Field label={label}><Select autoFocus statusField={field === 'stage' || field === 'sample' ? field : undefined} value={matching?.code ?? value} onChange={event => change(event.target.value)}>
       {field !== 'stage' && <option value="">未设置</option>}
       {value && !matching && <option value={value}>{value}</option>}
       {options.map(option => <option value={option.code} key={option.code}>{option.label}</option>)}
@@ -153,8 +157,8 @@ export type BulkSelection = {
   match?: { count: number; fingerprint: string }
 }
 
-export default function CustomerTable({ data, available, columns, density, catalog, open, resize, sort, order, activeRow, editCustomer, showMail, emailPreview, bulkQuery, selection, setSelection, filtering, followup, company, addField, changeColumns }: {
-  data: ContactRow[]; available: AvailableColumn[]; columns: ColumnSetting[]; density: string
+export default function CustomerTable({ data, available, columns, density, catalog, open, openOrders, resize, sort, order, activeRow, editCustomer, showMail, emailPreview, bulkQuery, selection, setSelection, filtering, followup, company, addField, changeColumns }: {
+  data: ContactRow[]; available: AvailableColumn[]; columns: ColumnSetting[]; density: string; openOrders: (id: string) => void
   catalog: StateOption[]; open: (id: string) => void; resize: (widths: Record<string,number>) => void
   sort: (field: string) => void; order?: { field: string; descending: boolean }
   activeRow: string | null; editCustomer: (id: string) => void; showMail: (id: string) => void; emailPreview: boolean
@@ -323,17 +327,19 @@ export default function CustomerTable({ data, available, columns, density, catal
             : column.id === 'mail_last_sent' ? entry.original.mail_outreach.last_sent_at
               : column.id === 'mail_last_reply' ? entry.original.mail_outreach.last_reply_at : undefined
           const secondary = emailPreview ? entry.original.email : entry.original.company_name || entry.original.email
-          const editable = (canEdit.has(column.id) || Boolean(column.custom)) && entry.original.archived_at === null
+          const sampleSummary = column.id === 'sample' && entry.original.sample_order_count > 0
+          const editable = (canEdit.has(column.id) || Boolean(column.custom)) && entry.original.archived_at === null && !sampleSummary
           const status = column.id === 'stage' || column.id === 'level' || column.id === 'sample' || column.id === 'mail_status'
           const display = status && value !== '—'
-            ? <span className="customer-status" data-status={column.id === 'mail_status' ? entry.original.mail_outreach.status : column.id} data-stage={column.id === 'stage' ? entry.original.stage : undefined}>{value}</span>
-            : value
+            ? <span className="customer-status" data-status={column.id === 'mail_status' ? entry.original.mail_outreach.status : column.id} data-value={column.id === 'sample' ? entry.original.sample_status : column.id === 'level' ? optionsFor('level', catalog).find(option => option.code.toLowerCase() === entry.original.customer_level.trim().toLowerCase() || option.aliases.includes(entry.original.customer_level.trim().toLowerCase()))?.code ?? entry.original.customer_level : undefined} data-stage={column.id === 'stage' ? entry.original.stage : undefined}>{value}</span>
+            : status ? <span className="customer-status-placeholder">{value}</span> : value
           function editOnClick(event: MouseEvent<HTMLButtonElement>) {
             if (status && column.id !== 'mail_status') start(cell.id,event.currentTarget)
           }
-          const editor = editing?.key === cell.id && <CustomerCellEditor record={entry.original} column={column}
-            initialValue={systemValue(entry.original, column.id)}
-            anchor={editing.anchor} catalog={catalog} finish={(next, focus) => finish(cell.id,next,focus)} />
+          const editor = editing?.key === cell.id && (sampleSummary ? <SampleQuickEditor contact={entry.id} anchor={editing.anchor}
+            finish={focus => finish(cell.id, undefined, focus)} showOrders={() => { finish(cell.id, undefined, false); openOrders(entry.id) }} />
+            : <CustomerCellEditor record={entry.original} column={column} initialValue={systemValue(entry.original, column.id)}
+              anchor={editing.anchor} catalog={catalog} finish={(next, focus) => finish(cell.id,next,focus)} />)
           return <td key={cell.id} data-field={column.id} data-editing={Boolean(editor)}>
             {column.id === 'name' ? <><button className="text-button customer-name" aria-current={entry.id === activeRow ? 'true' : undefined}
                 data-edit-cell={editable ? cell.id : undefined} onClick={() => open(entry.id)}
@@ -342,8 +348,10 @@ export default function CustomerTable({ data, available, columns, density, catal
                 <span className="customer-row-identity"><span className="customer-name-text" title={value}>{value}</span>
                   {secondary && (emailPreview || !entry.original.company_name) && <small title={secondary}>{secondary}</small>}</span>
               </button>
-              {!emailPreview && entry.original.company_name && <button className="text-button customer-company-link" title={entry.original.company_name + ' · 查看公司联系人'} onClick={() => company(entry.id)}>{entry.original.company_name}</button>}</>
+              {!emailPreview && !visible.some(setting => setting.field === 'company') && entry.original.company_name && entry.original.company_name.trim().toLowerCase() !== entry.original.display_name.trim().toLowerCase() && <button className="text-button customer-company-link" title={entry.original.company_name + ' · 查看公司联系人'} onClick={() => company(entry.id)}>{entry.original.company_name}</button>}</>
               : column.id === 'company' && value !== '—' ? <button className="text-button" title="查看公司联系人" onClick={() => company(entry.id)}>{value}</button>
+              : sampleSummary && entry.original.archived_at === null ? <button type="button" className="grid-cell-button" data-edit-cell={cell.id} title="点击修改样品进度"
+                onClick={event => start(cell.id, event.currentTarget)}>{display}</button>
               : editable ? <button className="grid-cell-button" data-edit-cell={cell.id} onClick={editOnClick}
                 onDoubleClick={event => { if (!status) start(cell.id,event.currentTarget) }}
                 onKeyDown={event => {

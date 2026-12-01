@@ -490,6 +490,10 @@ pub struct ContactDates {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Orders {
+        command: Box<crate::orders::Command>,
+        request_id: Option<String>,
+    },
     Views,
     GetCustomer {
         id: String,

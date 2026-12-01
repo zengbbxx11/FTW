@@ -122,6 +122,9 @@ fn state_value(field: &str, mut value: String) -> Result<(&'static str, String)>
             if value.is_empty() {
                 value = "prospect".into();
             }
+            if value == "sample_in_progress" {
+                value = "quote_sample".into();
+            }
             validation::choice(&value, "stage", validation::STAGES)?;
             "stage"
         }
@@ -139,6 +142,17 @@ async fn write_state(
     column: &str,
     value: &str,
 ) -> Result<()> {
+    if column == "sample_status" {
+        let has_orders: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM crm_orders WHERE contact_id=? AND kind='sample')",
+        )
+        .bind(id)
+        .fetch_one(&mut *db)
+        .await?;
+        if has_orders {
+            return Err(Error::Invalid("order_status_is_summary"));
+        }
+    }
     let result = sqlx::query(&format!(
         "UPDATE contacts SET {column}=?,updated_by=?,updated_at=unixepoch(),record_revision=record_revision+1
          WHERE id=? AND archived_at IS NULL"

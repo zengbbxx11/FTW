@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { dateLabel, request, sourceLabel } from './api'
+import { dateLabel, request, sourceLabel, stages } from './api'
 import { Empty, Pagination, Problem } from './components'
 import { useCustomerFields } from './Fields'
 import type { CustomField, FieldValue } from './fieldTypes'
@@ -13,6 +13,8 @@ const labels: Record<string, string> = {
 
 function display(field: string, value: string | number | null) {
   if (value === null || value === '') return '—'
+  if (field === 'stage' && value === 'sample_in_progress') return '样品推进中（旧阶段）'
+  if (field === 'stage' && typeof value === 'string') return stages[value as keyof typeof stages] ?? value
   return field === 'archived_at' && typeof value === 'number' ? dateLabel(value) : String(value)
 }
 

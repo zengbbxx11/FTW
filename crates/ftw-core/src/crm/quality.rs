@@ -45,10 +45,6 @@ WITH duplicate_pairs AS (
     SELECT 'date_order',c.id,c.display_name,NULL,NULL,'date_order',5 FROM contacts c
     WHERE c.archived_at IS NULL AND c.first_contact_at>c.last_contact_at
     UNION ALL
-    SELECT 'sample_mismatch',c.id,c.display_name,NULL,NULL,'sample_mismatch',5 FROM contacts c
-    WHERE c.archived_at IS NULL AND c.stage='sample_in_progress' AND
-      COALESCE((SELECT code FROM crm_state_aliases WHERE field='sample_status' AND alias=trim(c.sample_status)),c.sample_status)='none'
-    UNION ALL
     SELECT 'excluded_mail',c.id,c.display_name,NULL,NULL,'excluded_mail',0 FROM contacts c
     WHERE ?3 AND c.archived_at IS NULL AND c.stage='excluded' AND EXISTS (
       SELECT 1 FROM email_drafts d WHERE d.contact_id=c.id AND d.state IN ('pending_approval','approved','queued','sending'))

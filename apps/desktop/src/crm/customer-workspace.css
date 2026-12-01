@@ -14,7 +14,7 @@
 .customer-entity-tabs .button[aria-pressed="true"] { background: var(--ftw-accent-soft); color: var(--ftw-accent); border-color: var(--ftw-accent); }
 .customer-contact-pane:not([hidden]) { flex: 1; min-height: 0; }
 .customer-workspace-tabs [hidden] { display: none !important; }
-.customer-company-link { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .72rem; color: var(--ftw-muted); margin-inline-start: 2.18rem; }
+.customer-company-link { display: block; max-width: calc(100% - 2.18rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .72rem; color: var(--ftw-muted); margin-inline-start: 2.18rem; }
 .customer-company-link:hover { color: var(--ftw-accent); text-decoration: underline; }
 .customer-command { grid-column: 1 / -1; min-width: 0; }
 .customer-command .customer-heading { align-items: end; margin-bottom: .95rem; padding: 0; }
@@ -125,7 +125,7 @@
 .customer-grid .customer-add-field { width: 112px; min-width: 112px; }
 .customer-grid .customer-add-field .text-button { display: inline-flex; gap: .25rem; white-space: nowrap; font-size: .75rem; }
 .customer-grid .customer-row-actions { width: 208px; min-width: 208px; }
-.customer-grid .customer-quick-actions { display: flex; align-items: center; gap: .2rem; }
+.customer-grid .customer-quick-actions { display: flex; align-items: center; justify-content: center; gap: .2rem; }
 .customer-grid .customer-quick-actions button { display: inline-flex; align-items: center; gap: .2rem; padding: .35rem; border-radius: .3rem; white-space: nowrap; font-size: .75rem; }
 .customer-grid .customer-quick-actions button:hover { background: var(--ftw-accent-soft); }
 .customer-grid .customer-quick-actions button svg { width: 14px; height: 14px; }
@@ -137,26 +137,39 @@
 .customer-grid td > span, .customer-grid td > button:not(.icon-control) { min-width: 0; max-width: 100%; }
 .customer-grid td > span:not(.customer-status), .customer-grid .grid-cell-button { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .customer-grid td[data-field="name"] { min-width: 0; }
-.customer-grid .grid-cell-button { max-width: 100%; }
+.customer-grid .grid-cell-button { max-width: 100%; padding-inline: 0; }
 .customer-grid .customer-row-avatar { width: 1.68rem; height: 1.68rem; border-radius: .42rem; font-size: .75rem; }
 .customer-grid .customer-name { display: flex; width: 100%; gap: .5rem; }
+.customer-grid .customer-name, .customer-grid .customer-name:hover { text-decoration: none; }
 .customer-name-text { font-weight: 700; }
+.customer-grid .customer-name:hover .customer-name-text { color: var(--ftw-accent); }
 .customer-row-identity small { color: var(--ftw-muted); }
 .customer-column-sort { display: flex; align-items: center; gap: .3rem; max-width: 100%; white-space: nowrap; }
+.customer-grid th[data-field="name"] .customer-column-sort { margin-inline-start: 2.18rem; max-width: calc(100% - 2.18rem); }
+.customer-grid th:is([data-field="stage"], [data-field="sample"], [data-field="level"], [data-field="mail_status"]) .customer-column-sort,
+.customer-grid .customer-status-placeholder { padding-inline-start: .4rem; }
 .customer-column-sort > span { overflow: hidden; text-overflow: ellipsis; }
 .customer-column-sort svg { color: var(--ftw-muted); opacity: .65; }
 .customer-column-sort:hover svg, .customer-grid th[aria-sort] .customer-column-sort svg { opacity: 1; }
 .customer-grid th[aria-sort] .customer-column-sort, .customer-grid th[aria-sort] .customer-column-sort svg { color: var(--ftw-accent); }
-.customer-grid .grid-row-select { position: sticky; left: 0; width: 2.15rem; min-width: 2.15rem; padding-inline: .35rem; }
+.customer-grid .grid-row-select { position: sticky; left: 0; width: 34px; min-width: 34px; padding-inline: .35rem; }
 .customer-grid .grid-row-select input { width: .87rem; height: .87rem; accent-color: var(--ftw-accent); vertical-align: middle; }
-.customer-grid :is(th, td)[data-field="name"]:nth-child(2) { position: sticky; left: 2.15rem; }
+.customer-grid :is(th, td)[data-field="name"]:nth-child(2) { position: sticky; left: 34px; }
 .customer-grid tbody :is(.grid-row-select, [data-field="name"]:nth-child(2), .customer-row-actions) { z-index: 2; }
 .customer-grid thead :is(.grid-row-select, [data-field="name"]:nth-child(2), .customer-row-actions) { z-index: 4; }
 .customer-grid .customer-row-actions { width: 208px; min-width: 208px; position: sticky; right: 0; }
 .customer-grid .customer-row-actions .icon-control { margin-inline: auto; border-color: transparent; background: transparent; font-size: 1rem; }
 .customer-grid .customer-row-actions .icon-control:hover { background: var(--ftw-accent-soft); }
 .customer-grid .customer-row-actions { box-shadow: -1px 0 0 var(--ftw-border); }
-.customer-grid tbody tr:focus-within td { background: var(--ftw-accent-soft); }
+.customer-grid tbody tr[data-selected="true"] td { background: #e3f5f3; }
+.customer-grid tbody :is(button, input):focus-visible { outline: 2px solid var(--ftw-focus); outline-offset: 2px; }
+@media (hover: hover) {
+  .customer-grid tbody tr:not([data-selected="true"]):hover td { background: #f0f7f7; }
+  .customer-grid tbody tr[data-selected="true"]:hover td { background: #d9efec; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .customer-grid .customer-name-text { transition: color .14s ease; }
+}
 .customer-status[data-status="sent_no_reply_seen"] { background: #fff1d7; color: #80510c; }
 .customer-status[data-status="delivery_unknown"] { background: #ede6fb; color: #513688; }
 .customer-grid td[data-field="mail_status"] .customer-status { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
@@ -228,8 +241,9 @@
   }
 }
 @media (max-width: 1100px) {
-  .customer-company-link { margin-inline-start: 0; }
+  .customer-company-link { margin-inline-start: 0; max-width: 100%; }
   .customer-grid .customer-row-avatar { display: none; }
+  .customer-grid th[data-field="name"] .customer-column-sort { margin-inline-start: 0; max-width: 100%; }
   .customer-view-picker .add-view > span { display: none; }
 }
 

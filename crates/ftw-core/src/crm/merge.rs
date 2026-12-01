@@ -33,6 +33,8 @@ pub async fn merge(
     }
 
     let mut input = keep.input;
+    let retained_sample = input.sample_status.clone();
+    let retained_bulk = input.bulk_order_status.clone();
     let old = old.input;
     for (value, fallback) in [
         (&mut input.company_name, old.company_name),
@@ -52,6 +54,24 @@ pub async fn merge(
         if value.is_empty() {
             *value = fallback;
         }
+    }
+    let sample_orders: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM crm_orders WHERE contact_id=? AND kind='sample')",
+    )
+    .bind(&primary.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let bulk_orders: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM crm_orders WHERE contact_id=? AND kind='bulk')",
+    )
+    .bind(&primary.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if sample_orders {
+        input.sample_status = retained_sample;
+    }
+    if bulk_orders {
+        input.bulk_order_status = retained_bulk;
     }
     input.first_contact_at = input
         .first_contact_at
@@ -122,6 +142,7 @@ pub async fn merge(
         "INSERT INTO crm_company_memberships(contact_id,company_id,branch)
          SELECT ?,company_id,branch FROM crm_company_memberships WHERE contact_id=? ON CONFLICT(contact_id) DO NOTHING",
         "UPDATE activities SET contact_id=?,record_revision=record_revision+1 WHERE contact_id=?",
+        "UPDATE crm_orders SET contact_id=?,revision=revision+1,updated_at=unixepoch() WHERE contact_id=?",
         "UPDATE lead_evidence SET contact_id=? WHERE contact_id=?",
         "UPDATE inbox_messages SET contact_id=? WHERE contact_id=?",
         "UPDATE email_messages SET contact_id=? WHERE contact_id=?",

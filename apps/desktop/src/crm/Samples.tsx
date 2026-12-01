@@ -29,7 +29,7 @@ export function SampleWorkspace({ back, openContact, openActivity }: {
   return <section className="sample-workspace">
     <header className="page-heading"><div>
       <button type="button" className="text-button back-link" onClick={back}><ArrowLeft aria-hidden="true" />返回客户管理</button>
-      <h1>样品进度跟踪</h1><p>按客户或批次查看样品进度、测试沟通和反馈。</p></div>
+      <h1>历史样品跟进</h1><p>这里显示原有样品跟进记录；新的样品单和发货批次请在客户详情的「样品与订单」中查看。</p></div>
       {!editor && <FollowupCustomerPicker label="新增样品沟通记录" select={id => { setSelected(id); setEditor({ id }) }} />}
     </header>
     {query.data && <WorkspaceMetrics label="样品进度概览" active={status} select={filter} items={[

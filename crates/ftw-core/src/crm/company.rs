@@ -5,7 +5,7 @@ use ftw_ipc::{
 };
 use sqlx::{sqlite::SqliteRow, Row, SqliteConnection, SqlitePool};
 
-const MEMBERS: &str = "
+pub(super) const MEMBERS: &str = "
     FROM contacts c JOIN contacts anchor ON anchor.id=?
     JOIN crm_contact_dates dates ON dates.id=c.id
     JOIN mail_contact_outreach o ON o.contact_id=c.id
