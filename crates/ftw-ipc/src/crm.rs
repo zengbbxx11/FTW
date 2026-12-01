@@ -170,6 +170,7 @@ pub struct ContactQuery {
     pub page_size: Option<u32>,
     pub group: Option<(String, Option<String>)>,
     pub keyword: String,
+    #[schemars(description = "Customer scope: empty for all, worklist, priority, sample, or in_progress")]
     pub quick_view: String,
     pub country: String,
     pub stage: String,

@@ -8,7 +8,7 @@ FTW · 可直接粘贴给 Codex 或 WorkBuddy 的任务模板
 请只用 FTW MCP 的 list_customers 搜索「[客户名称]」。列出返回的姓名、公司、阶段、客户等级和主要邮箱。若明确指定了某位客户，用 get_customer_development_overview 读取开发概况，需要完整信息时再读取客户详情或时间线。本次只查询。工具不可用时报告实际错误。
 
 【2｜录入候选与跟进】
-请处理这份客户资料：[粘贴公司、联系人、邮箱、网址和已核实信息]。通过 list_customers 查姓名、公司和邮箱，有邮箱时用 check_customer_outreach 查看精确邮箱、同域客户和历史。如果已有唯一对应的客户，先读 get_customer_development_overview；需要编辑时再读取详情，使用最新修订和数据纪元。明确区分事实与推断，待确认信息不要写成已确认事实。若无对应客户，用 create_lead_candidate 保存候选资料。若匹配歧义或返回重复，列给我核对。每次写入使用稳定的 request_id。若我提供的是一次已发生的沟通，再用 add_customer_activity 记录实际发生时间和内容。返回客户或候选 ID、做了什么以及待确认项。这次不发邮件。
+请处理这份客户资料：[粘贴公司、联系人、邮箱、网址和已核实信息]。通过 list_customers 查姓名、公司和邮箱，有邮箱时用 check_customer_outreach 查看精确邮箱、同域客户和历史。如果已有唯一对应的客户，先读 get_customer_development_overview；需要编辑时再读取详情，使用最新修订和数据纪元。明确区分事实与推断，待确认信息不要写成已确认事实。若无对应客户，用 create_lead_candidate 保存候选资料。若匹配歧义或返回重复，列给我核对。每次写入使用稳定的 request_id。若我提供的是一次已发生的沟通，再用 add_customer_activity 记录实际发生时间和内容：详情记录沟通过程和我方处理，客户反馈记录客户明确表达的意见或需求，相同内容不必重复填写。返回客户或候选 ID、做了什么以及待确认项。这次不发邮件。
 
 【3｜起草并转人工审核】
 请用 FTW 给「[客户名或邮箱]」准备一封[语言]的[邮件用途]邮件。重点写[产品、需求或本次跟进内容]，发件邮箱指定为[发件邮箱]。先查询客户、沟通历史和真实收发件地址。首次开发先用 check_customer_outreach 查重；发现阻拦或归属不明确时暂停。用 create_email_draft 创建纯文本草稿，再用 request_email_approval 提交人工审核。返回草稿 ID、主题、收发件邮箱和当前状态，到此停止，等我在 FTW 批准。

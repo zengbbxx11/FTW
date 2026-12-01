@@ -1,6 +1,7 @@
 pub(crate) mod agent_runs;
 pub(crate) mod analytics;
 pub(crate) mod audit_workspace;
+pub(crate) mod company_directory;
 pub(crate) mod search;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,12 @@ pub async fn dispatch(
 ) -> Response {
     let reply = match command {
         Command::Dashboard => dashboard(pool).await,
+        Command::CompanyDirectory { keyword, offset } => {
+            company_directory::list(pool, &keyword, offset).await
+        }
+        Command::UpdateAgentRunReview { input } => {
+            agent_runs::review(pool, crate::crm::Actor::DESKTOP, input).await
+        }
         Command::DataOverview => data_overview(pool).await,
         Command::AgentRuns {
             filter,

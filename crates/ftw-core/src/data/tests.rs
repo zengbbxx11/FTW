@@ -1,6 +1,235 @@
 use super::*;
 use ftw_ipc::data::{SearchCategory, SearchTarget};
 
+async fn parity1111_contact(
+    pool: &SqlitePool,
+    name: &str,
+    company: &str,
+    country: &str,
+    email: &str,
+) -> ftw_ipc::Response {
+    use ftw_ipc::crm::{Command, ContactInput, Method};
+    crate::crm::dispatch(
+        pool,
+        Command::SaveContact {
+            id: None,
+            allow_duplicate: false,
+            input: Box::new(ContactInput {
+                display_name: name.into(),
+                company_name: company.into(),
+                country_region: country.into(),
+                website_url: "https://shared.example.test".into(),
+                methods: if email.is_empty() {
+                    vec![]
+                } else {
+                    vec![Method {
+                        id: None,
+                        kind: "email".into(),
+                        value: email.into(),
+                        label: String::new(),
+                        is_primary: true,
+                        is_verified: false,
+                    }]
+                },
+                ..Default::default()
+            }),
+        },
+        crate::crm::Actor::DESKTOP,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn parity1111_same_company_allows_distinct_contacts_but_same_email_requires_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = crate::storage::open(dir.path(), dir.path()).await.unwrap();
+    for (name, email) in [("Alice", "alice@example.test"), ("Bob", "bob@example.test")] {
+        let reply = parity1111_contact(&pool, name, "Shared Company", "DE", email).await;
+        assert!(
+            matches!(reply,ftw_ipc::Response::Crm { data } if matches!(*data,ftw_ipc::crm::Result::Saved { .. }))
+        );
+    }
+    let reply =
+        parity1111_contact(&pool, "Different name", "Other", "US", "alice@example.test").await;
+    assert!(
+        matches!(reply,ftw_ipc::Response::Crm { data } if matches!(&*data,ftw_ipc::crm::Result::Duplicates { matches } if matches.len()==1 && matches[0].reason=="email"))
+    );
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn parity1111_duplicate_review_is_versioned_shared_audited_and_preserves_response() {
+    use ftw_ipc::{
+        crm::Source,
+        data::{AgentRunFilter, AgentRunRecord, AgentRunReviewInput, RunDisposition},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let pool = crate::storage::open(dir.path(), dir.path()).await.unwrap();
+    parity1111_contact(&pool, "Final Customer", "Company", "DE", "").await;
+    let id: String = sqlx::query_scalar("SELECT id FROM contacts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let body=serde_json::json!({"status":"crm","data":{"kind":"duplicates","matches":[{"id":id,"display_name":"Final Customer","entity":"contact","reason":"domain"}]}}).to_string();
+    sqlx::query("INSERT INTO agent_requests(operation,request_id,actor_id,payload_sha256,response_json) VALUES('create_customer','.local-mcp.test-request-1111','local-mcp','fixture',?)")
+        .bind(&body).execute(&pool).await.unwrap();
+    let epoch = crate::storage::changes(&pool).await.unwrap().epoch;
+    let input = |revision, disposition| AgentRunReviewInput {
+        agent_id: "local-mcp".into(),
+        operation: "create_customer".into(),
+        request_id: "test-request-1111".into(),
+        expected_revision: revision,
+        expected_epoch: epoch.clone(),
+        disposition,
+        contact_id: Some(id.clone()),
+        note: "Distinct colleague; already created".into(),
+    };
+    assert!(
+        matches!(agent_runs::list(&pool,AgentRunFilter::Attention,"",0,None).await.unwrap(),Reply::AgentRuns { counts,.. } if counts.attention==1)
+    );
+    agent_runs::review(
+        &pool,
+        crate::crm::Actor::DESKTOP,
+        input(0, RunDisposition::Linked),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        agent_runs::review(
+            &pool,
+            crate::crm::Actor::DESKTOP,
+            input(0, RunDisposition::Closed)
+        )
+        .await
+        .unwrap_err(),
+        "agent_review_conflict"
+    );
+    let Reply::AgentRuns { counts, rows } =
+        agent_runs::list(&pool, AgentRunFilter::Recorded, "", 0, None)
+            .await
+            .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!((counts.attention, counts.recorded), (0, 1));
+    assert!(
+        matches!(&rows[0].record,AgentRunRecord::Request { success:Some(false),requires_human:false,duplicates,review:Some(review),.. } if duplicates.len()==1 && review.contact_id.as_ref()==Some(&id))
+    );
+    let stored: String = sqlx::query_scalar("SELECT response_json FROM agent_requests")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, body);
+    agent_runs::review(
+        &pool,
+        crate::crm::Actor {
+            source: Source::Agent,
+            id: "local-mcp",
+            agent_run_id: None,
+        },
+        input(1, RunDisposition::Pending),
+    )
+    .await
+    .unwrap();
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT source) FROM audit_logs WHERE entity='agent_request_review'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audits, 2);
+    pool.close().await;
+    let pool = crate::storage::open(dir.path(), dir.path()).await.unwrap();
+    assert!(
+        matches!(agent_runs::list(&pool,AgentRunFilter::Attention,"",0,None).await.unwrap(),Reply::AgentRuns { counts,.. } if counts.attention==1)
+    );
+    let (first, second) = tokio::join!(
+        agent_runs::review(
+            &pool,
+            crate::crm::Actor::DESKTOP,
+            input(2, RunDisposition::Linked)
+        ),
+        agent_runs::review(
+            &pool,
+            crate::crm::Actor::DESKTOP,
+            input(2, RunDisposition::Closed)
+        )
+    );
+    assert!(matches!(
+        (&first, &second),
+        (Ok(_), Err("agent_review_conflict")) | (Err("agent_review_conflict"), Ok(_))
+    ));
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn parity1111_company_directory_groups_without_linking_and_paginates_all_companies() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = crate::storage::open(dir.path(), dir.path()).await.unwrap();
+    for n in 0..23 {
+        parity1111_contact(
+            &pool,
+            &format!("Person {n}"),
+            &format!("Company {n:02}"),
+            "DE",
+            "",
+        )
+        .await;
+    }
+    parity1111_contact(&pool, "Colleague", "Company 00", "DE", "").await;
+    let Reply::CompanyDirectory {
+        rows,
+        total,
+        has_more,
+    } = company_directory::list(&pool, "", 0).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!((rows.len(), total, has_more), (20, 23, true));
+    assert_eq!(rows[0].contacts, 2);
+    assert!(
+        matches!(company_directory::list(&pool,"",20).await.unwrap(),Reply::CompanyDirectory { rows,total:23,has_more:false } if rows.len()==3)
+    );
+    let memberships: i64 = sqlx::query_scalar("SELECT count(*) FROM crm_company_memberships")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(memberships, 0);
+    let (id, revision): (String, i64) =
+        sqlx::query_as("SELECT id,record_revision FROM contacts WHERE display_name='Person 0'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let epoch = crate::storage::changes(&pool).await.unwrap().epoch;
+    let response = crate::crm::dispatch(
+        &pool,
+        ftw_ipc::crm::Command::SaveCompanyProfile {
+            anchor: ftw_ipc::views::CellTarget {
+                id,
+                revision,
+                epoch,
+            },
+            profile: None,
+            include_group: true,
+            input: ftw_ipc::crm::CompanyProfileInput {
+                name: "Unified Company".into(),
+                website: String::new(),
+                notes: String::new(),
+                aliases: vec!["CompanyAlias1111".into()],
+            },
+        },
+        crate::crm::Actor::DESKTOP,
+    )
+    .await;
+    assert!(
+        matches!(response,ftw_ipc::Response::Crm { data } if matches!(*data,ftw_ipc::crm::Result::Saved { .. }))
+    );
+    assert!(
+        matches!(company_directory::list(&pool,"CompanyAlias1111",0).await.unwrap(),Reply::CompanyDirectory { rows,total:1,.. } if rows[0].contacts==2 && rows[0].profile_id.is_some())
+    );
+    pool.close().await;
+}
+
 #[tokio::test]
 async fn analytics_needs_an_observed_correspondence_or_completed_sync() {
     let dir = tempfile::tempdir().unwrap();

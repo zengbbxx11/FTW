@@ -241,6 +241,15 @@ struct RunQuery {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct CompanyDirectoryQuery {
+    #[serde(default)]
+    keyword: String,
+    #[serde(default)]
+    offset: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct MailJobUpdate {
     job_id: String,
     action: ftw_ipc::data::MailJobAction,
@@ -304,6 +313,7 @@ struct Search {
     stage: String,
     level: String,
     sample_status: String,
+    #[schemars(description = "Customer scope: empty for all, worklist, priority, sample, or in_progress")]
     quick_view: String,
     page_size: Option<u32>,
     sort: ftw_ipc::crm::ContactSort,
@@ -1816,6 +1826,31 @@ impl Ftw {
             offset: input.offset,
         })
         .await
+    }
+
+    #[tool(
+        description = "List companies grouped from active contacts, including linked profiles and unlinked company/region groups. Search and pagination run over the full database. Open a company with get_customer_company using anchor_id."
+    )]
+    async fn list_company_directory(
+        &self,
+        Parameters(input): Parameters<CompanyDirectoryQuery>,
+    ) -> ToolResult {
+        self.collaborate(Collaboration::CompanyDirectory {
+            keyword: input.keyword,
+            offset: input.offset,
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Resolve a duplicate CRM request by linking its final customer or closing it with a note, or restore it to pending. Read list_agent_runs first for the current review revision and epoch. Does not change the original response, retry an operation, or resolve mail delivery uncertainty."
+    )]
+    async fn update_agent_run_review(
+        &self,
+        Parameters(input): Parameters<ftw_ipc::data::AgentRunReviewInput>,
+    ) -> ToolResult {
+        self.collaborate(Collaboration::UpdateAgentRunReview { input })
+            .await
     }
 
     #[tool(description = "Cancel an unattempted queued job or reopen a confirmed failed job.")]

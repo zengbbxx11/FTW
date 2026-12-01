@@ -85,7 +85,7 @@
   --ftw-radius: .65rem;
   --ftw-gutter: clamp(.75rem, 1.65vw, 1.5rem);
   --ftw-nav-width: 12.5rem;
-  --ftw-drawer-width: 25rem;
+  --ftw-drawer-width: 28.75rem;
   --ftw-panel-shadow: 0 2px 5px #2131490b;
 }
 html { scrollbar-gutter: auto; }

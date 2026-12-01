@@ -1,8 +1,8 @@
 import { useId, useRef, type ReactNode } from 'react'
 import { errorMessage, PAGE_SIZE, type Duplicate } from './api'
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="field"><span>{label}</span>{children}</label>
+export function Field({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
+  return <label className={`field ${className}`}><span>{label}</span>{children}</label>
 }
 
 export function Problem({ error }: { error: unknown }) {

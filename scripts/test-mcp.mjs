@@ -61,7 +61,8 @@ async function exercise(protocol, token) {
       'suggest_customer_detail', 'sync_mailbox', 'update_customer',
       'archive_customer_view', 'edit_customer_activity', 'edit_email_draft', 'get_customer_change_history', 'get_mail_task', 'list_customer_documents', 'query_customer_view', 'read_customer_document', 'save_customer_view', 'upload_customer_document',
       'list_sample_records', 'save_customer_field_definition',
-      'list_customer_duplicates', 'merge_customers', 'set_customer_archived',
+      'list_customer_duplicates', 'merge_customers', 'set_customer_archived', 'list_company_directory', 'update_agent_run_review',
+      'classify_inbox_messages', 'delete_customer_view', 'get_customer_development_overview', 'get_customer_document_mail_asset',
       'import_customer_csv', 'export_customer_csv',
       'get_customer_field_history', 'get_reply_link_candidates', 'list_agent_runs', 'list_contact_suppressions',
       'list_reply_review', 'read_email_attachment', 'suggest_reply_link', 'update_mail_job', 'upload_customer_document_chunk',
@@ -96,7 +97,7 @@ async function exercise(protocol, token) {
       return JSON.parse(response.result.content[0].text)
     }
     const context = await call('get_workbench_context')
-    assert.equal(context.schema_version, 28)
+    assert.equal(context.schema_version, 30)
     assert.equal(context.agent.id, 'local-mcp')
     assert.deepEqual(context.sender_accounts, [])
     const full = await call('get_workbench_definitions', { kind: 'states' })
@@ -116,6 +117,10 @@ async function exercise(protocol, token) {
     const saved = await call('create_customer', customer)
     previousContact = saved.id
     assert.equal(saved.kind, 'saved')
+    const worklist = (await call('list_customer_views')).views.find(view => view.id === 'worklist')
+    assert.equal(worklist.config.query.quick_view, 'worklist')
+    assert.equal(worklist.is_default, true)
+    assert.ok(!(await call('query_customer_view', { view_id: 'worklist' })).rows.some(row => row.id === saved.id))
     assert.deepEqual(await call('create_customer', customer), saved)
     const conflict = await send('tools/call', { name: 'create_customer', arguments: { ...customer, display_name: 'changed' } })
     assert.ok(conflict.error || conflict.result?.isError)
@@ -164,6 +169,8 @@ async function exercise(protocol, token) {
     })
     assert.equal(patch.id, saved.id)
     assert.equal((await call('get_customer', { contact_id: saved.id })).record.input.stage, 'won')
+    assert.ok((await call('list_customers', { quick_view: 'worklist' })).rows.some(row => row.id === saved.id))
+    assert.ok((await call('query_customer_view', { view_id: 'worklist' })).rows.some(row => row.id === saved.id))
     const current = (await call('get_customer', { contact_id: saved.id })).record
     const correction = await call('suggest_customer_detail', {
       request_id: 'correction-' + protocol, contact_id: saved.id, expected_revision: current.record_revision, expected_epoch: current.data_epoch,
@@ -258,7 +265,7 @@ try {
     }
     throw new Error('Core did not start for the isolated MCP fixture')
   })()
-  assert.equal(health.schemaVersion, 28)
+  assert.equal(health.schemaVersion, 30)
   await exercise('2025-06-18')
   for (const protocol of ['2025-06-18', '2025-11-25']) {
     const token = randomBytes(32).toString('hex')

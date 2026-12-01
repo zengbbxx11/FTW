@@ -1,8 +1,12 @@
 # FTW MCP 客户开发、邮件和协作
 
-适用于 1.1.10、Schema 28，当前共有 104 个 MCP 工具。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
+适用于 1.1.14、Schema 30，当前共有 106 个 MCP 工具。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
+
+1.1.11 新增 `list_company_directory`（公司全库搜索与分页）和 `update_agent_run_review`（重复建档提醒关联、处理及恢复）。先用 `list_agent_runs` 读取原记录及当前处理版本；核对最终客户后再提交处理，不修改原请求 ID 或重放旧建档调用。详情与参数见 [CRM 接口](CRM_API.md#1111-公司目录与重复请求核对)。
 
 桌面邮件中心将收件、草稿与审批、SMTP 已接受、发送队列、发送失败、提交结果未知和退信分开查询。收发件搜索按主题与地址在 Core 中筛选，再返回当前页。已发未见回复入口打开原有 CRM 视图，记录仍以最后一次有效的 IMAP 同步为准。
+
+客户工作清单可通过 `list_customer_views` 查到，使用 `query_customer_view` 查询 ID `worklist`，或在 `list_customers` / `query_customers` 中传 `quick_view: "worklist"`。规则与桌面一致，不影响普通客户查询、查重和发信检查；未进入清单的客户仍可按全部客户查询。[筛选规则](CRM_API.md)
 
 工作台、Core 和 MCP 三个 EXE 放在同一目录。便携模式用同一个 `portable.flag` 和数据目录。MCP 适配器按需启动 Core，工作台可以在 Agent 查客户和写草稿时关闭。进行人工审核时需要打开工作台。
 

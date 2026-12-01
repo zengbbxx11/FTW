@@ -1,4 +1,11 @@
 const messages: Record<string, string> = {
+  agent_review_conflict: '处理状态已有新版本，请核对后重新读取。当前输入仍保留。',
+  agent_review_note_required: '请填写处理说明，最多 2000 个字符。',
+  agent_review_contact_required: '请先选择最终客户。',
+  agent_review_not_supported: '这条记录不能用重复建档处理入口解决，请使用对应业务流程。',
+  agent_request_not_found: '找不到原调用记录，请刷新后重试。',
+  agent_review_not_found: '这条记录尚未处理，无需恢复。',
+  contact_not_found: '所选客户已不存在，请重新选择。',
   backup_mail_busy: '邮件发送、收取或审批正在进行，请稍后恢复。',
   backup_restore_failed: '无法恢复此备份，请检查文件及版本。',
   backup_create_failed: '创建一致性备份失败，请检查目录权限与空间。',

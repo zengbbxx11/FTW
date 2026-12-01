@@ -1,11 +1,21 @@
 .contact-workbench {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(20rem, 1fr);
+  grid-template-rows: auto minmax(12rem, 1fr);
   align-items: stretch;
   gap: .85rem 1rem;
   height: 100%;
 }
+.customer-workspace-tabs { display: flex; flex-direction: column; gap: .7rem; min-height: 0; height: 100%; }
+.customer-entity-tabs { flex: none; }
+.customer-entity-tabs .button { display: inline-flex; align-items: center; gap: .35rem; }
+.customer-entity-tabs svg, .company-directory-link svg { width: 17px; height: 17px; flex: none; }
+.company-directory-link { display: inline-flex; align-items: center; gap: .4rem; text-align: start; }
+.customer-entity-tabs .button[aria-pressed="true"] { background: var(--ftw-accent-soft); color: var(--ftw-accent); border-color: var(--ftw-accent); }
+.customer-contact-pane:not([hidden]) { flex: 1; min-height: 0; }
+.customer-workspace-tabs [hidden] { display: none !important; }
+.customer-company-link { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .72rem; color: var(--ftw-muted); margin-inline-start: 2.18rem; }
+.customer-company-link:hover { color: var(--ftw-accent); text-decoration: underline; }
 .customer-command { grid-column: 1 / -1; min-width: 0; }
 .customer-command .customer-heading { align-items: end; margin-bottom: .95rem; padding: 0; }
 .customer-heading h1 { font-size: clamp(1.5rem, 2vw, 1.85rem); line-height: 1.18; }
@@ -165,18 +175,24 @@
 .customer-column-popover .column-config-rows .field > span { display: none; }
 
 .contact-drawer[open] { background: var(--ftw-surface); }
-.contact-drawer[open]:modal { width: min(28.5rem, 96vw); }
+.contact-drawer[open]:modal { width: min(28.75rem, 96vw); }
 .contact-drawer-header { min-height: 3rem; padding-inline: .9rem; }
 .contact-drawer-header .icon-control { border-color: transparent; background: transparent; }
 .contact-drawer-header .icon-control:hover { background: var(--ftw-accent-soft); }
 .contact-drawer .contact-drawer-body { container-type: inline-size; padding: .9rem .85rem; }
 .contact-drawer .customer-avatar { background: #dbf0f1; color: var(--ftw-accent); }
-.contact-drawer .customer-profile-heading { gap: .75rem; padding-bottom: 0; }
+.contact-drawer .customer-profile-heading { gap: .75rem; padding-bottom: .25rem; }
+.contact-drawer .customer-identity > div { min-width: 0; }
+.contact-drawer .customer-identity :is(h1, p) { overflow-wrap: anywhere; }
+.contact-drawer .customer-profile-heading .row-actions { gap: .4rem; }
+.contact-drawer .section-heading { flex-wrap: wrap; align-items: center; gap: .55rem; }
 .contact-drawer .customer-profile-heading h1 { font-size: 1.2rem; }
-.contact-drawer .detail-sections { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .1rem; overflow: visible; }
-.contact-drawer .detail-sections button { display: flex; align-items: center; justify-content: center; gap: .17rem; padding: .45rem .08rem .55rem; font-size: .73rem; }
+.contact-drawer .detail-sections { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.6rem, 1fr)); gap: .1rem .25rem; overflow: visible; }
+.contact-drawer .detail-sections button { display: flex; min-width: 0; align-items: center; justify-content: center; gap: .2rem; padding: .45rem .15rem .55rem; font-size: .76rem; }
+.contact-drawer .customer-interest-cards { grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); }
 @container (max-width: 320px) {
   .contact-drawer .detail-sections .customer-icon { display: none; }
+  .contact-drawer .panel .profile-grid { grid-template-columns: minmax(0, 1fr); }
 }
 .customer-contact-summary { display: grid; gap: .25rem; margin-bottom: .65rem; padding: .35rem .55rem; border-radius: .55rem; background: #f1f7f8; }
 .customer-contact-summary > :is(div, button) { display: flex; min-width: 0; min-height: 1.8rem; align-items: center; gap: .45rem; font-size: .77rem; text-align: start; }
@@ -212,6 +228,7 @@
   }
 }
 @media (max-width: 1100px) {
+  .customer-company-link { margin-inline-start: 0; }
   .customer-grid .customer-row-avatar { display: none; }
   .customer-view-picker .add-view > span { display: none; }
 }

@@ -17,6 +17,7 @@ import { CustomerIcon } from './CustomerIcon'
 import { LeadEvidencePanel } from './LeadEvidence'
 import { ContactHistory } from './ContactHistory'
 import { useViewLayout } from './useViewLayout'
+import { metricScope } from './viewSummary'
 
 const wideDrawer = '(min-width: 1440px)'
 const AdvancedFilters = lazy(() => import('./AdvancedFilters'))
@@ -36,6 +37,7 @@ export function ContactList({ compose, history, files, company, create, importCs
   const records = views.data?.views ?? []
   const [activeId,setActiveId] = useState(initialView ?? '')
   const [preset, setPreset] = useState<string | null>(initialView ?? null)
+  const [temporaryLabel, setTemporaryLabel] = useState<string | null>(null)
   const active = records.find(view => view.id === activeId && !view.archived) ?? records.find(view => view.is_default)
   const [local,setLocal] = useState<{ id: string; revision: number | null; config: ViewConfig } | null>(null)
   const [offset,setOffset] = useState(0)
@@ -83,6 +85,7 @@ export function ContactList({ compose, history, files, company, create, importCs
     setSelection(previous => ({ id, entry, sequence: (previous?.sequence ?? 0) + 1 }))
   }
   const close = () => drawer.current?.close()
+  function showCompany(id: string) { close(); setSelection(null); company(id) }
   useEffect(() => {
     const media = window.matchMedia(wideDrawer)
     function resize() {
@@ -117,11 +120,20 @@ export function ContactList({ compose, history, files, company, create, importCs
   }
   function select(id: string) {
     setPreset(null)
+    setTemporaryLabel(null)
     setBulkSelection({ key: '', data: { targets: {} } })
     setActiveId(id)
     setLocal(null)
     setOffset(0)
     setShowAdvanced(false)
+  }
+  function selectMetric(key: string, label: string) {
+    const target = records.find(view => view.id === (key === 'active' ? 'all' : key) && !view.archived && !view.hidden)
+    if (target) select(target.id)
+    else { setLocal(null); setOffset(0); setBulkSelection({ key: '', data: { targets: {} } }); setShowAdvanced(false) }
+    setTemporaryLabel(target ? null : label)
+    setPreset(key)
+    close()
   }
   function manageColumnFields() {
     close()
@@ -131,12 +143,16 @@ export function ContactList({ compose, history, files, company, create, importCs
   }
   function addColumnField() { manageColumnFields(); setNewField(true) }
   const result = useQuery({
-    queryKey: ['contacts', requestQuery], enabled: !board && fields.isFetched && (!initialView || !views.isPending),
+    queryKey: ['contacts', requestQuery], enabled: !board && fields.isFetched && !views.isPending,
     queryFn: () => request({ action: 'list_contacts', query: requestQuery }, 'contacts'),
   })
   const overview = useQuery({
     queryKey: ['contacts', 'customer-stats'],
     queryFn: () => request({ action: 'customer_stats' }, 'customer_stats'),
+  })
+  const worklistCount = useQuery({
+    queryKey: ['contacts', 'worklist-count'],
+    queryFn: () => request({ action: 'preview_contacts', query: { ...defaultQuery, quick_view: 'worklist' } }, 'contact_preview'),
   })
   const pageRows = result.data?.rows ?? []
   const selectedIndex = pageRows.findIndex(row => row.id === selected)
@@ -167,7 +183,10 @@ export function ContactList({ compose, history, files, company, create, importCs
     </header>
     {views.isError && <Problem error={views.error} />}
     {fields.isError && <Problem error={fields.error} />}
-    <SavedViewBar views={records} active={active} config={config} available={available} catalog={catalog} manageFields={manageColumnFields} savingLayout={layout.busy} baseRevision={local?.id === active?.id ? local?.revision ?? null : null} counts={overview.data} select={select} saved={select} />
+    <SavedViewBar views={records} active={active} config={config} available={available} catalog={catalog} manageFields={manageColumnFields} savingLayout={layout.busy}
+      selectedId={temporaryLabel ? null : active?.id} temporaryLabel={temporaryLabel}
+      baseRevision={local?.id === active?.id ? local?.revision ?? null : preset && active && metricScope(active.config.query ?? {}) !== metricScope(config.query ?? {}) && !temporaryLabel ? active.revision : null}
+      counts={overview.data} select={select} saved={select} />
     <div className="customer-toolbar">
       <div className="customer-search">
         <span className="search-symbol"><CustomerIcon name="search" /></span>
@@ -230,21 +249,29 @@ export function ContactList({ compose, history, files, company, create, importCs
     </div>
     {layout.error != null && <div className="alert warning"><Problem error={layout.error} /><p>列布局未保存，未覆盖其他人的修改。</p><button type="button" className="button" onClick={layout.discard}>重新读取已保存布局</button></div>}
     {columnNotice && <p className="review-notice" role="status">{columnNotice}<button type="button" className="text-button" onClick={() => setColumnNotice('')}>关闭</button></p>}
+    {query.quick_view === 'worklist' && <p className="customer-mail-context">
+      <CustomerIcon name="note" />工作清单显示重点客户及已有回复、样品或业务进展的客户；搜索仅限当前视图。
+      <button type="button" className="text-button" onClick={() => selectMetric('active', '全部客户')}>查看全部客户</button>，或使用全局搜索。
+    </p>}
     {active?.id === 'mail_no_reply' && <p className="customer-mail-context">
       <CustomerIcon name="clock" />仅显示最新发信后已完成 IMAP 同步、暂未查到已关联客户回复的记录。
     </p>}
     {showAdvanced && <Suspense fallback={<Empty>正在加载组合筛选…</Empty>}><AdvancedFilters key={active?.id}
       columns={available} catalog={catalog} filter={query.filter} close={()=>setShowAdvanced(false)}
       query={requestQuery} apply={filter=>{update({filter});setShowAdvanced(false)}} /></Suspense>}
-    {overview.data && <div className="customer-overview" aria-label="全部有效客户统计">
+    {overview.data && <div className="customer-overview" aria-label="客户分类统计">
       {([
-        ['active', '全部客户', 'users'], ['priority', '重点客户', 'star'], ['sample', '样品客户', 'box'],
+        ['worklist', '客户工作清单', 'users'], ['priority', '重点客户', 'star'], ['sample', '样品客户', 'box'],
         ['in_progress', '跟进中', 'growth'],
-      ] as const).map(([key, label, symbol]) => <button type="button" className="customer-metric" key={key} data-metric={key} aria-pressed={preset === key}
-        onClick={() => { configure({ query: config.query }); setPreset(key); setBulkSelection({ key: '', data: { targets: {} } }); setShowAdvanced(false) }}>
-        <span className="customer-metric-icon"><CustomerIcon name={symbol} /></span>
-        <div><strong>{overview.data![key].toLocaleString('zh-CN')}</strong><span>{label}</span></div>
-      </button>)}
+      ] as const).map(([key, label, symbol]) => {
+        const count = key === 'worklist' ? (worklistCount.isError ? undefined : worklistCount.data?.total) : overview.data![key]
+        const countStatus = key === 'worklist' && count === undefined ? (worklistCount.isError ? '数量读取失败' : '数量读取中') : undefined
+        return <button type="button" className="customer-metric" key={key} data-metric={key} aria-pressed={metricScope(query) === key}
+          onClick={() => selectMetric(key,label)}>
+          <span className="customer-metric-icon"><CustomerIcon name={symbol} /></span>
+          <div><strong aria-label={countStatus} title={countStatus}>{count === undefined ? '—' : count.toLocaleString('zh-CN')}</strong><span>{label}</span></div>
+        </button>
+      })}
     </div>}
     </div>
     <section className="customer-data" aria-label={board ? '客户看板' : '客户表格'}>
@@ -255,7 +282,12 @@ export function ContactList({ compose, history, files, company, create, importCs
       </div>}
       {result.isError && <Problem error={result.error} />}
       {result.data && <>
-        {result.data.rows.length === 0 ? <Empty>{isFiltered(query) || query.filter ? <>
+        {result.data.rows.length === 0 ? <Empty>{query.quick_view === 'worklist' ? <>
+          <p>工作清单中暂无符合条件的客户。其他客户仍可在全部客户中查看。</p><div className="row-actions">
+            <button className="button" onClick={() => configure({ query: { ...defaultQuery, quick_view: 'worklist' } })}><CustomerIcon name="restore" />清除其他筛选</button>
+            <button className="button" onClick={() => selectMetric('active', '全部客户')}><CustomerIcon name="users" />查看全部客户</button>
+          </div>
+        </> : isFiltered(query) || query.filter ? <>
           <p>没有符合筛选条件的客户。</p><button className="button" onClick={()=>configure({query:{...defaultQuery}})}>
             <CustomerIcon name="restore" />清除筛选
           </button>
@@ -267,7 +299,7 @@ export function ContactList({ compose, history, files, company, create, importCs
           setSelection={data => { if (liveBulkKey.current === bulkKey) setBulkSelection({ key: bulkKey, data }) }} filtering={requestQuery.keyword !== query.keyword}
           columns={columns} catalog={catalog} density={config.density ?? 'standard'} open={open} activeRow={selected} order={query.order?.[0]}
           editCustomer={id => open(id, 'edit')} showMail={id => open(id, 'mail')} emailPreview={Boolean(active?.id.startsWith('mail_'))}
-          followup={id => open(id, 'followup')} addField={addColumnField} changeColumns={items => layout.change({ columns: items })}
+          followup={id => open(id, 'followup')} company={showCompany} addField={addColumnField} changeColumns={items => layout.change({ columns: items })}
           resize={widths=>layout.change({columns:columns.map(column=>({...column,width:widths[column.field]??column.width}))})}
           sort={field=>update({order:[{field,descending:query.order?.[0]?.field===field && !query.order[0].descending}]})} />}
         <div className="customer-list-footer">
@@ -299,7 +331,7 @@ export function ContactList({ compose, history, files, company, create, importCs
         drawerTrigger.current?.focus()
       }}>
       <div className="customer-drawer-grip" role="separator" aria-label="调整客户详情宽度" aria-orientation="vertical"
-        aria-valuemin={340} aria-valuemax={620} aria-valuenow={drawerWidth ?? 420} tabIndex={0}
+        aria-valuemin={340} aria-valuemax={620} aria-valuenow={drawerWidth ?? 460} tabIndex={0}
         onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
         onPointerMove={event => {
           if (event.currentTarget.hasPointerCapture(event.pointerId) && drawer.current)
@@ -320,7 +352,7 @@ export function ContactList({ compose, history, files, company, create, importCs
         </div>
       </header>
       <div className="contact-drawer-body" role="region" aria-label="客户资料和跟进" tabIndex={0}>
-        {selection && <ContactDetail key={selection.id + selection.sequence} id={selection.id} entry={selection.entry} back={close} openRelated={open} compose={compose} history={history} files={files} company={company} drawer />}
+        {selection && <ContactDetail key={selection.id + selection.sequence} id={selection.id} entry={selection.entry} back={close} openRelated={open} compose={compose} history={history} files={files} company={showCompany} drawer />}
       </div>
     </dialog>
   </section>
@@ -726,7 +758,7 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
       <div className="customer-identity">
         <span className="customer-avatar" aria-hidden="true">{Array.from(input.display_name)[0]?.toUpperCase()}</span>
         <div><h1>{input.display_name}</h1>
-          <p>{[input.company_name, input.country_region, archived ? '已归档' : ''].filter(Boolean).join(' · ')}</p>
+          <p>{input.company_name && <button className="text-button" onClick={() => company(id)}>{input.company_name}</button>}{input.company_name && input.country_region && ' · '}{input.country_region}{archived && ' · 已归档'}</p>
           <span className="stage-tag" data-stage={input.stage}>{stages[input.stage]}</span>
           {input.customer_level && <span className="customer-status" data-status="level">{stateLabel(catalog,'customer_level',input.customer_level)}</span>}
         </div>
@@ -737,7 +769,7 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
         {!archived && section !== 'activity' && <button className="button" onClick={() => { setStartFollowup(true); setSection('activity') }}>
           <CustomerIcon name="addActivity" />新增跟进
         </button>}
-        {!record.merged_into && <ConfirmButton label={archived ? '恢复这个客户？' : '归档这个客户？已有跟进仍可查看。'}
+        {!record.merged_into && <ConfirmButton label={archived ? '恢复这个客户并重新显示在默认客户列表中？' : '归档后客户将从默认列表隐藏，资料和历史保留。归档期间不能编辑、发信或新增跟进，新的客户回复可能无法自动关联。可通过筛选已归档客户恢复。'}
           disabled={archive.isPending} onConfirm={() => archive.mutate({ archived: !archived, target: targetFor(record) })}>
           <CustomerIcon name={archived ? 'restore' : 'archive'} />{archived ? '恢复客户' : '归档客户'}
         </ConfirmButton>}

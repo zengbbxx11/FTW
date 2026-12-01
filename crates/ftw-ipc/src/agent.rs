@@ -185,6 +185,13 @@ pub enum Collaboration {
         id: String,
         contact_id: String,
     },
+    CompanyDirectory {
+        keyword: String,
+        offset: u32,
+    },
+    UpdateAgentRunReview {
+        input: crate::data::AgentRunReviewInput,
+    },
     ListRuns {
         filter: crate::data::AgentRunFilter,
         keyword: String,

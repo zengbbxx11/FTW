@@ -119,7 +119,7 @@ export type ContactQuery = {
   page_size?: 20 | 50 | 100
   group?: [string, string | null] | null
   keyword: string
-  quick_view: '' | 'priority' | 'sample' | 'in_progress'
+  quick_view: '' | 'worklist' | 'priority' | 'sample' | 'in_progress'
   country: string
   stage: string
   level: string

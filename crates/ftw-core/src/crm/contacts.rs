@@ -15,6 +15,18 @@ fn sample_filter() -> String {
     format!("({} IN ('planned','in_progress','in_transit','evaluating') OR (c.sample_status='' AND c.stage='sample_in_progress'))", state_sql("sample_status"))
 }
 
+fn worklist_filter() -> String {
+    format!(
+        "({} OR (c.stage NOT IN ('paused','lost','excluded') AND (
+            c.stage IN ('replied','requirements','quote_sample','sample_in_progress','negotiation','won')
+            OR {} IN ('planned','in_progress','in_transit','evaluating','passed','complete','failed')
+            OR outreach.last_reply_at IS NOT NULL
+        )))",
+        priority_filter(),
+        state_sql("sample_status")
+    )
+}
+
 const IN_PROGRESS_FILTER: &str = "c.stage IN ('contacted','replied','requirements','quote_sample','sample_in_progress','negotiation')";
 
 pub async fn stats(pool: &SqlitePool) -> Result<Reply> {
@@ -168,6 +180,9 @@ async fn append_match_conditions(
     }
     match filters.quick_view.as_str() {
         "" => {}
+        "worklist" => {
+            query.push(" AND ").push(worklist_filter());
+        }
         "priority" => {
             query.push(" AND ").push(priority_filter());
         }
@@ -510,6 +525,10 @@ pub async fn save(
             },
         )
         .await?;
+        let matches: Vec<_> = matches
+            .into_iter()
+            .filter(|item| item.reason == "email")
+            .collect();
         if !matches.is_empty() {
             return Ok(Reply::Duplicates { matches });
         }

@@ -15,11 +15,12 @@ export function useSavedViews() {
   return useQuery({ queryKey: ['crm-views'], queryFn: () => request({ action: 'list_views', include_archived: true }, 'views') })
 }
 
-export function SavedViewBar({ views, active, config, baseRevision, counts, select, saved, available, catalog, savingLayout = false }: {
+export function SavedViewBar({ views, active, config, baseRevision, counts, select, saved, available, catalog, savingLayout = false, selectedId = active?.id, temporaryLabel }: {
   views: SavedView[]; active?: SavedView; config: ViewConfig; baseRevision: number | null
   counts?: { active: number; priority: number; sample: number }; select: (id: string) => void; saved: (id: string) => void
   available: AvailableColumn[]; catalog: StateOption[]; manageFields?: () => void
   savingLayout?: boolean
+  selectedId?: string | null; temporaryLabel?: string | null
 }) {
   const [manager, setManager] = useState(false)
   const [editor, setEditor] = useState<ViewInput | null>(null)
@@ -47,7 +48,7 @@ export function SavedViewBar({ views, active, config, baseRevision, counts, sele
       if (active?.id === view.id) select(views.find(item => item.is_default && item.id !== view.id)?.id ?? 'all')
     },
   })
-  const dirty = baseRevision !== null
+  const dirty = baseRevision !== null && selectedId !== null
   const live = views.filter(view => !view.archived)
   function edit(view: SavedView, configuration = view.config): ViewInput {
     return { id: view.id, expected_revision: view.id === active?.id && configuration === config ? baseRevision ?? view.revision : view.revision, name: view.name, is_default: view.is_default, hidden: view.hidden, config: configuration }
@@ -61,13 +62,14 @@ export function SavedViewBar({ views, active, config, baseRevision, counts, sele
       <div className="customer-view-picker">
       <nav className="customer-view-tabs" aria-label="保存的客户视图">
       {live.filter(view=>!view.hidden || view.id === active?.id).map(view =>
-        <button key={view.id} className="button" aria-pressed={active?.id === view.id} onClick={() => select(view.id)}>
-          <CustomerIcon name={view.id === 'priority' ? 'star' : view.id === 'sample' ? 'box'
+        <button key={view.id} className="button" aria-pressed={selectedId === view.id} onClick={() => select(view.id)}>
+          <CustomerIcon name={view.id === 'worklist' ? 'note' : view.id === 'priority' ? 'star' : view.id === 'sample' ? 'box'
             : view.id.startsWith('mail_') ? 'mail' : view.config.layout === 'board' ? 'board' : 'grid'} />
           {view.name}{dirty && active?.id === view.id ? ' *' : ''}
           {counts && ['all','priority','sample'].includes(view.id) && <span className="view-count">{counts[view.id === 'all' ? 'active' : view.id as 'priority' | 'sample']}</span>}
         </button>)}
       </nav>
+      {temporaryLabel && <span className="button" aria-current="true">临时视图：{temporaryLabel}</span>}
       <HelpTip label="新建视图"><button className="button add-view" aria-label="新建视图" onClick={() => create()}>
         <CustomerIcon name="plus" /><span>新建视图</span>
       </button></HelpTip>

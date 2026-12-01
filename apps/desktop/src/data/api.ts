@@ -25,11 +25,15 @@ export type SearchHit = { target: SearchTarget; category: Exclude<SearchCategory
   detail: string; preview: string; occurred_at: number }
 
 export type AgentRunFilter = 'all' | 'active' | 'recorded' | 'attention'
+export type RunReview = { disposition: 'linked' | 'closed' | 'pending'; contact_id: string | null; note: string; revision: number; actor_id: string; source: string; updated_at: number }
+export type RunReviewInput = { agent_id: string; operation: string; request_id: string; expected_revision: number; expected_epoch: string; disposition: RunReview['disposition']; contact_id: string | null; note: string }
+export type CompanyDirectoryRow = { anchor_id: string; profile_id: string | null; name: string; regions: string; contacts: number; contacted: number; last_contact_at: number | null }
 export type AgentRunRecord =
   | { run_type: 'mail'; agent_id: string; agent_name: string; task_id: string; customers: number; jobs: number;
       active: number; accepted: number; failures: number; unknown: number; bounced: number }
   | { run_type: 'request'; agent_id?: string; agent_name?: string; operation: string; request_id: string; result: string;
-      outcome: string | null; entity_id: string | null; success: boolean | null; retryable: boolean; requires_human: boolean }
+      outcome: string | null; entity_id: string | null; success: boolean | null; retryable: boolean; requires_human: boolean;
+      duplicates: { id: string; display_name: string; entity: string; reason: string }[]; review: RunReview | null; review_epoch: string }
 export type AgentRun = { record: AgentRunRecord; state: Exclude<AgentRunFilter, 'all'>; occurred_at: number }
 export type AgentMailJob = { id: string; draft_id: string; contact_id: string; contact_name: string; subject: string;
   purpose: string; state: string; outcome: string | null; occurred_at: number; can_cancel: boolean; can_reopen: boolean }
@@ -43,6 +47,8 @@ export type MailAnalytics = {
 }
 
 type Reply = DashboardData
+  | { kind: 'company_directory'; rows: CompanyDirectoryRow[]; total: number; has_more: boolean }
+  | { kind: 'agent_run_reviewed'; revision: number }
   | { kind: 'data_overview'; customers: number; mail_records: number }
   | { kind: 'search'; counts: Record<SearchCategory, number>; rows: SearchHit[] }
   | { kind: 'agent_runs'; counts: Record<AgentRunFilter, number>; rows: AgentRun[] }
@@ -59,6 +65,8 @@ type Reply = DashboardData
       mappings: { source: string; field: string }[]; unused_columns: number }
 
 type Command =
+  | { action: 'company_directory'; keyword: string; offset: number }
+  | { action: 'update_agent_run_review'; input: RunReviewInput }
   | { action: 'dashboard' | 'data_overview' | 'backups' | 'create_backup' | 'export_contacts' }
   | { action: 'search'; keyword: string; category: SearchCategory; offset: number }
   | { action: 'agent_runs'; filter: AgentRunFilter; keyword: string; offset: number }

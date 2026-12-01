@@ -1,6 +1,6 @@
 # Core 进程与存储
 
-当前源码版本为 1.1.10，Schema 28；[当前实现与验证范围](PROJECT_STATUS.md)。1.1.8 增加可恢复的来信分类及视图删除通知；1.1.9 统一选择控件和表格列布局保存，没有新增数据库迁移或 MCP 工具。
+当前源码版本为 1.1.14，Schema 30；[当前实现与验证范围](PROJECT_STATUS.md)。桌面和 MCP 共用公司目录、客户查重、任务核对和客户工作清单查询服务。Schema 29 独立保存重复调用的处理标记，不改写原调用响应。
 
 `workbench.exe` 的本地 WebView 通过 Tauri 命令 `core_health`、`core_changes`、`crm_request`、`mail_request`、`inbox_request` 和 `data_request` 调用 Core。`ftw-mcp.exe` 通过同一 Core 的受限入口执行已授权的 CRM、文件、审计、任务及邮件操作。Core 负责输入校验、主体识别、权限、版本检查和事务。MCP 可在桌面关闭时按需启动 Core。[MCP 工具和权限](MCP_MAIL.md)
 
@@ -28,7 +28,7 @@
 
 ## SQLite 路径和迁移
 
-Core 打开 `data/workbench.db`，连接启用外键、WAL、FULL 同步和五秒锁等待。SQLx 使用内嵌迁移和自身的 `_sqlx_migrations` 表，健康检查读取最近成功迁移的版本。当前源码的最新迁移为 `0028_inbox_handling.sql`。迁移失败时 Core 记录错误并退出，升级前的一致性快照用于恢复。[按顺序查看 SQLx 迁移](../crates/ftw-core/migrations)
+Core 打开 `data/workbench.db`，连接启用外键、WAL、FULL 同步和五秒锁等待。SQLx 使用内嵌迁移和自身的 `_sqlx_migrations` 表，健康检查读取最近成功迁移的版本。当前源码的最新迁移为 `0030_customer_worklist.sql`。迁移失败时 Core 记录错误并退出，升级前的一致性快照用于恢复。[按顺序查看 SQLx 迁移](../crates/ftw-core/migrations)
 
 打开已有数据库且检测到待应用迁移时，Core 在新迁移前通过 SQLite Online Backup API 生成一致性快照。快照放在数据根目录的 `backups` 下，备份失败时停止升级。保留升级前的原始设置和迁移版本。历史发件附件和限长收件原文随数据库备份。新版附件和按需下载的大邮件保存在不可变对象文件，Core 校验并复制备份引用的对象。恢复前验证完整性和迁移校验和，创建当前库的安全备份，再替换内容。恢复期间暂停发件、审批和收件，旧审批失效，恢复的排队及发送中任务记录为结果未知。
 
@@ -59,6 +59,14 @@ Core 打开 `data/workbench.db`，连接启用外键、WAL、FULL 同步和五�
 
 - 本机接口采用规格允许的 Windows IPC。Core 不监听 TCP，浏览器侧只有受限的 Tauri 命令。
 - WebView2 使用系统 Evergreen Runtime。工作台启动前检测缺失的运行时，显示本机错误对话框。开发版使用独立的 WebView2 数据目录，避免与发布版并行时争用用户配置。
+
+### Schema 30
+
+`0030_customer_worklist.sql` 添加客户工作清单保存视图；原默认视图为内置“全部客户”时切换默认，其他默认视图保留。仅调整视图记录，不改写客户和邮件数据。筛选规则由 Core 的 `quick_view: worklist` 提供，桌面与 MCP 共用。
+
+### Schema 29
+
+`0029_agent_request_reviews.sql` 增加独立的重复建档调用处理表，以操作与原请求编号关联原记录。处理状态、最终客户、说明、操作者和修订号单独持久化，不改写原响应或幂等记录。处理和恢复均在 Core 事务中检查数据纪元、修订号并写入审计；提交后通过现有变更计数通知 UI 刷新。
 
 ### Schema 28
 

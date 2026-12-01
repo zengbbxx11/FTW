@@ -1,6 +1,6 @@
 # FTW CRM 内部接口与共享数据合约
 
-适用于 1.1.10，数据库 Schema 28。全库跟进筛选、自建视图删除和可恢复来信分类沿用 1.1.8；本轮通过现有视图接口自动保存表格显示设置，没有新增业务接口。当前实现和验证范围见[项目状态](PROJECT_STATUS.md)。
+适用于 1.1.14，数据库 Schema 30。公司目录查询和重复建档处理状态服务自 1.1.11 起提供；当前实现和验证范围见[项目状态](PROJECT_STATUS.md)。
 
 桌面 WebView 通过 Tauri 的 `crm_request` 调用 Core，参数对象包含 `command`。Rust 调用者可以使用 `ftw_ipc::crm::Command` 与 `ftw_ipc::crm::Result`。桌面操作由 Core 识别为 `manual`。MCP 经受限命令进入同一套 CRM 校验，Core 记录 Agent 来源和请求标识。下表是主要桌面接口，MCP 客户端用 [MCP 工具合约](MCP_MAIL.md)。
 
@@ -34,11 +34,11 @@ IPC 响应返回 `{"status":"crm","data":{...}}`。桌面命令直接返回 `dat
 
 常规列表分页结果含 `has_more`，客户视图可选择下文的分页大小。联系时间和发生时间使用 UTC Unix 秒，桌面按本地时区显示。归档后的联系人及跟进仍可读取，恢复后可继续编辑。候选写入的 `expected` 由当前 `record_revision` 和 `data_epoch` 组成，字段名为 `revision` 与 `epoch`。转正在同一事务中创建联系人、写入关联并记录审计，重复调用返回已有联系人。调查摘要、备注和置信度留在候选记录中，正式客户证据列表包含转正候选的证据并标记来源。
 
-去重按规范化邮箱、网站域名、公司与国家组合提示。匹配的记录由调用者复核，确认时重新提交 `allow_duplicate: true`，源记录不会合并或删除。每种渠道最多设一个主要账号。产品兴趣为自由文本，数量用非负整数，可标记为估算。联系方式和产品兴趣随联系人事务提交并保留已有子项 ID。
+查重查询可按规范化邮箱、网站域名、公司与国家组合提示。建档仅阻断邮箱相同的匹配，由调用者复核后按现有规则提交 `allow_duplicate: true`；同公司或同域名允许不同联系人正常建档，源记录不会合并或删除。每种渠道最多设一个主要账号。产品兴趣为自由文本，数量用非负整数，可标记为估算。联系方式和产品兴趣随联系人事务提交并保留已有子项 ID。
 
 业务错误为 `crm_invalid_field`（`detail` 是字段或校验名称）、`crm_not_found`、`crm_read_only` 和 `database_unavailable`。常规错误响应不包含 SQL 或客户正文。Core 事务审计保存操作者、来源、操作和对象 ID。
 
-`quick_view` 支持 `priority` 与 `sample`。跟进可保存独立的 `channel`、`followup_category` 与 `customer_feedback`。这些字段缺省时保存为空文本，旧跟进在迁移后继续可读。
+`quick_view` 支持 `worklist`、`priority`、`sample` 与 `in_progress`，空值查询全部有效客户。`worklist` 选择重点客户，以及未暂停、流失或不开发且有可靠关联客户回复、样品进展或指定业务阶段的客户；重点客户不受暂停、流失和不开发阶段限制。仅已联系或仅发信未见回复不视为进展。筛选在 Core 分页前执行。跟进可保存独立的 `channel`、`followup_category` 与 `customer_feedback`。这些字段缺省时保存为空文本，旧跟进在迁移后继续可读。
 
 客户 CSV 的桌面入口为「数据与审计 → 客户 CSV」。预览在事务中校验并回滚，正式导入重新检验，跳过冲突或无效行。CSV 导出含 UTF-8 BOM，导出到数据根目录的 `exports`。
 
@@ -80,6 +80,16 @@ cargo run --locked -p ftw-ipc --example crm_schema -- result
 - 桌面 `inbox_request` 的 `list` 新增可选 `filter`：`all`（默认）、`review`、`unassociated`、`non_customer`。旧 `unmatched=true` 同样使用新的客户待核对规则。
 - `classify` 接收 `targets:[{id,expected_revision}]` 与 `non_customer`，每次 1–100 个明确邮件 ID，事务化执行；版本来自来信 `handling_revision`。已确认的客户关联不能直接标记非客户；未确认的初步关联在标记时解除，恢复后按现有客户线索重新核对。
 - 来信新增 `non_customer` 和 `handling_revision`。`review_link` 可附 `expected_handling_revision`，防止旧核验页面覆盖最新分类。冲突返回 `mail_link_changed`。
+
+## 1.1.11 公司目录与重复请求核对
+
+桌面 Data 操作 `company_directory` 与 MCP `list_company_directory` 共用全库搜索和分页。返回公司名称、地区、联系人数量、已有开发记录人数、最近联系和 `anchor_id`；用该联系人打开现有公司详情。独立公司档案按档案 ID 汇总，未关联的联系人按公司名称与地区归集，不自动建立归属。
+
+`agent_runs` / `list_agent_runs` 的请求记录增加 `duplicates`、`review`、`review_epoch`。原始 `result` 和 `success` 表示当时调用结果；`review` 单独记录后续处理，已处理时不再要求核对，恢复后重新进入待核对。
+
+桌面 `update_agent_run_review` 与同名 MCP 工具共用服务。参数为 `agent_id`、`operation`、`request_id`、`expected_revision`（未处理为 0）、`expected_epoch`、`disposition`（`linked`／`closed`／`pending`）、`contact_id` 和 `note`。关联必须选择存在的客户；不再处理必须填写说明。仅允许处理原结果为 `duplicates` 的请求，不能代替邮件结果核对或资料变更审批。并发冲突返回 `agent_review_conflict`，必须重读后处理。
+
+联系人建档仅将邮箱匹配作为阻断查重；同网站、同公司继续出现在开发概况和公司关联提示中。候选资料的同类建档规则保持一致，邮件发送规则不变。
 
 ## 1.1.9 表格显示设置
 

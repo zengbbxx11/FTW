@@ -1,5 +1,5 @@
 import { Select } from '../ui/Select'
-import { useDeferredValue, useState } from 'react'
+import { useDeferredValue, useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileText, History, MessageSquare, Package, Phone, Plus, Reply, Search, Send, UsersRound, type LucideIcon } from 'lucide-react'
 import { activityTypes, dateInput, dateLabel, editableActivityTypes, fromDateInput, request, sourceLabel,
@@ -63,35 +63,46 @@ export function Timeline({ contact, openContact, startNew = false, initialActivi
     </label>}
     {editor !== null && (
       <ActivityEditor key={editor.activity?.id ?? editor.contactId} activity={editor.activity}
-        contactId={editor.contactId}
+        contactId={editor.contactId} focusSummary={!contact}
         close={() => setEditor(null)} />
     )}
     {query.isPending && <Empty>正在读取跟进…</Empty>}
     {query.isError && <Problem error={query.error} />}
     {query.data && <>
       {query.data.rows.length === 0 ? <Empty>{contact ? '尚无符合条件的跟进。' : '尚无符合条件的跟进。可在客户详情添加记录。'}</Empty>
-        : <ol className="timeline followup-list">{query.data.rows.map(event => {
+        : <ol className="followup-list">{query.data.rows.map(event => {
           const Icon = activityIcons[event.event_type] ?? History
           return <li key={event.id} data-selected={!contact && current?.id === event.id}>
-            <time>{dateLabel(event.occurred_at)}</time>
             <span className="followup-icon" data-type={event.event_type}><Icon aria-hidden="true" /></span>
             <div className="followup-event">
-              <div className="section-heading">
-              <div>{contact ? <strong>{event.summary}</strong> : <button type="button" className="text-button" aria-pressed={current?.id === event.id}
-                onClick={() => setSelected(event.id)}>{event.summary}</button>}
-                <small>{activityTypes[event.event_type]} · {sourceLabel(event.source)}
-                  {!contact && ' · ' + event.contact_name}{event.channel && ' · ' + event.channel}{event.followup_category && ' · ' + event.followup_category}</small></div>
-              <div className="row-actions">
+              <div className="followup-event-heading">
+                <div className="followup-event-title">
+                  {contact ? <strong>{event.summary}</strong> : <button type="button" className="text-button" aria-pressed={current?.id === event.id}
+                    onClick={() => setSelected(event.id)}>{event.summary}</button>}
+                  <time>{dateLabel(event.occurred_at)}</time>
+                </div>
                 {editor === null && event.source !== 'system' && (!contact || contact.archived_at === null) &&
-                  <button className="text-button" onClick={() => setEditor({ contactId: event.contact_id, activity: event })}>
+                  <button type="button" className="text-button followup-edit" onClick={() => setEditor({ contactId: event.contact_id, activity: event })}>
                     <CustomerIcon name="edit" />编辑跟进
                   </button>}
               </div>
+              <div className="followup-meta">
+                <span className="followup-tag" data-kind="type">{activityTypes[event.event_type]}</span>
+                <span className="followup-tag">{sourceLabel(event.source)}</span>
+                {!contact && <span className="followup-tag">客户：{event.contact_name}</span>}
+                {event.channel && <span className="followup-tag">{event.channel}</span>}
+                {event.followup_category && <span className="followup-tag">{event.followup_category}</span>}
               </div>
-              {event.details && <p className="long-text">{event.details}</p>}
-              {event.sample && <small>样品{event.sample.model && ` · ${event.sample.model}`}{event.sample.quantity !== null && ` · ${event.sample.quantity} 件`}
-                {event.sample.batch_ref && ` · 批次 ${event.sample.batch_ref}`}</small>}
-              {contact && event.customer_feedback && <p className="long-text">客户反馈 {event.customer_feedback}</p>}
+              {event.details && <section className="followup-content" aria-label="沟通详情">
+                <h3>沟通详情</h3><p>{event.details}</p>
+              </section>}
+              {event.customer_feedback && <section className="followup-content" data-kind="feedback" aria-label="客户反馈或需求">
+                <h3>客户反馈或需求</h3><p>{event.customer_feedback}</p>
+              </section>}
+              {event.sample && (event.sample.model || event.sample.quantity != null || event.sample.batch_ref) &&
+                <div className="followup-sample"><Package aria-hidden="true" /><span>样品
+                  {event.sample.model && ` · ${event.sample.model}`}{event.sample.quantity != null && ` · ${event.sample.quantity} 件`}
+                  {event.sample.batch_ref && ` · 批次 ${event.sample.batch_ref}`}</span></div>}
             </div>
           </li>
         })}</ol>}
@@ -112,8 +123,6 @@ export function Timeline({ contact, openContact, startNew = false, initialActivi
         {current.sample?.quantity != null && <div><dt>样品数量</dt><dd>{current.sample.quantity} 件</dd></div>}
         {current.sample?.batch_ref && <div><dt>样品批次</dt><dd>{current.sample.batch_ref}</dd></div>}
       </dl>
-      {current.details && <p className="followup-note">{current.details}</p>}
-      {current.customer_feedback && <><h3>客户反馈</h3><p className="followup-note">{current.customer_feedback}</p></>}
       {openContact && <button className="button" onClick={() => openContact(current.contact_id)}><UsersRound aria-hidden="true" />打开客户详情</button>}
     </aside>}
     </div>
@@ -148,9 +157,10 @@ export function FollowupCustomerPicker({ select, label = '新增跟进记录', t
   </ToolPopover>
 }
 
-export function ActivityEditor({ activity, contactId, close, initialType, initialSample }: {
-  activity?: Activity; contactId: string; close: () => void; initialType?: 'sample'; initialSample?: ActivityInput['sample']
+export function ActivityEditor({ activity, contactId, close, initialType, initialSample, focusSummary = true }: {
+  activity?: Activity; contactId: string; close: () => void; initialType?: 'sample'; initialSample?: ActivityInput['sample']; focusSummary?: boolean
 }) {
+  const hintId = useId()
   const [revision] = useState(activity?.revision)
   const [input, setInput] = useState<ActivityInput>({
     contact_id: contactId, event_type: activity?.event_type ?? initialType ?? 'note',
@@ -181,19 +191,19 @@ export function ActivityEditor({ activity, contactId, close, initialType, initia
       close()
     },
   })
-  return <form className="inline-form" onSubmit={event => { event.preventDefault(); mutation.mutate() }}>
+  return <form className="inline-form activity-editor" onSubmit={event => { event.preventDefault(); mutation.mutate() }}>
     <fieldset disabled={mutation.isPending}>
-      <div className="form-grid">
-        <Field label="计入客户联系日期"><Select value={input.counts_as_contact == null ? '' : String(input.counts_as_contact)} onChange={e => setInput(current => ({ ...current, counts_as_contact: e.target.value === '' ? null : e.target.value === 'true' }))}>
-          {activity?.counts_as_contact == null && <option value="">按跟进类型判断</option>}<option value="true">是</option><option value="false">否</option>
-        </Select></Field>
+      <div className="form-grid activity-fields">
+        <Field className="activity-field-wide" label="摘要（必填）"><input required autoFocus={focusSummary} value={input.summary}
+          onChange={e => setInput(old => ({ ...old, summary: e.target.value }))} /></Field>
         {!initialType && <Field label="沟通方式"><Select value={input.event_type} onChange={e => setInput(old => ({ ...old, event_type: e.target.value as ActivityType }))}>
           {editableActivityTypes.map(type => <option value={type} key={type}>{activityTypes[type]}</option>)}
         </Select></Field>}
-        <Field label="发生时间"><input required type="datetime-local" value={dateInput(input.occurred_at || null)}
+        <Field className={initialType ? 'activity-field-wide' : ''} label="计入客户联系日期"><Select value={input.counts_as_contact == null ? '' : String(input.counts_as_contact)} onChange={e => setInput(current => ({ ...current, counts_as_contact: e.target.value === '' ? null : e.target.value === 'true' }))}>
+          {activity?.counts_as_contact == null && <option value="">按跟进类型判断</option>}<option value="true">是</option><option value="false">否</option>
+        </Select></Field>
+        <Field className="activity-field-wide" label="发生时间"><input required type="datetime-local" value={dateInput(input.occurred_at || null)}
           onChange={e => setInput(old => ({ ...old, occurred_at: fromDateInput(e.target.value) ?? 0 }))} /></Field>
-        <Field label="摘要（必填）"><input required autoFocus value={input.summary}
-          onChange={e => setInput(old => ({ ...old, summary: e.target.value }))} /></Field>
         <Field label="沟通渠道"><input placeholder="阿里国际站、邮件等" value={input.channel} onChange={e => setInput(old => ({ ...old, channel: e.target.value }))} /></Field>
         <Field label="跟进类型"><input placeholder="样品物流、认证或需求" value={input.followup_category} onChange={e => setInput(old => ({ ...old, followup_category: e.target.value }))} /></Field>
         {input.event_type === 'sample' && <>
@@ -208,9 +218,11 @@ export function ActivityEditor({ activity, contactId, close, initialType, initia
             <option value="">未记录进度</option>{sampleStates.map(option => <option key={option.code} value={option.code}>{option.label}</option>)}
           </Select></Field>
         </>}
-        <Field label="客户反馈或需求"><textarea name="customer-feedback" rows={3} value={input.customer_feedback} onChange={e => setInput(old => ({ ...old, customer_feedback: e.target.value }))} /></Field>
-        <Field label="详情"><textarea name="details" rows={3} value={input.details}
-          onChange={e => setInput(old => ({ ...old, details: e.target.value }))} /></Field>
+        <Field className="activity-field-wide" label="客户反馈或需求"><textarea name="customer-feedback" rows={3} aria-describedby={`${hintId}-feedback`} value={input.customer_feedback} onChange={e => setInput(old => ({ ...old, customer_feedback: e.target.value }))} />
+          <small className="activity-field-hint" id={`${hintId}-feedback`}>记录客户表达的意见、需求或反馈。</small></Field>
+        <Field className="activity-field-wide" label="详情"><textarea name="details" rows={3} aria-describedby={`${hintId}-details`} value={input.details}
+          onChange={e => setInput(old => ({ ...old, details: e.target.value }))} />
+          <small className="activity-field-hint" id={`${hintId}-details`}>记录沟通过程和我方处理，已有的客户反馈不必重复填写。</small></Field>
       </div>
       {mutation.isError && <Problem error={mutation.error} />}
       <div className="form-footer">

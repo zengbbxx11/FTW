@@ -351,7 +351,7 @@ pub async fn delete(pool: &SqlitePool, actor: Actor<'_>, id: &str, revision: i64
     // Built-in IDs are stable entry points; their visibility is managed separately.
     if matches!(
         id,
-        "all" | "priority" | "sample" | "mail_no_reply" | "mail_replied" | "mail_bounced"
+        "worklist" | "all" | "priority" | "sample" | "mail_no_reply" | "mail_replied" | "mail_bounced"
     ) {
         return Err(Error::Invalid("view_builtin_delete"));
     }

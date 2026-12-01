@@ -4,6 +4,13 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Dashboard,
+    CompanyDirectory {
+        keyword: String,
+        offset: u32,
+    },
+    UpdateAgentRunReview {
+        input: AgentRunReviewInput,
+    },
     DataOverview,
     Search {
         keyword: String,
@@ -212,6 +219,48 @@ pub struct AgentRunCounts {
     pub attention: i64,
 }
 
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
+pub struct AgentRunReviewInput {
+    pub agent_id: String,
+    pub operation: String,
+    pub request_id: String,
+    pub expected_revision: i64,
+    pub expected_epoch: String,
+    pub disposition: RunDisposition,
+    pub contact_id: Option<String>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RunDisposition {
+    Linked,
+    Closed,
+    Pending,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct AgentRequestReview {
+    pub disposition: RunDisposition,
+    pub contact_id: Option<String>,
+    pub note: String,
+    pub revision: i64,
+    pub actor_id: String,
+    pub source: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct CompanyDirectoryRow {
+    pub anchor_id: String,
+    pub profile_id: Option<String>,
+    pub name: String,
+    pub regions: String,
+    pub contacts: i64,
+    pub contacted: i64,
+    pub last_contact_at: Option<i64>,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "run_type", rename_all = "snake_case")]
 pub enum AgentRunRecord {
@@ -243,6 +292,12 @@ pub enum AgentRunRecord {
         retryable: bool,
         #[serde(default)]
         requires_human: bool,
+        #[serde(default)]
+        duplicates: Vec<crate::crm::Duplicate>,
+        #[serde(default)]
+        review: Option<AgentRequestReview>,
+        #[serde(default)]
+        review_epoch: String,
     },
 }
 
@@ -309,6 +364,14 @@ pub struct MailAnalytics {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Result {
+    CompanyDirectory {
+        rows: Vec<CompanyDirectoryRow>,
+        total: i64,
+        has_more: bool,
+    },
+    AgentRunReviewed {
+        revision: i64,
+    },
     MailAnalyticsCsv {
         csv: String,
     },

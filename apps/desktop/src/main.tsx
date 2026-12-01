@@ -4,9 +4,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Activity, BookOpen, Bot, Database, History, LayoutDashboard, Mail, Search, UserSearch, UsersRound, type LucideIcon } from 'lucide-react'
 import { AppShell } from './AppShell'
-import { ContactDetail, ContactEditor, ContactList } from './crm/Contacts'
+import { ContactDetail, ContactEditor } from './crm/Contacts'
 import { CustomerQuality } from './crm/Quality'
 import { CompanyContacts } from './crm/CompanyContacts'
+import { CustomerWorkspace } from './crm/CustomerWorkspace'
 import { LeadDetail, LeadEditor, LeadList } from './crm/Leads'
 import { Timeline } from './crm/Timeline'
 import type { Contact } from './crm/api'
@@ -136,7 +137,7 @@ function App() {
       {page.kind === 'search' && <GlobalSearch focus={searchFocus} keyword={searchKeyword} setKeyword={setSearchKeyword} open={openSearchTarget} />}
       {page.kind === 'data' && <DataTools key={`${page.initialTab ?? 'overview'}:${page.fileContact ?? ''}:${page.fileDocument ?? ''}`} initialTab={page.initialTab} fileContact={page.fileContact} fileDocument={page.fileDocument}
         openContact={openContact} openFileMail={openFileMail} openAuditTarget={openAuditTarget} />}
-      {page.kind === 'contacts' && <ContactList key={page.initialView ?? 'default'} initialView={page.initialView}
+      {page.kind === 'contacts' && <CustomerWorkspace key={page.initialView ?? 'default'} initialView={page.initialView}
         compose={compose} history={history} files={files} company={openCompany} quality={duplicates => setPage({ kind: 'customer-quality', duplicates })} samples={() => setPage({ kind: 'samples' })}
         importCsv={() => setPage({ kind: 'data', initialTab: 'csv' })} create={() => setPage({ kind: 'new-contact' })} />}
       {page.kind === 'customer-quality' && <CustomerQuality key={String(Boolean(page.duplicates))} back={contacts} open={openContact}

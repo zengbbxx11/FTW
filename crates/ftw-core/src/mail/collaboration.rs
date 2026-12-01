@@ -313,7 +313,13 @@ impl MailService {
                 let operation = "confirm_reply_link";
                 // Keep the original request fingerprint for callers that omit the new revision.
                 let fingerprint = if let Some(revision) = expected_handling_revision {
-                    serde_json::json!([message, contact_id, expected_contact, expected_match, revision])
+                    serde_json::json!([
+                        message,
+                        contact_id,
+                        expected_contact,
+                        expected_match,
+                        revision
+                    ])
                 } else {
                     serde_json::json!([message, contact_id, expected_contact, expected_match])
                 };
@@ -813,6 +819,16 @@ impl MailService {
             } => {
                 return super::inbox::response(
                     self.suggest_reply_link(&id, &message, &contact_id).await,
+                );
+            }
+            Collaboration::CompanyDirectory { keyword, offset } => {
+                return data_response(
+                    crate::data::company_directory::list(&self.pool, &keyword, offset).await,
+                );
+            }
+            Collaboration::UpdateAgentRunReview { input } => {
+                return data_response(
+                    crate::data::agent_runs::review(&self.pool, actor, input).await,
                 );
             }
             Collaboration::ListRuns {

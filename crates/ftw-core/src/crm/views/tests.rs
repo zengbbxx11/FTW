@@ -43,8 +43,12 @@ async fn custom_view_deletion_preserves_customers_and_notifies_both_clients() {
         Err(Error::Conflict(1))
     ));
     assert!(matches!(
-        delete(&pool, Actor::DESKTOP, "all", 1).await,
+        delete(&pool, Actor::DESKTOP, "worklist", 2).await,
         Err(Error::Invalid("view_choose_default"))
+    ));
+    assert!(matches!(
+        delete(&pool, Actor::DESKTOP, "all", 2).await,
+        Err(Error::Invalid("view_builtin_delete"))
     ));
     assert!(matches!(
         delete(&pool, Actor::DESKTOP, "priority", 1).await,
@@ -101,6 +105,255 @@ async fn in_progress_quick_filter_matches_global_statistics() {
     assert_eq!(matching.len() as i64, in_progress);
     assert_eq!(matching.len(), 6);
     pool.close().await;
+}
+
+#[tokio::test]
+async fn worklist_uses_shared_full_database_rules_and_real_reply_changes() {
+    use std::collections::HashSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = crate::storage::open(dir.path(), dir.path()).await.unwrap();
+    let cold = add(&pool, "Sent without reply", "", "contacted").await;
+    let automatic = add(&pool, "Automatic reply", "", "prospect").await;
+    let pending = add(&pool, "Unconfirmed reply", "", "prospect").await;
+    let priority_paused = add(&pool, "Priority paused", "", "paused").await;
+    let priority_excluded = add(&pool, "Priority excluded", "", "excluded").await;
+    let paused_sample = add(&pool, "Paused sample", "", "paused").await;
+    let sample = add(&pool, "Legacy sample", "", "prospect").await;
+    let sample_failed = add(&pool, "Sample failed", "", "prospect").await;
+    let not_sent = add(&pool, "Sample not sent", "", "prospect").await;
+    let archived = add(&pool, "Archived priority", "", "won").await;
+    let expected_progress = add(&pool, "Reply stage", "", "replied").await;
+    sqlx::query("UPDATE contacts SET customer_level='重点客户' WHERE id IN (?,?,?)")
+        .bind(&priority_paused)
+        .bind(&priority_excluded)
+        .bind(&archived)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE contacts SET sample_status='样品评估中' WHERE id IN (?,?)")
+        .bind(&sample)
+        .bind(&paused_sample)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE contacts SET sample_status='failed' WHERE id=?")
+        .bind(&sample_failed)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE contacts SET sample_status='not_sent' WHERE id=?")
+        .bind(&not_sent)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE contacts SET archived_at=unixepoch() WHERE id=?")
+        .bind(&archived)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    sqlx::raw_sql("INSERT INTO local_secrets VALUES('worklist-acct',X'00');
+        INSERT INTO email_accounts(id,display_name,email_address,smtp_host,smtp_port,smtp_security,smtp_username,secret_ref)
+        VALUES('worklist-acct','Fixture','sender@example.test','smtp.example.test',465,'tls','sender','worklist-acct');")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO email_drafts(id,contact_id,account_id,recipient,subject,body_text,attachments_json,state,source)
+        VALUES('worklist-draft',?,'worklist-acct','buyer@example.test','Fixture','Fixture','[]','smtp_accepted','manual')")
+        .bind(&cold).execute(&pool).await.unwrap();
+    sqlx::raw_sql("INSERT INTO email_approvals(id,draft_id,revision,content_sha256,approved_by_user,expires_at)
+        VALUES('worklist-approval','worklist-draft',1,'fixture','test',2000000000);
+        INSERT INTO email_outbox_jobs(id,draft_id,approval_id,revision,message_id_header,state)
+        VALUES('worklist-job','worklist-draft','worklist-approval',1,'<worklist-job@example.test>','smtp_accepted');")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO email_messages(id,contact_id,account_id,outbox_id,message_id_header,from_address,to_address,subject,body_text,submitted_at)
+        VALUES('worklist-sent',?,'worklist-acct','worklist-job','<worklist-message@example.test>','sender@example.test','buyer@example.test','Fixture','Fixture',1700000000)")
+        .bind(&cold).execute(&pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO imap_sync_state(account_id,folder,uid_validity,last_uid,last_sync,outcome)
+        VALUES('worklist-acct','INBOX',1,1,1700000100,'ok');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (id, contact, role, state) in [
+        ("auto", &automatic, "automatic", "thread"),
+        ("pending", &pending, "correspondence", "pending"),
+    ] {
+        sqlx::query("INSERT INTO inbox_messages(id,account_id,contact_id,thread_id,message_id_header,raw_sha256,sender,subject,body_text,attachment_names,received_at,raw,kind,message_role,match_state)
+            VALUES(?,'worklist-acct',?,'fixture',?,?, 'buyer@example.test','Fixture','Fixture','[]',1700000200,X'00','message',?,?)")
+            .bind(id).bind(contact).bind(id).bind(id).bind(role).bind(state)
+            .execute(&pool).await.unwrap();
+    }
+    let mut expected: HashSet<String> = [
+        priority_paused,
+        priority_excluded,
+        sample,
+        sample_failed,
+        expected_progress,
+    ]
+    .into_iter()
+    .collect();
+    for number in 0..22 {
+        expected.insert(add(&pool, &format!("Won {number:02}"), "", "won").await);
+    }
+
+    assert_eq!(worklist_ids(&pool, Actor::DESKTOP).await, expected);
+    assert_eq!(worklist_ids(&pool, AGENT).await, expected);
+    assert_eq!(
+        rows(
+            &pool,
+            ContactQuery {
+                keyword: "Sent without reply".into(),
+                ..Default::default()
+            }
+        )
+        .await[0]
+            .id,
+        cold
+    );
+    let before: i64 =
+        sqlx::query_scalar("SELECT revision FROM app_change_counters WHERE domain='mail'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sqlx::query("UPDATE inbox_messages SET match_state='manual' WHERE id='pending'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let after: i64 =
+        sqlx::query_scalar("SELECT revision FROM app_change_counters WHERE domain='mail'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(after > before);
+    sqlx::query("INSERT INTO email_drafts(id,contact_id,account_id,recipient,subject,body_text,attachments_json,state,source)
+        VALUES('later-failure',?,'worklist-acct','buyer@example.test','Fixture','Fixture','[]','failed','manual')")
+        .bind(&pending).execute(&pool).await.unwrap();
+    let replied = rows(
+        &pool,
+        ContactQuery {
+            keyword: "Unconfirmed reply".into(),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(replied[0].mail_outreach.status, "failed");
+    assert!(replied[0].mail_outreach.last_reply_at.is_some());
+    expected.insert(pending);
+    assert_eq!(worklist_ids(&pool, Actor::DESKTOP).await, expected);
+    let mut saved_ids = HashSet::new();
+    let mut offset = 0;
+    loop {
+        let Reply::Contacts { rows, has_more } =
+            query_saved(&pool, AGENT, "worklist", offset).await.unwrap()
+        else {
+            panic!("saved view")
+        };
+        saved_ids.extend(rows.into_iter().map(|row| row.id));
+        if !has_more {
+            break;
+        }
+        offset += 20;
+    }
+    assert_eq!(saved_ids, expected);
+    pool.close().await;
+}
+
+async fn worklist_ids(pool: &SqlitePool, actor: Actor<'_>) -> std::collections::HashSet<String> {
+    let mut ids = std::collections::HashSet::new();
+    let mut offset = 0;
+    loop {
+        let query = ContactQuery {
+            quick_view: "worklist".into(),
+            page_size: Some(20),
+            offset,
+            ..Default::default()
+        };
+        let Reply::Contacts { rows, has_more } = contacts::list(pool, query, actor).await.unwrap()
+        else {
+            panic!("contacts")
+        };
+        ids.extend(rows.into_iter().map(|row| row.id));
+        if !has_more {
+            break;
+        }
+        offset += 20;
+    }
+    ids
+}
+
+#[tokio::test]
+async fn worklist_migration_preserves_user_views_and_default_choices() {
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    for custom_default in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let options = SqliteConnectOptions::new()
+            .filename(data.join("workbench.db"))
+            .create_if_missing(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        let mut previous = sqlx::migrate!("./migrations");
+        previous
+            .migrations
+            .to_mut()
+            .retain(|migration| migration.version <= 29);
+        previous.run(&pool).await.unwrap();
+        let contact = add(&pool, "Existing customer", "法国", "won").await;
+        let old_config = r#"{"query":{"sort":"name"},"layout":"table","density":"compact","columns":[{"field":"name","width":251,"hidden":false,"label":"联系人"}]}"#;
+        sqlx::query("UPDATE crm_views SET config_json=? WHERE id='all'")
+            .bind(old_config)
+            .execute(&pool)
+            .await
+            .unwrap();
+        if custom_default {
+            sqlx::raw_sql("UPDATE crm_views SET is_default=0 WHERE id='all';
+                UPDATE crm_views SET is_default=1 WHERE id='priority';
+                INSERT INTO crm_views(id,name,position,config_json) VALUES('custom-worklist','客户工作清单',500,'{}');")
+                .execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+        let pool = crate::storage::open(&data, dir.path()).await.unwrap();
+        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 30);
+        let Reply::Views { views } = list(&pool, AGENT, false).await.unwrap() else {
+            panic!("views")
+        };
+        let worklist = views.iter().find(|view| view.id == "worklist").unwrap();
+        assert_eq!(worklist.config.query.quick_view, "worklist");
+        assert_eq!(worklist.is_default, !custom_default);
+        assert_eq!(views.iter().filter(|view| view.is_default).count(), 1);
+        if custom_default {
+            assert!(views
+                .iter()
+                .any(|view| view.id == "priority" && view.is_default));
+            assert!(views
+                .iter()
+                .any(|view| view.id == "custom-worklist" && view.name == "客户工作清单"));
+            assert_ne!(worklist.name, "客户工作清单");
+        } else {
+            assert_eq!(worklist.name, "客户工作清单");
+        }
+        let retained: String =
+            sqlx::query_scalar("SELECT config_json FROM crm_views WHERE id='all'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(retained, old_config);
+        assert_eq!(rows(&pool, ContactQuery::default()).await[0].id, contact);
+        assert!(std::fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .any(|entry| entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "db")));
+        pool.close().await;
+    }
 }
 
 async fn add(pool: &SqlitePool, name: &str, country: &str, stage: &str) -> String {

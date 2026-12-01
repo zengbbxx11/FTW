@@ -8,6 +8,92 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 const BOUNCES: &str = "SELECT b.outbox_id,max(i.received_at) bounced_at FROM mail_delivery_events b
     JOIN inbox_messages i ON i.id=b.inbox_id WHERE b.action='failed' GROUP BY b.outbox_id";
 
+pub(crate) async fn review(
+    pool: &SqlitePool,
+    actor: crate::crm::Actor<'_>,
+    input: ftw_ipc::data::AgentRunReviewInput,
+) -> Result<Reply> {
+    use ftw_ipc::data::RunDisposition;
+    if input.note.chars().count() > 2000
+        || input.note.contains('\0')
+        || (input.disposition == RunDisposition::Closed && input.note.trim().is_empty())
+    {
+        return Err("agent_review_note_required");
+    }
+    let mut tx = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(|_| "database_unavailable")?;
+    let epoch: String = sqlx::query_scalar("SELECT epoch FROM app_change_epoch WHERE singleton=1")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| "database_unavailable")?;
+    if epoch != input.expected_epoch {
+        return Err("agent_review_conflict");
+    }
+    let record: Option<(String, Option<String>)> = sqlx::query_as(
+        "SELECT request_id,response_json FROM agent_requests WHERE operation=? AND coalesce(actor_id,'')=?
+          AND CASE WHEN actor_id IS NULL THEN request_id ELSE substr(request_id,length(actor_id)+3) END=?")
+        .bind(&input.operation).bind(&input.agent_id).bind(&input.request_id)
+        .fetch_optional(&mut *tx).await.map_err(|_| "database_unavailable")?;
+    let (key, body) = record.ok_or("agent_request_not_found")?;
+    let body: serde_json::Value = serde_json::from_str(body.as_deref().unwrap_or("null"))
+        .map_err(|_| "agent_review_not_supported")?;
+    if body["data"]["kind"] != "duplicates" {
+        return Err("agent_review_not_supported");
+    }
+    let current: Option<i64> = sqlx::query_scalar(
+        "SELECT revision FROM agent_request_reviews WHERE operation=? AND request_id=?",
+    )
+    .bind(&input.operation)
+    .bind(&key)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| "database_unavailable")?;
+    if current.unwrap_or(0) != input.expected_revision {
+        return Err("agent_review_conflict");
+    }
+    if current.is_none() && input.disposition == RunDisposition::Pending {
+        return Err("agent_review_not_found");
+    }
+    let contact: Option<String> = if input.disposition == RunDisposition::Linked {
+        Some(
+            sqlx::query_scalar("SELECT coalesce(merged_into,id) FROM contacts WHERE id=?")
+                .bind(
+                    input
+                        .contact_id
+                        .as_deref()
+                        .ok_or("agent_review_contact_required")?,
+                )
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|_| "database_unavailable")?
+                .ok_or("contact_not_found")?,
+        )
+    } else {
+        None
+    };
+    let disposition = match input.disposition {
+        RunDisposition::Linked => "linked",
+        RunDisposition::Closed => "closed",
+        RunDisposition::Pending => "pending",
+    };
+    sqlx::query("INSERT INTO agent_request_reviews(operation,request_id,disposition,contact_id,note,actor_id,source)
+        VALUES(?,?,?,?,?,?,?) ON CONFLICT(operation,request_id) DO UPDATE SET disposition=excluded.disposition,
+        contact_id=excluded.contact_id,note=excluded.note,actor_id=excluded.actor_id,source=excluded.source,
+        revision=revision+1,updated_at=unixepoch()")
+        .bind(&input.operation).bind(&key).bind(disposition).bind(&contact).bind(input.note.trim()).bind(actor.id).bind(actor.source.as_str())
+        .execute(&mut *tx).await.map_err(|_| "database_unavailable")?;
+    sqlx::query("INSERT INTO audit_logs(id,actor_id,source,entity,entity_id,operation,task_id) VALUES(?,?,?,'agent_request_review',?,?,?)")
+        .bind(uuid::Uuid::new_v4().to_string()).bind(actor.id).bind(actor.source.as_str())
+        .bind(format!("{}:{}",input.operation,key)).bind(disposition).bind(actor.agent_run_id)
+        .execute(&mut *tx).await.map_err(|_| "database_unavailable")?;
+    tx.commit().await.map_err(|_| "database_unavailable")?;
+    Ok(Reply::AgentRunReviewed {
+        revision: input.expected_revision + 1,
+    })
+}
+
 pub(crate) async fn list(
     pool: &SqlitePool,
     filter: Filter,
@@ -40,26 +126,30 @@ pub(crate) async fn list(
             LEFT JOIN bounced b ON b.outbox_id=j.id
             WHERE j.task_id IS NOT NULL AND (?4 IS NULL OR j.agent_id=?4) GROUP BY j.agent_id,j.task_id
          ), requests AS (
-            SELECT operation,
-                   CASE WHEN actor_id IS NULL THEN request_id ELSE substr(request_id,length(actor_id)+3) END request_id,
-                   actor_id,created_at,CASE WHEN json_valid(response_json) THEN response_json END response
-            FROM agent_requests WHERE (?4 IS NULL OR actor_id=?4)
+            SELECT r.operation,
+                   CASE WHEN r.actor_id IS NULL THEN r.request_id ELSE substr(r.request_id,length(r.actor_id)+3) END request_id,
+                   r.actor_id,r.created_at,CASE WHEN json_valid(r.response_json) THEN r.response_json END response,
+                   CASE WHEN v.operation IS NOT NULL THEN json_object('disposition',v.disposition,'contact_id',v.contact_id,
+                     'note',v.note,'revision',v.revision,'actor_id',v.actor_id,'source',v.source,'updated_at',v.updated_at) END review,
+                   coalesce(v.disposition IN ('linked','closed'),0) handled
+            FROM agent_requests r LEFT JOIN agent_request_reviews v ON v.operation=r.operation AND v.request_id=r.request_id
+            WHERE (?4 IS NULL OR r.actor_id=?4)
          ), normalized AS (
-            SELECT operation,request_id,actor_id,created_at,coalesce(json_extract(response,'$.data.kind'),'uncertain') kind,
+            SELECT operation,request_id,actor_id,created_at,response,review,handled,coalesce(json_extract(response,'$.data.kind'),'uncertain') kind,
                    json_extract(response,'$.status') status,json_extract(response,'$.code') outcome,
                    CASE WHEN operation IN ('add_lead_evidence','add_contact_evidence') THEN
                       (SELECT COALESCE(e.lead_id,e.contact_id) FROM lead_evidence e WHERE e.id=json_extract(response,'$.data.id'))
                    ELSE coalesce(json_extract(response,'$.data.id'),json_extract(response,'$.data.record.contact_id')) END entity_id
             FROM requests
-         ), combined(run_type,record_id,agent_id,name,operation,result,outcome,entity_id,customers,jobs,active,accepted,failures,unknown,bounced,occurred_at,state) AS (
+         ), combined(run_type,record_id,agent_id,name,operation,result,outcome,entity_id,customers,jobs,active,accepted,failures,unknown,bounced,occurred_at,state,response,review) AS (
             SELECT 'mail',task_id,agent_id,name,'','mail',NULL,NULL,customers,jobs,active,accepted,failures,unknown,bounced,occurred_at,
-                   CASE WHEN failures+unknown+bounced>0 THEN 'attention' WHEN active>0 THEN 'active' ELSE 'recorded' END
+                   CASE WHEN failures+unknown+bounced>0 THEN 'attention' WHEN active>0 THEN 'active' ELSE 'recorded' END,NULL,NULL
             FROM mail_groups
             UNION ALL
             SELECT 'request',request_id,coalesce(n.actor_id,''),coalesce(a.name,'MCP'),operation,
                    CASE WHEN status='error' THEN 'error' ELSE kind END,outcome,entity_id,0,0,0,0,0,0,0,created_at,
-                   CASE WHEN status IS NULL OR status='error' OR kind IN ('uncertain','duplicates','agent_review_pending')
-                        THEN 'attention' ELSE 'recorded' END
+                   CASE WHEN handled THEN 'recorded' WHEN status IS NULL OR status='error' OR kind IN ('uncertain','duplicates','agent_review_pending')
+                        THEN 'attention' ELSE 'recorded' END,response,review
             FROM normalized n LEFT JOIN mail_agent_clients a ON a.id=n.actor_id
          ), matched AS MATERIALIZED (
             SELECT * FROM combined WHERE ?1='' OR instr(lower(record_id || ' ' || name || ' ' || operation),lower(?1))>0
@@ -88,6 +178,10 @@ pub(crate) async fn list(
         recorded: totals.get("total_recorded"),
         attention: totals.get("total_attention"),
     };
+    let epoch: String = sqlx::query_scalar("SELECT epoch FROM app_change_epoch WHERE singleton=1")
+        .fetch_one(pool)
+        .await
+        .map_err(|_| "database_unavailable")?;
     let rows = records
         .into_iter()
         .filter_map(|row| {
@@ -125,7 +219,16 @@ pub(crate) async fn list(
                     entity_id: row.get("entity_id"),
                     success,
                     retryable: guidance.retryable,
-                    requires_human,
+                    requires_human: requires_human && row.get::<&str, _>("state") == "attention",
+                    duplicates: row
+                        .get::<Option<String>, _>("response")
+                        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                        .and_then(|v| serde_json::from_value(v["data"]["matches"].clone()).ok())
+                        .unwrap_or_default(),
+                    review: row
+                        .get::<Option<String>, _>("review")
+                        .and_then(|s| serde_json::from_str(&s).ok()),
+                    review_epoch: epoch.clone(),
                 }
             };
             let state = match row.get::<&str, _>("state") {

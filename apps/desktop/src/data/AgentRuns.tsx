@@ -1,12 +1,13 @@
 import { useDeferredValue, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Bot, CircleCheck, ClipboardList, Clock, RotateCcw, Search, Send, ShieldCheck, Square, TriangleAlert, UserRound } from 'lucide-react'
-import { dateLabel } from '../crm/api'
-import { ConfirmButton, Empty, Pagination } from '../crm/components'
+import { dateLabel, request } from '../crm/api'
+import { ConfirmButton, Empty, Field, Pagination } from '../crm/components'
 import { mailError, mailPurposes, states } from '../mail/api'
 import { DataError } from './DataTools'
 import { OpsStat, OpsTag } from './OpsUI'
 import { send, type AgentRun, type AgentRunFilter, type AgentRunRecord, type MailJobAction } from './api'
+import { FollowupCustomerPicker } from '../crm/Timeline'
 
 export type AgentRecordLink = 'contact' | 'lead' | 'activity' | 'draft'
 type OpenRecord = (kind: AgentRecordLink, id: string) => void
@@ -86,7 +87,7 @@ export function AgentRuns({ back, open, changes }: { back: () => void; open: Ope
               return <tr key={runKey(record)} data-selected={selected === row}><td><button type="button" className="text-button"
                 aria-pressed={selected === row} onClick={() => setSelection(runKey(record))}>{runTitle(record)}</button>
                 <small>{record.run_type === 'mail' ? `${record.agent_name} · 发信任务` : `${record.agent_name || 'MCP'} · ${record.request_id}`}</small></td>
-                <td><OpsTag tone={stateTone[row.state]}>{filters[row.state]}</OpsTag></td>
+                <td><OpsTag tone={stateTone[row.state]}>{record.run_type === 'request' && record.review && record.review.disposition !== 'pending' ? '已处理' : filters[row.state]}</OpsTag></td>
                 <td>{record.run_type === 'mail' ? `${record.accepted} 封已接受 / ${record.jobs} 条` : '—'}</td>
                 <td>{dateLabel(row.occurred_at)}</td></tr>
             })}</tbody></table></div> : <Empty>当前没有符合条件的 Agent 执行记录。</Empty>}
@@ -115,13 +116,54 @@ function RunDetail({ item, open }: { item: AgentRun; open: OpenRecord }) {
     </> : <>
       <dl className="review-properties"><div><dt>请求 ID</dt><dd><code>{record.request_id}</code></dd></div>
         <div><dt>操作时间</dt><dd>{dateLabel(occurred_at)}</dd></div><div><dt>结果</dt><dd>{requestResults[record.result] ?? record.result}</dd></div>
-        {(record.requires_human || record.retryable) && <div><dt>后续处理</dt><dd>{record.requires_human ? '需要人工核对' : '读取最新版本后可重新发起'}</dd></div>}
+        {(record.requires_human || record.retryable) && !record.review?.disposition.match(/^(linked|closed)$/) && <div><dt>后续处理</dt><dd>{record.requires_human ? '需要核对后处理' : '读取最新版本后可重新发起'}</dd></div>}
         {record.outcome && <div><dt>错误代码</dt><dd><code>{record.outcome}</code></dd></div>}
       </dl>
+      {record.result === 'duplicates' && <RequestReview key={runKey(record)} record={record} open={open} />}
       {link && record.entity_id && <button type="button" className="button primary" onClick={() => open(link, record.entity_id!)}>
         <ArrowRight aria-hidden="true" />打开关联记录</button>}
     </>}
   </aside>
+}
+
+function RequestReview({ record, open }: { record: Extract<AgentRunRecord, { run_type: 'request' }>; open: OpenRecord }) {
+  const cache = useQueryClient()
+  const [contact, setContact] = useState(record.review?.contact_id ?? '')
+  const [note, setNote] = useState(record.review?.note ?? '')
+  const [version, setVersion] = useState({ revision: record.review?.revision ?? 0, epoch: record.review_epoch })
+  const changed = version.revision !== (record.review?.revision ?? 0) || version.epoch !== record.review_epoch
+  const selectedCustomer = useQuery({ queryKey: ['contact', contact], enabled: Boolean(contact), queryFn: () => request({ action: 'get_contact', id: contact }, 'contact') })
+  const handled = record.review && record.review.disposition !== 'pending'
+  const update = useMutation({
+    mutationFn: (disposition: 'linked' | 'closed' | 'pending') => send({ action: 'update_agent_run_review', input: {
+      agent_id: record.agent_id ?? '', operation: record.operation, request_id: record.request_id,
+      expected_revision: version.revision, expected_epoch: version.epoch,
+      disposition, contact_id: disposition === 'linked' ? contact : null, note,
+    } }, 'agent_run_reviewed'),
+    onSuccess: result => { setVersion({ revision: result.revision, epoch: record.review_epoch }); return Promise.all(['agent-runs', 'audit', 'dashboard'].map(key => cache.invalidateQueries({ queryKey: [key] }))) },
+  })
+  const reasons: Record<string, string> = { email: '邮箱相同', domain: '网站域名相同，可为不同联系人', company_country: '公司和地区相同，可为不同联系人' }
+  return <section className="request-review">
+    {changed && <div className="alert warning">处理状态已有新版本。当前输入已保留，请先核对最新记录。<button className="button" onClick={() => { setVersion({ revision: record.review?.revision ?? 0, epoch: record.review_epoch }); setContact(record.review?.contact_id ?? ''); setNote(record.review?.note ?? '') }}>重新读取处理状态</button></div>}
+    <h3>当时匹配的资料</h3>
+    <p className="muted">这是原调用的查重结果，不代表这些联系人是同一个人。处理提醒不会重新执行建档，也不会删除客户。</p>
+    <ul className="record-list">{record.duplicates.map(item => <li key={item.entity + item.id}>
+      <button type="button" className="text-button" onClick={() => open(item.entity === 'lead' ? 'lead' : 'contact', item.id)}>{item.display_name}</button>
+      <small>{reasons[item.reason] ?? item.reason}</small>
+    </li>)}</ul>
+    {handled ? <><OpsTag tone="green">已处理</OpsTag><p>{record.review?.disposition === 'linked' ? '已关联最终客户' : '本次不再处理'} · {dateLabel(record.review?.updated_at ?? null)}</p>
+      <p className="long-text">{record.review?.note}</p><small>处理者：{record.review?.actor_id}</small>
+      {record.review?.contact_id && <button className="button" onClick={() => open('contact', record.review!.contact_id!)}>打开最终客户</button>}
+      <ConfirmButton label="将这条重复建档提醒恢复为待核对？" disabled={update.isPending || changed} onConfirm={() => update.mutate('pending')}>恢复待核对</ConfirmButton>
+    </> : <>
+      <FollowupCustomerPicker label="选择最终客户" title="查找已经建档的最终客户" select={setContact} />
+      {contact && <button className="text-button" onClick={() => open('contact', contact)}>{selectedCustomer.data?.record.input.display_name ?? '查看所选客户'}</button>}
+      <Field label="处理说明"><textarea maxLength={2000} value={note} onChange={event => setNote(event.target.value)} placeholder="例如：属于同一公司不同联系人，已另行建档。" /></Field>
+      <div className="row-actions"><ConfirmButton label="将这条提醒关联到所选客户并标记已处理？" disabled={!contact || update.isPending || changed} onConfirm={() => update.mutate('linked')}>关联客户并标记已处理</ConfirmButton>
+        <ConfirmButton label="保留原始记录，并将本次提醒标记为不再处理？" disabled={!note.trim() || update.isPending || changed} onConfirm={() => update.mutate('closed')}>本次不再处理</ConfirmButton></div>
+    </>}
+    {update.isError && <DataError error={update.error} />}
+  </section>
 }
 
 function MailJobList({ agent, task, open }: { agent: string; task: string; open: OpenRecord }) {

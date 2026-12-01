@@ -278,6 +278,10 @@ async fn write(
             },
         )
         .await?;
+        let matches: Vec<_> = matches
+            .into_iter()
+            .filter(|item| item.reason == "email")
+            .collect();
         if !matches.is_empty() {
             return Ok(Reply::Duplicates { matches });
         }
