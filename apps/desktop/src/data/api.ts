@@ -27,7 +27,12 @@ export type SearchHit = { target: SearchTarget; category: Exclude<SearchCategory
 export type AgentRunFilter = 'all' | 'active' | 'recorded' | 'attention'
 export type RunReview = { disposition: 'linked' | 'closed' | 'pending'; contact_id: string | null; note: string; revision: number; actor_id: string; source: string; updated_at: number }
 export type RunReviewInput = { agent_id: string; operation: string; request_id: string; expected_revision: number; expected_epoch: string; disposition: RunReview['disposition']; contact_id: string | null; note: string }
-export type CompanyDirectoryRow = { anchor_id: string; profile_id: string | null; name: string; regions: string; contacts: number; contacted: number; last_contact_at: number | null }
+export type CompanyDirectoryRow = { anchor_id: string; profile_id: string | null; name: string; regions: string; contacts: number; contacted: number; last_contact_at: number | null;
+  website?: string; brand?: string; company_type?: string; description?: string; tags?: string[]; favorite: boolean;
+  sample_orders: number; sample_active: number; bulk_orders: number; bulk_active: number; recent_activity: string | null; recent_activity_at: number | null }
+export type CompanyDirectoryStats = { all: number; favorite: number; sample: number; bulk: number }
+export type CompanyDirectoryFilters = { country: string; company_type: string; tag: string; include_facets: boolean }
+export type CompanyDirectoryFacets = { countries: string[]; company_types: string[]; tags: string[] }
 export type AgentRunRecord =
   | { run_type: 'mail'; agent_id: string; agent_name: string; task_id: string; customers: number; jobs: number;
       active: number; accepted: number; failures: number; unknown: number; bounced: number }
@@ -47,7 +52,8 @@ export type MailAnalytics = {
 }
 
 type Reply = DashboardData
-  | { kind: 'company_directory'; rows: CompanyDirectoryRow[]; total: number; has_more: boolean }
+  | { kind: 'company_directory'; rows: CompanyDirectoryRow[]; total: number; has_more: boolean; stats: CompanyDirectoryStats; facets?: CompanyDirectoryFacets }
+  | { kind: 'company_directory_item'; row: CompanyDirectoryRow | null }
   | { kind: 'agent_run_reviewed'; revision: number }
   | { kind: 'data_overview'; customers: number; mail_records: number }
   | { kind: 'search'; counts: Record<SearchCategory, number>; rows: SearchHit[] }
@@ -65,7 +71,8 @@ type Reply = DashboardData
       mappings: { source: string; field: string }[]; unused_columns: number }
 
 type Command =
-  | { action: 'company_directory'; keyword: string; offset: number }
+  | { action: 'company_directory'; keyword: string; offset: number; scope?: string; sort?: string; filters?: CompanyDirectoryFilters }
+  | { action: 'company_directory_item'; profile_id: string | null; anchor_id: string | null }
   | { action: 'update_agent_run_review'; input: RunReviewInput }
   | { action: 'dashboard' | 'data_overview' | 'backups' | 'create_backup' | 'export_contacts' }
   | { action: 'search'; keyword: string; category: SearchCategory; offset: number }

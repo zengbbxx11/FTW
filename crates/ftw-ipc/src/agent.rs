@@ -188,6 +188,16 @@ pub enum Collaboration {
     CompanyDirectory {
         keyword: String,
         offset: u32,
+        #[serde(default)]
+        scope: String,
+        #[serde(default)]
+        sort: String,
+        #[serde(default)]
+        filters: crate::data::CompanyDirectoryFilters,
+    },
+    CompanyDirectoryItem {
+        profile_id: Option<String>,
+        anchor_id: Option<String>,
     },
     UpdateAgentRunReview {
         input: crate::data::AgentRunReviewInput,
@@ -361,6 +371,11 @@ pub enum CompanyChange {
         profile: Option<crate::views::CellTarget>,
         input: crate::crm::CompanyProfileInput,
         include_group: bool,
+    },
+    SaveRecord {
+        profile: Option<crate::views::CellTarget>,
+        input: crate::crm::CompanyProfileInput,
+        details: crate::crm::CompanyDetails,
     },
     SetMembership {
         contact: crate::views::CellTarget,
@@ -559,6 +574,14 @@ pub enum Command {
     },
     FindCompanyProfiles {
         keyword: String,
+    },
+    GetCompanyProfile {
+        id: String,
+    },
+    CompanyRecords {
+        anchor_id: String,
+        category: String,
+        offset: u32,
     },
     AddContactEvidence {
         request_id: String,

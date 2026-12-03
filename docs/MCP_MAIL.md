@@ -1,6 +1,6 @@
 # FTW MCP 客户开发、邮件和协作
 
-适用于 1.2.5、Schema 33。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
+适用于 1.2.10、Schema 35。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
 
 1.1.11 新增 `list_company_directory`（公司全库搜索与分页）和 `update_agent_run_review`（重复建档提醒关联、处理及恢复）。先用 `list_agent_runs` 读取原记录及当前处理版本；核对最终客户后再提交处理，不修改原请求 ID 或重放旧建档调用。详情与参数见 [CRM 接口](CRM_API.md#1111-公司目录与重复请求核对)。
 
@@ -122,6 +122,9 @@ Core 按回复头和客户邮箱关联会话。Agent 可用 `sync_mailbox` 启�
 | `add_contact_evidence` | `request_id`、`contact_id`、`evidence`。向正式客户补记一项待核实证据 |
 | `get_customer_company` | `contact_id`，可附 `offset`。返回正式公司档案、联系人地区、分支、独立 CRM 状态及分页信息 |
 | `find_company_profiles` | 可选 `keyword`。按公司名称或别名查询，返回档案编号、版本和数据纪元。 |
+| `get_company_profile` | `company_id`。按需读取一家公司及其独立业务资料，不附带全部联系人或订单。 |
+| `save_company_record` | `request_id`、`input`、`details`；创建时 `profile` 为 `null`，更新时传最新公司 `{id, revision, epoch}` 和完整资料。 |
+| `list_company_records` | `anchor_id`、`category`（`activities` 或 `documents`），可附 `offset`，分页读取关联记录。 |
 | `save_company_profile` | `request_id`、`anchor`、`input`，可附 `profile` 和 `include_group`。 |
 | `associate_company_contact` | `request_id`、`anchor`、`contact`。补齐未绑定独立档案的联系人公司或地区。 |
 | `set_company_membership` | `request_id`、`contact`、`change`。加入公司、修改分支或解除关联。 |
@@ -209,6 +212,12 @@ Core 在人工采纳时复核资料和目标行。更正邮箱实际地址时保
 ## 公司与联系人
 
 请从 `get_customer`、`get_customer_company` 或 `find_company_profiles` 取得最新 `{id, revision, epoch}`。联系人版本分别对应 `record_revision` 与 `data_epoch`，公司档案直接返回 `revision` 和 `epoch`。
+
+`list_company_directory` 可使用 `scope`（`all`、`favorite`、`sample`、`bulk`）和 `sort`（`name`、`recent`）；按 `company_id` 或 `anchor_id` 查询单个汇总时返回 `company_directory_item`。无联系人的独立公司通过 `company_id` 操作。`save_company_record` 的 `details` 是完整公司资料，修改前先调用 `get_company_profile` 读取，避免覆盖未修改的资料；`research_url` 是可选的公司资料网址。
+
+按需传入 `filters: {"country":"德国","company_type":"分销商","tag":"影像产品"}` 组合筛选，未填写的条件不限制；设置 `include_facets: true` 可读取全库可用选项。`stats` 是未受这些筛选影响的全库统计，`total` 是当前匹配数量。
+
+查询公司关联的样品单和批量订单，可用 `manage_customer_order` 的 `company_directory` 操作并传 `anchor_id` 和 `offset`；可选 `kind: "sample"` 或 `"bulk"`，筛选在分页前执行。查看某条单据时再读取该单据详情。
 
 `save_company_profile` 的 `input` 使用 `name`、`website`、`notes`、`aliases`。省略 `profile` 表示从当前联系人建立档案。`include_group: true` 会一并关联同名同地区且尚未绑定正式公司的联系人，默认仅关联当前联系人。编辑时传入已有 `profile` 的版本。
 

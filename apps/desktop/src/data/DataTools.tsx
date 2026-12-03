@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, ArrowRight, Bot, ClipboardList, DatabaseBackup, Download, FileSpreadsheet, LayoutDashboard, Mail, Paperclip, Upload, UsersRound } from 'lucide-react'
 import { AgentChanges } from './AgentChanges'
@@ -20,11 +20,13 @@ const tabs = [
   ['files', '客户附件', Paperclip], ['agent-changes', 'Agent 数据变更', Bot], ['audit', '操作审计', ClipboardList],
 ] as const
 
-export function DataTools({ initialTab = 'overview', fileContact, fileDocument, openContact, openFileMail, openAuditTarget }: {
+export function DataTools({ initialTab = 'overview', fileContact, fileDocument, openContact, openFileMail, openAuditTarget, onTabChange }: {
   initialTab?: DataTab; fileContact?: string; fileDocument?: string; openContact: (id: string) => void
   openFileMail: (file: CustomerMailFile) => void; openAuditTarget: (target: AuditTarget) => void
+  onTabChange?: (tab: DataTab) => void
 }) {
   const [tab, setTab] = useState<DataTab>(initialTab)
+  useEffect(() => { onTabChange?.(tab) }, [tab, onTabChange])
   const [transferFocus, setTransferFocus] = useState<TransferFocus>('import')
   const client = useQueryClient()
   const backupsVisible = tab === 'overview' || tab === 'backup'

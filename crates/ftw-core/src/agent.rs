@@ -188,6 +188,27 @@ pub async fn crm_call(pool: &SqlitePool, command: Command, actor_id: Option<&str
                 .run(crm::Command::FindCompanyProfiles { keyword }, None)
                 .await
         }
+        Command::GetCompanyProfile { id } => {
+            caller
+                .run(crm::Command::GetCompanyProfile { id }, None)
+                .await
+        }
+        Command::CompanyRecords {
+            anchor_id,
+            category,
+            offset,
+        } => {
+            caller
+                .run(
+                    crm::Command::CompanyRecords {
+                        anchor_id,
+                        category,
+                        offset,
+                    },
+                    None,
+                )
+                .await
+        }
         Command::AddContactEvidence {
             request_id,
             contact_id,

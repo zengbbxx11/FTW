@@ -20,7 +20,7 @@ export type Order = {
 }
 export type OrderCommand =
   | { action: 'list'; contact_id: string; include_archived: boolean }
-  | { action: 'company_directory'; anchor_id: string; offset: number }
+  | { action: 'company_directory'; anchor_id: string; offset: number; kind?: OrderKind }
   | { action: 'get'; id: string }
   | { action: 'save'; input: OrderInput }
   | { action: 'save_batch'; input: BatchInput }

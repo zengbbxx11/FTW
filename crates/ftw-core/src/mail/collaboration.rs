@@ -382,6 +382,18 @@ impl MailService {
                             include_group,
                         },
                     ),
+                    CompanyChange::SaveRecord {
+                        profile,
+                        input,
+                        details,
+                    } => (
+                        "save_company_record",
+                        CrmCommand::SaveCompanyRecord {
+                            profile,
+                            input,
+                            details,
+                        },
+                    ),
                     CompanyChange::SetMembership {
                         contact,
                         profile,
@@ -832,9 +844,31 @@ impl MailService {
                     self.suggest_reply_link(&id, &message, &contact_id).await,
                 );
             }
-            Collaboration::CompanyDirectory { keyword, offset } => {
+            Collaboration::CompanyDirectory {
+                keyword,
+                offset,
+                scope,
+                sort,
+                filters,
+            } => {
                 return data_response(
-                    crate::data::company_directory::list(&self.pool, &keyword, offset).await,
+                    crate::data::company_directory::list_with_filters(
+                        &self.pool, &keyword, offset, &scope, &sort, &filters,
+                    )
+                    .await,
+                );
+            }
+            Collaboration::CompanyDirectoryItem {
+                profile_id,
+                anchor_id,
+            } => {
+                return data_response(
+                    crate::data::company_directory::item(
+                        &self.pool,
+                        profile_id.as_deref(),
+                        anchor_id.as_deref(),
+                    )
+                    .await,
                 );
             }
             Collaboration::UpdateAgentRunReview { input } => {
@@ -868,8 +902,13 @@ impl MailService {
                     .await
             }
             Collaboration::ReadDocument { id, offset } => self.read_document(&id, offset).await,
-            Collaboration::SetBusinessPurpose { job_id, expected_revision, purpose } => {
-                self.set_business_purpose(&job_id, expected_revision, purpose, actor).await
+            Collaboration::SetBusinessPurpose {
+                job_id,
+                expected_revision,
+                purpose,
+            } => {
+                self.set_business_purpose(&job_id, expected_revision, purpose, actor)
+                    .await
             }
             Collaboration::EditDraft {
                 id,

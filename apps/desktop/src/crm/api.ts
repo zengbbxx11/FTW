@@ -223,6 +223,8 @@ export type CompanyContact = Pick<ContactRow, 'id' | 'display_name' | 'email' | 
 }
 export type CompanyProfileInput = { name: string; website: string; notes: string; aliases: string[] }
 export type CompanyProfile = CompanyProfileInput & CellTarget
+export type CompanyDetails = { brand: string; country_region: string; company_type: string; description: string; main_products: string;
+  sales_channels: string; markets: string; cooperation: string; tags: string[]; research_url: string; favorite: boolean }
 
 export type StateOption = { field: string; code: string; label: string; aliases: string[] }
 
@@ -246,6 +248,8 @@ type Result =
   | { kind: 'customer_quality'; rows: QualityIssue[]; counts: Array<[string, number]>; active_customers: number; has_more: boolean }
   | { kind: 'company_contacts'; rows: CompanyContact[]; total: number; contacted: number; has_more: boolean; profile: CompanyProfile | null; branch: string }
   | { kind: 'company_profiles'; rows: CompanyProfile[]; has_more: boolean }
+  | { kind: 'company_record'; profile: CompanyProfile; details: CompanyDetails }
+  | { kind: 'company_records'; rows: { id: string; contact_id: string; contact_name: string; title: string; category: string; occurred_at: number }[]; has_more: boolean }
   | { kind: 'customer_stats'; active: number; priority: number; sample: number; in_progress: number; won: number }
   | { kind: 'contacts'; rows: ContactRow[]; has_more: boolean }
   | { kind: 'contact_preview'; rows: ContactRow[]; total: number }
@@ -286,6 +290,9 @@ type Command =
   | { action: 'company_contacts'; id: string; offset: number }
   | { action: 'associate_company'; anchor: CellTarget; contact: CellTarget }
   | { action: 'find_company_profiles'; keyword: string }
+  | { action: 'get_company_profile'; id: string }
+  | { action: 'company_records'; anchor_id: string; category: 'activities' | 'documents'; offset: number }
+  | { action: 'save_company_record'; profile: CellTarget | null; input: CompanyProfileInput; details: CompanyDetails }
   | { action: 'save_company_profile'; anchor: CellTarget; profile: CellTarget | null; input: CompanyProfileInput; include_group: boolean }
   | { action: 'set_company_membership'; contact: CellTarget; profile: CellTarget | null; branch: string }
   | { action: 'merge_contacts'; primary: CellTarget; secondary: CellTarget }

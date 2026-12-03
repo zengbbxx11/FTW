@@ -72,6 +72,8 @@ pub enum Command {
     CompanyDirectory {
         anchor_id: String,
         offset: u32,
+        #[serde(default)]
+        kind: Option<String>,
     },
     Get {
         id: String,

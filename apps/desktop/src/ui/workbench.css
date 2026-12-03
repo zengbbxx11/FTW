@@ -64,6 +64,23 @@
 .app-nav button svg { flex: none; width: 1.15rem; height: 1.15rem; }
 .app-nav button:hover { background: #ffffff17; color: white; }
 .app-nav button[aria-current="page"] { color: white; background: linear-gradient(105deg, #078f87, #087378); }
+.app-nav-parent { display: flex; align-items: center; border-radius: .5rem; }
+.app-nav-parent[data-active="true"], .app-nav-compact-group[data-active="true"] { color: white; background: linear-gradient(105deg, #078f87, #087378); }
+.app-nav .app-nav-parent-link { flex: 1; min-width: 0; padding-right: .1rem; }
+.app-nav .app-nav-expand { flex: none; width: 2.35rem; min-height: 2.55rem; justify-content: center; padding: 0; }
+.app-nav-expand svg { transition: transform .15s ease; }
+.app-nav-expand[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.app-nav-children { display: grid; gap: .12rem; padding: .2rem 0 .35rem .8rem; }
+.app-nav-children[hidden] { display: none; }
+.app-nav .app-nav-children button { min-height: 2.15rem; padding-inline: .8rem; font-size: .8rem; font-weight: 500; }
+.app-nav .app-nav-children button svg { width: .95rem; height: .95rem; }
+.app-nav .app-nav-children button[aria-current="page"] { background: #087b77; color: white; }
+.app-nav-parent[data-active="true"] .app-nav-parent-link { color: white; }
+.app-nav-popover { min-width: 12rem; padding: .5rem; }
+.app-nav-popover strong { display: block; padding: .45rem .55rem; font-size: .8rem; color: var(--ftw-muted); }
+.app-nav-popover button { display: flex; align-items: center; gap: .55rem; width: 100%; padding: .55rem; border-radius: .4rem; text-align: left; }
+.app-nav-popover button:hover, .app-nav-popover button[aria-current="page"] { background: var(--ftw-accent-soft); color: var(--ftw-accent); }
+.app-nav-popover svg { width: 1rem; height: 1rem; }
 .sidebar-footer {
   display: flex;
   justify-content: space-between;

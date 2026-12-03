@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StatusColorProvider } from './crm/StatusColors'
-import { Activity, BookOpen, Bot, Database, History, LayoutDashboard, Mail, Search, UserSearch, UsersRound, type LucideIcon } from 'lucide-react'
+import { Activity, BookOpen, Bot, Building2, ClipboardList, ContactRound, Database, DatabaseBackup, FilePenLine, FileSpreadsheet, History, Inbox, LayoutDashboard, ListChecks, Mail, MailCheck, Paperclip, Search, Send, Settings, ShieldCheck, UserSearch, UsersRound, type LucideIcon } from 'lucide-react'
 import { AppShell } from './AppShell'
 import { ContactDetail, ContactEditor } from './crm/Contacts'
 import { CustomerQuality } from './crm/Quality'
@@ -42,24 +42,35 @@ window.addEventListener('error', () => reportWebviewFailure('script_error'))
 window.addEventListener('unhandledrejection', () => reportWebviewFailure('unhandled_rejection'))
 
 type Page =
-  | { kind: 'contacts'; initialView?: 'mail_no_reply' | 'mail_replied' }
+  | { kind: 'contacts'; initialView?: 'worklist' | 'all' | 'mail_no_reply' | 'mail_replied'; section?: 'contacts' | 'companies'; navSequence?: number }
   | { kind: 'customer-quality'; duplicates?: boolean }
   | { kind: 'new-contact' | 'leads' | 'new-lead' | 'system' | 'dashboard' | 'samples' | 'search' | 'agent-runs' | 'mail-analysis' | 'guide' }
   | { kind: 'activities'; activityId?: string }
-  | { kind: 'data'; initialTab?: DataTab; fileContact?: string; fileDocument?: string }
+  | { kind: 'data'; initialTab?: DataTab; fileContact?: string; fileDocument?: string; navSequence?: number }
   | { kind: 'contact'; id: string; entry?: 'edit' | 'edit-channels' | 'edit-business' | 'orders'; returnTo?: { kind: 'company'; id: string } | { kind: 'customer-quality' } }
   | { kind: 'company' | 'lead'; id: string }
-  | { kind: 'mail'; contact?: Contact; inboxContact?: string; draftContact?: string; draftId?: string; inboxMessage?: string; inboxOnly?: boolean; reviewInbox?: boolean; folder?: Folder }
+  | { kind: 'mail'; contact?: Contact; inboxContact?: string; draftContact?: string; draftId?: string; inboxMessage?: string; inboxOnly?: boolean; reviewInbox?: boolean; folder?: Folder; navSequence?: number }
 
-const navigation: { kind: 'dashboard' | 'contacts' | 'leads' | 'activities' | 'mail' | 'system' | 'data' | 'search' | 'agent-runs' | 'guide'; label: string; sections: Page['kind'][]; icon: LucideIcon }[] = [
+const navigation: { kind: 'dashboard' | 'contacts' | 'leads' | 'activities' | 'mail' | 'system' | 'data' | 'search' | 'agent-runs' | 'guide'; label: string; sections: Page['kind'][]; icon: LucideIcon; children?: { id: string; label: string; icon: LucideIcon }[] }[] = [
   { kind: 'dashboard', label: '工作台', sections: ['dashboard'], icon: LayoutDashboard },
-  { kind: 'contacts', label: '客户管理', sections: ['contacts','customer-quality','contact','company','new-contact','samples'], icon: UsersRound },
+  { kind: 'contacts', label: '客户管理', sections: ['contacts','customer-quality','contact','company','new-contact','samples'], icon: UsersRound, children: [
+    { id: 'worklist', label: '客户工作清单', icon: ListChecks }, { id: 'all', label: '全部联系人', icon: ContactRound },
+    { id: 'companies', label: '公司管理', icon: Building2 },
+  ] },
   { kind: 'leads', label: '候选客户', sections: ['leads','lead','new-lead'], icon: UserSearch },
   { kind: 'activities', label: '跟进记录', sections: ['activities'], icon: History },
-  { kind: 'mail', label: '邮件中心', sections: ['mail', 'mail-analysis'], icon: Mail },
+  { kind: 'mail', label: '邮件中心', sections: ['mail', 'mail-analysis'], icon: Mail, children: [
+    { id: 'inbox', label: '收件箱', icon: Inbox }, { id: 'review', label: '客户来信待核对', icon: MailCheck },
+    { id: 'drafts', label: '草稿与审批', icon: FilePenLine }, { id: 'records', label: '发信记录', icon: Send },
+    { id: 'accounts', label: '邮箱账户', icon: Settings }, { id: 'agent', label: 'Agent 发信权限', icon: ShieldCheck },
+  ] },
   { kind: 'agent-runs', label: 'Agent 任务', sections: ['agent-runs'], icon: Bot },
   { kind: 'system', label: '系统状态', sections: ['system'], icon: Activity },
-  { kind: 'data', label: '数据与审计', sections: ['data'], icon: Database },
+  { kind: 'data', label: '数据与审计', sections: ['data'], icon: Database, children: [
+    { id: 'backup', label: '备份与恢复', icon: DatabaseBackup }, { id: 'csv', label: '客户 CSV', icon: FileSpreadsheet },
+    { id: 'files', label: '客户附件', icon: Paperclip }, { id: 'agent-changes', label: 'Agent 数据变更', icon: Bot },
+    { id: 'audit', label: '操作审计', icon: ClipboardList },
+  ] },
   { kind: 'search', label: '全局搜索', sections: ['search'], icon: Search },
   { kind: 'guide', label: '使用指南', sections: ['guide'], icon: BookOpen },
 ]
@@ -74,9 +85,31 @@ const dashboardPages: Record<DashboardLink, Page> = {
 
 function App() {
   const [page, setPage] = useState<Page>({ kind: 'contacts' })
+  const [customerNavigation, setCustomerNavigation] = useState<'worklist' | 'all' | 'companies' | null>(null)
+  const [mailNavigation, setMailNavigation] = useState<Folder>('inbox')
+  const [dataNavigation, setDataNavigation] = useState<DataTab>('overview')
   const [searchFocus, setSearchFocus] = useState(0)
   const [searchKeyword, setSearchKeyword] = useState('')
   const openSearch = useCallback(() => { setPage({ kind: 'search' }); setSearchFocus(value => value + 1) }, [])
+  function navigateSidebar(kind: string, child?: string) {
+    const root = navigation.find(item => item.kind === kind)
+    if (!root) return
+    if (kind === 'search') return openSearch()
+    if (kind === 'contacts' && child) {
+      setPage(current => ({ kind: 'contacts', initialView: child === 'worklist' || child === 'all' ? child : current.kind === 'contacts' ? current.initialView : undefined,
+        section: child === 'companies' ? 'companies' : 'contacts', navSequence: current.kind === 'contacts' ? (current.navSequence ?? 0) + 1 : 1 }))
+      return
+    }
+    if (kind === 'mail' && child) {
+      setPage(current => ({ kind: 'mail', folder: child as Folder, navSequence: current.kind === 'mail' ? (current.navSequence ?? 0) + 1 : 1 }))
+      return
+    }
+    if (kind === 'data' && child) {
+      setPage(current => ({ kind: 'data', initialTab: child as DataTab, navSequence: current.kind === 'data' ? (current.navSequence ?? 0) + 1 : 1 }))
+      return
+    }
+    setPage({ kind: root.kind })
+  }
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       if (!event.isComposing && event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
@@ -126,8 +159,12 @@ function App() {
     return openSearchTarget({ record_type: target.record_type, id: target.id })
   }
 
-  return <AppShell page={page.kind} navigate={kind => kind === 'search' ? openSearch() : setPage({ kind })}
-    navigation={navigation.map(({ sections, ...item }) => ({ ...item, active: sections.includes(page.kind) }))}>
+  const selectedMail = ['accepted', 'queue', 'failed', 'unknown', 'bounced', 'submissions', 'records'].includes(mailNavigation) ? 'records'
+    : mailNavigation === 'imap' ? 'accounts' : mailNavigation
+  return <AppShell page={page.kind} navigate={navigateSidebar}
+    navigation={navigation.map(({ sections, children, ...item }) => ({ ...item, active: sections.includes(page.kind),
+      children: children?.map(child => ({ ...child, active: item.kind === 'contacts' ? (page.kind === 'company' ? child.id === 'companies' : page.kind === 'contacts' && child.id === customerNavigation)
+        : item.kind === 'mail' ? page.kind === 'mail' && child.id === selectedMail : item.kind === 'data' && page.kind === 'data' && child.id === dataNavigation })) }))}>
       <AutoSync />
       <ReplyNotice open={() => setPage({ kind: 'mail', folder: 'inbox' })} />
       <UpdateNotice open={() => setPage({ kind: 'system' })} />
@@ -136,9 +173,10 @@ function App() {
         changes={() => setPage({ kind: 'data', initialTab: 'agent-changes' })} />}
       {page.kind === 'mail-analysis' && <MailAnalytics open={openMailReport} />}
       {page.kind === 'search' && <GlobalSearch focus={searchFocus} keyword={searchKeyword} setKeyword={setSearchKeyword} open={openSearchTarget} />}
-      {page.kind === 'data' && <DataTools key={`${page.initialTab ?? 'overview'}:${page.fileContact ?? ''}:${page.fileDocument ?? ''}`} initialTab={page.initialTab} fileContact={page.fileContact} fileDocument={page.fileDocument}
-        openContact={openContact} openFileMail={openFileMail} openAuditTarget={openAuditTarget} />}
+      {page.kind === 'data' && <DataTools key={`${page.initialTab ?? 'overview'}:${page.fileContact ?? ''}:${page.fileDocument ?? ''}:${page.navSequence ?? 0}`} initialTab={page.initialTab} fileContact={page.fileContact} fileDocument={page.fileDocument}
+        openContact={openContact} openFileMail={openFileMail} openAuditTarget={openAuditTarget} onTabChange={setDataNavigation} />}
       {page.kind === 'contacts' && <CustomerWorkspace key={page.initialView ?? 'default'} initialView={page.initialView}
+        navigationSection={page.section} navigationSequence={page.navSequence} onNavigationChange={setCustomerNavigation}
         compose={compose} history={history} files={files} company={openCompany} quality={duplicates => setPage({ kind: 'customer-quality', duplicates })} samples={() => setPage({ kind: 'samples' })}
         importCsv={() => setPage({ kind: 'data', initialTab: 'csv' })} create={() => setPage({ kind: 'new-contact' })} />}
       {page.kind === 'customer-quality' && <CustomerQuality key={String(Boolean(page.duplicates))} back={contacts} open={openContact}
@@ -155,11 +193,11 @@ function App() {
       {page.kind === 'lead' && <LeadDetail key={page.id} id={page.id} back={leads} openContact={openContact} />}
       {page.kind === 'new-lead' && <LeadEditor saved={openLead} cancel={leads} />}
       {page.kind === 'activities' && <Timeline key={page.activityId ?? 'activities'} openContact={openContact} initialActivity={page.activityId} />}
-      {page.kind === 'mail' && <MailCenter key={page.contact?.id ?? page.inboxMessage ?? page.draftId ?? page.inboxContact ?? page.draftContact ?? page.folder ?? (page.inboxOnly ? 'inbox' : 'mail')}
+      {page.kind === 'mail' && <MailCenter key={`${page.contact?.id ?? page.inboxMessage ?? page.draftId ?? page.inboxContact ?? page.draftContact ?? page.folder ?? (page.inboxOnly ? 'inbox' : 'mail')}:${page.navSequence ?? 0}`}
         initialContact={page.contact} inboxContact={page.inboxContact} draftContact={page.draftContact} initialInbox={page.inboxOnly}
         initialMessageId={page.inboxMessage} initialDraftId={page.draftId} initialFolder={page.folder}
         reviewInbox={page.reviewInbox} pickContact={contacts} openContact={openContact} showAnalysis={showAnalysis}
-        openUnreplied={() => setPage({ kind: 'contacts', initialView: 'mail_no_reply' })} />}
+        openUnreplied={() => setPage({ kind: 'contacts', initialView: 'mail_no_reply' })} onFolderChange={setMailNavigation} />}
       {page.kind === 'system' && <SystemStatus audit={() => setPage({ kind: 'data', initialTab: 'audit' })}
         mail={protocol => setPage({ kind: 'mail', folder: protocol === 'IMAP' ? 'imap' : 'accounts' })} />}
       {page.kind === 'guide' && <UsageGuide navigate={target => {

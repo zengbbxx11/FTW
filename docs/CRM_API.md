@@ -1,6 +1,6 @@
 # FTW CRM 内部接口与共享数据合约
 
-适用于 1.2.5，数据库 Schema 33。公司目录查询和重复建档处理状态服务自 1.1.11 起提供；当前实现和验证范围见[项目状态](PROJECT_STATUS.md)。
+适用于 1.2.10，数据库 Schema 35。当前实现和验证范围见[项目状态](PROJECT_STATUS.md)。
 
 桌面 WebView 通过 Tauri 的 `crm_request` 调用 Core，参数对象包含 `command`。Rust 调用者可以使用 `ftw_ipc::crm::Command` 与 `ftw_ipc::crm::Result`。桌面操作由 Core 识别为 `manual`。MCP 经受限命令进入同一套 CRM 校验，Core 记录 Agent 来源和请求标识。下表是主要桌面接口，MCP 客户端用 [MCP 工具合约](MCP_MAIL.md)。
 
@@ -101,7 +101,13 @@ Schema 34 起，客户来源、客户类型和首次沟通渠道的更改也会�
 
 ## 1.1.11 公司目录与重复请求核对
 
-桌面 Data 操作 `company_directory` 与 MCP `list_company_directory` 共用全库搜索和分页。返回公司名称、地区、联系人数量、已有开发记录人数、最近联系和 `anchor_id`；用该联系人打开现有公司详情。独立公司档案按档案 ID 汇总，未关联的联系人按公司名称与地区归集，不自动建立归属。
+桌面 Data 操作 `company_directory` 与 MCP `list_company_directory` 共用全库搜索、收藏及业务筛选、排序和分页。返回公司与关联联系人、样品单和批量订单的摘要；独立公司没有联系人时 `anchor_id` 为空，可用 `profile_id` 读取档案。未关联联系人按公司名称与地区归集，不自动建立归属；缺地区时不合并显示。
+
+可选 `filters` 支持 `country`、`company_type`、`tag` 精确筛选；`include_facets: true` 同时返回全库可用地区、类型和标签。筛选在分页前执行，`stats` 始终是全库统计。公司单据的 `company_directory` 可选 `kind: "sample"` 或 `"bulk"`，省略时兼容原来的全部单据查询。
+
+`get_company_profile` 按公司 ID 读取独立档案及可选业务资料；`save_company_record` 使用完整的 `input` 和 `details` 创建或按 `profile` 当前版本更新，可不提供联系人。`list_company_records` 按 `anchor_id` 分页读取 `activities` 或 `documents`，文件范围包含客户文件和邮件附件，Agent 不会看到未授权的发件附件。已有 `save_company_profile` 继续可用且不会覆盖新增企业资料。
+
+需要单家公司汇总时，可在 `list_company_directory` 提供 `company_id`（独立公司）或 `anchor_id`（联系人分组）；桌面使用同一汇总查询，因此关联和单据变化后会刷新数量。
 
 `agent_runs` / `list_agent_runs` 的请求记录增加 `duplicates`、`review`、`review_epoch`。原始 `result` 和 `success` 表示当时调用结果；`review` 单独记录后续处理，已处理时不再要求核对，恢复后重新进入待核对。
 

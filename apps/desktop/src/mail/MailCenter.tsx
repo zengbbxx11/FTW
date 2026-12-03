@@ -1,5 +1,5 @@
 import { Select } from '../ui/Select'
-import { useDeferredValue, useState } from 'react'
+import { useDeferredValue, useEffect, useState } from 'react'
 import { Archive, Ban, ChartColumn, CircleAlert, CircleHelp, Clock, FilePenLine, FolderOpen, Inbox, List, Mail, Paperclip, Pencil, Plus, RefreshCw, Send, Settings, ShieldCheck, Trash2, UserRound, type LucideIcon } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { dateLabel, outreachLabels, request, sourceLabel, type Contact } from '../crm/api'
@@ -46,12 +46,14 @@ function ErrorNotice({ error }: { error: unknown }) {
   return <p className="alert error" role="alert">{mailError(error)}</p>
 }
 
-export function MailCenter({ initialContact, inboxContact, draftContact, initialDraftId, initialMessageId, initialInbox, initialFolder, reviewInbox, pickContact, openContact, openUnreplied, showAnalysis }: {
+export function MailCenter({ initialContact, inboxContact, draftContact, initialDraftId, initialMessageId, initialInbox, initialFolder, reviewInbox, pickContact, openContact, openUnreplied, showAnalysis, onFolderChange }: {
   initialContact?: Contact; inboxContact?: string; draftContact?: string; initialDraftId?: string; initialMessageId?: string; initialInbox?: boolean; reviewInbox?: boolean
   initialFolder?: Folder
+  onFolderChange?: (folder: Folder) => void
   pickContact: () => void; openContact: (id: string) => void; openUnreplied: () => void; showAnalysis: () => void
 }) {
   const [folder, setFolder] = useState<Folder>(initialFolder ?? (draftContact ? 'records' : reviewInbox && initialInbox ? 'review' : 'inbox'))
+  useEffect(() => { onFolderChange?.(folder) }, [folder, onFolderChange])
   const [compose, setCompose] = useState(initialContact !== undefined)
   const [replyTarget, setReplyTarget] = useState<ReplyTarget>()
   const [offset, setOffset] = useState(0)

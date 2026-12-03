@@ -45,11 +45,11 @@ export function OrderSummary({ contact, open }: { contact: string; open: () => v
   </section>
 }
 
-export function CompanyOrders({ anchor, open }: { anchor: string; open: (id: string) => void }) {
+export function CompanyOrders({ anchor, open, kind }: { anchor: string; open: (id: string) => void; kind?: OrderKind }) {
   const [offset, setOffset] = useState(0)
-  const query = useQuery({ queryKey: ['orders', 'company', anchor, offset],
-    queryFn: () => orderCall({ action: 'company_directory', anchor_id: anchor, offset }, 'directory') })
-  return <section className="panel customer-orders"><h2>公司相关样品单与订单</h2>
+  const query = useQuery({ queryKey: ['orders', 'company', anchor, offset, kind],
+    queryFn: () => orderCall({ action: 'company_directory', anchor_id: anchor, offset, kind }, 'directory') })
+  return <section className="panel customer-orders"><h2>{kind === 'sample' ? '公司相关样品单' : kind === 'bulk' ? '公司相关批量订单' : '公司相关样品单与订单'}</h2>
     <p className="muted">按当前公司联系人关系汇总；订单仍归属于各自的联系人。</p>
     {query.isError && <Problem error={query.error} />}
     {query.data?.rows.length === 0 && <Empty>当前公司没有单据。</Empty>}

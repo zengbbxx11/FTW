@@ -21,6 +21,13 @@ test('refreshes customer worklist after a mail, contact or activity change', () 
   }
 })
 
+test('refreshes company files after documents or mail assets change', () => {
+  for (const domain of ['customer_documents', 'mail_assets']) {
+    const next = { ...before, domains: { ...before.domains, [domain]: 1 } }
+    assert.ok(changedQueryKeys(before, next).has('contacts'), domain)
+  }
+})
+
 test('refreshes mail on approval expiration and all profile views on restore', () => {
   const expired = { ...before, domains: { ...before.domains, mail_expiration: 1 } }
   assert.deepEqual(changedQueryKeys(before, expired), new Set(['mail-drafts', 'mail-draft', 'dashboard']))

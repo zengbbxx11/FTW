@@ -11,12 +11,16 @@ pub async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> R
             contact_id,
             include_archived,
         } => list(pool, &contact_id, include_archived).await,
-        Command::CompanyDirectory { anchor_id, offset } => {
+        Command::CompanyDirectory { anchor_id, offset, kind } => {
+            let kind = kind.as_deref().unwrap_or("");
+            if !matches!(kind, "" | "sample" | "bulk") {
+                return Err(Error::Invalid("order_kind"));
+            }
             let mut rows = sqlx::query(&format!("SELECT ord.id,ord.contact_id,contact.display_name,ord.kind,ord.title,ord.status,ord.updated_at,
                 (SELECT count(*) FROM crm_order_batches b WHERE b.order_id=ord.id) batch_count
                 FROM crm_orders ord JOIN contacts contact ON contact.id=ord.contact_id
-                WHERE ord.archived_at IS NULL AND ord.contact_id IN (SELECT c.id {}) ORDER BY ord.updated_at DESC,ord.id LIMIT 21 OFFSET ?", super::company::MEMBERS))
-                .bind(anchor_id).bind(i64::from(offset)).map(|r: sqlx::sqlite::SqliteRow| ftw_ipc::orders::DirectoryRow {
+                WHERE ord.archived_at IS NULL AND ord.contact_id IN (SELECT c.id {}) AND (?='' OR ord.kind=?) ORDER BY ord.updated_at DESC,ord.id LIMIT 21 OFFSET ?", super::company::MEMBERS))
+                .bind(anchor_id).bind(kind).bind(kind).bind(i64::from(offset)).map(|r: sqlx::sqlite::SqliteRow| ftw_ipc::orders::DirectoryRow {
                     id: r.get("id"), contact_id: r.get("contact_id"), contact_name: r.get("display_name"),
                     kind: r.get("kind"), title: r.get("title"), status: r.get("status"),
                     updated_at: r.get("updated_at"), batch_count: r.get("batch_count"),
@@ -1711,6 +1715,7 @@ mod tests {
             Command::CompanyDirectory {
                 anchor_id: ids[0].clone(),
                 offset: 0,
+                kind: None,
             },
             Actor::DESKTOP,
         )
@@ -1720,5 +1725,23 @@ mod tests {
         };
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].contact_id, ids[1]);
+        for index in 0..22 {
+            save(&pool, OrderInput { contact_id: ids[1].clone(), kind: "sample".into(),
+                title: format!("Fixture sample {index}"), status: "planned".into(), ..Default::default() }, Actor::DESKTOP).await.unwrap();
+        }
+        let Reply::Directory { rows, has_more } = execute(&pool, Command::CompanyDirectory {
+            anchor_id: ids[0].clone(), offset: 0, kind: Some("sample".into()),
+        }, Actor::DESKTOP).await.unwrap() else { panic!("sample directory") };
+        assert_eq!((rows.len(), has_more), (20, true));
+        assert!(rows.iter().all(|row| row.kind == "sample"));
+        let Reply::Directory { rows, has_more } = execute(&pool, Command::CompanyDirectory {
+            anchor_id: ids[0].clone(), offset: 20, kind: Some("sample".into()),
+        }, Actor::DESKTOP).await.unwrap() else { panic!("sample second page") };
+        assert_eq!((rows.len(), has_more), (2, false));
+        let Reply::Directory { rows, has_more } = execute(&pool, Command::CompanyDirectory {
+            anchor_id: ids[0].clone(), offset: 0, kind: Some("bulk".into()),
+        }, Actor::DESKTOP).await.unwrap() else { panic!("bulk directory") };
+        assert_eq!((rows.len(), has_more), (1, false));
+        assert_eq!(rows[0].kind, "bulk");
     }
 }

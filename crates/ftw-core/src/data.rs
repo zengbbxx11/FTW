@@ -25,9 +25,17 @@ pub async fn dispatch(
 ) -> Response {
     let reply = match command {
         Command::Dashboard => dashboard(pool).await,
-        Command::CompanyDirectory { keyword, offset } => {
-            company_directory::list(pool, &keyword, offset).await
-        }
+        Command::CompanyDirectory {
+            keyword,
+            offset,
+            scope,
+            sort,
+            filters,
+        } => company_directory::list_with_filters(pool, &keyword, offset, &scope, &sort, &filters).await,
+        Command::CompanyDirectoryItem {
+            profile_id,
+            anchor_id,
+        } => company_directory::item(pool, profile_id.as_deref(), anchor_id.as_deref()).await,
         Command::UpdateAgentRunReview { input } => {
             agent_runs::review(pool, crate::crm::Actor::DESKTOP, input).await
         }

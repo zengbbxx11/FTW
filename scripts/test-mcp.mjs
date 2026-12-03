@@ -68,7 +68,7 @@ async function exercise(protocol, token) {
       'list_reply_review', 'read_email_attachment', 'suggest_reply_link', 'update_mail_job', 'upload_customer_document_chunk',
       'save_email_template', 'set_email_template_archived', 'get_lead_candidate', 'update_lead_candidate',
       'list_archived_customer_views', 'restore_customer_view',
-      'find_company_profiles', 'save_company_profile', 'set_company_membership', 'associate_company_contact', 'create_company_contact',
+      'find_company_profiles', 'save_company_profile', 'get_company_profile', 'save_company_record', 'list_company_records', 'set_company_membership', 'associate_company_contact', 'create_company_contact',
       'search_workbench', 'list_archived_customer_fields', 'set_customer_field_archived',
       'list_customer_quality_issues', 'preview_customer_batch', 'update_customer_batch',
       'get_mail_analytics', 'export_mail_analytics_csv', 'list_business_audit',
@@ -97,7 +97,7 @@ async function exercise(protocol, token) {
       return JSON.parse(response.result.content[0].text)
     }
     const context = await call('get_workbench_context')
-    assert.equal(context.schema_version, 34)
+    assert.equal(context.schema_version, 35)
     assert.equal(context.agent.id, 'local-mcp')
     assert.deepEqual(context.sender_accounts, [])
     const full = await call('get_workbench_definitions', { kind: 'states' })
@@ -105,6 +105,39 @@ async function exercise(protocol, token) {
     const unchanged = await call('get_workbench_definitions', { kind: 'states', known_version: full.version })
     assert.equal(unchanged.unchanged, true)
     assert.ok(JSON.stringify(unchanged).length < JSON.stringify(full).length)
+    const companyWrite = { request_id: 'company-record-' + protocol, profile: null,
+      input: { name: 'Independent ' + protocol, website: '', notes: '', aliases: [] },
+      details: { brand: 'Fixture brand', favorite: true, tags: ['Fixture'], country_region: 'Germany', company_type: 'Distributor' } }
+    const company = await call('save_company_record', companyWrite)
+    assert.deepEqual(await call('save_company_record', companyWrite), company)
+    const companyInfo = await call('get_company_profile', { company_id: company.id })
+    assert.equal(companyInfo.details.brand, 'Fixture brand')
+    const directory = await call('list_company_directory', { keyword: companyInfo.profile.name, scope: 'favorite' })
+    assert.equal(directory.total, 1)
+    assert.equal(directory.rows[0].contacts, 0)
+    const filteredDirectory = await call('list_company_directory', { keyword: companyInfo.profile.name,
+      filters: { country: 'Germany', company_type: 'Distributor', tag: 'Fixture', include_facets: true } })
+    assert.equal(filteredDirectory.total, 1)
+    assert.ok(filteredDirectory.facets.countries.includes('Germany'))
+    assert.ok(filteredDirectory.facets.tags.includes('Fixture'))
+    assert.equal((await call('list_company_directory', { keyword: companyInfo.profile.name, filters: { tag: 'Other' } })).total, 0)
+    const member = await call('create_company_contact', { request_id: 'company-contact-' + protocol,
+      profile: { id: companyInfo.profile.id, revision: companyInfo.profile.revision, epoch: companyInfo.profile.epoch },
+      input: { display_name: 'Company member ' + protocol } })
+    assert.equal((await call('get_customer_company', { contact_id: member.id })).profile.id, company.id)
+    const refreshedCompany = await call('list_company_directory', { company_id: company.id })
+    assert.equal(refreshedCompany.row.contacts, 1)
+    assert.equal((await call('list_company_records', { anchor_id: member.id, category: 'activities' })).rows.length, 0)
+    await call('manage_customer_order', { request_id: 'company-sample-' + protocol,
+      command: { action: 'save', input: { contact_id: member.id, kind: 'sample', title: 'Sample fixture', status: 'planned' } } })
+    await call('manage_customer_order', { request_id: 'company-bulk-' + protocol,
+      command: { action: 'save', input: { contact_id: member.id, kind: 'bulk', title: 'Bulk fixture', status: 'confirmed' } } })
+    const companySamples = await call('manage_customer_order', { request_id: 'company-sample-list-' + protocol,
+      command: { action: 'company_directory', anchor_id: member.id, offset: 0, kind: 'sample' } })
+    const companyBulk = await call('manage_customer_order', { request_id: 'company-bulk-list-' + protocol,
+      command: { action: 'company_directory', anchor_id: member.id, offset: 0, kind: 'bulk' } })
+    assert.deepEqual(companySamples.data.rows.map(row => row.kind), ['sample'])
+    assert.deepEqual(companyBulk.data.rows.map(row => row.kind), ['bulk'])
     if (previousContact) {
       const record = (await call('get_customer', { contact_id: previousContact })).record
       const result = await call('update_customer_profile', {
@@ -265,7 +298,7 @@ try {
     }
     throw new Error('Core did not start for the isolated MCP fixture')
   })()
-  assert.equal(health.schemaVersion, 34)
+  assert.equal(health.schemaVersion, 35)
   await exercise('2025-06-18')
   for (const protocol of ['2025-06-18', '2025-11-25']) {
     const token = randomBytes(32).toString('hex')

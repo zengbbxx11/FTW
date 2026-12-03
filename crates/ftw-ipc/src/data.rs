@@ -7,6 +7,16 @@ pub enum Command {
     CompanyDirectory {
         keyword: String,
         offset: u32,
+        #[serde(default)]
+        scope: String,
+        #[serde(default)]
+        sort: String,
+        #[serde(default)]
+        filters: CompanyDirectoryFilters,
+    },
+    CompanyDirectoryItem {
+        profile_id: Option<String>,
+        anchor_id: Option<String>,
     },
     UpdateAgentRunReview {
         input: AgentRunReviewInput,
@@ -259,6 +269,47 @@ pub struct CompanyDirectoryRow {
     pub contacts: i64,
     pub contacted: i64,
     pub last_contact_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub website: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub brand: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub company_type: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    pub favorite: bool,
+    pub sample_orders: i64,
+    pub sample_active: i64,
+    pub bulk_orders: i64,
+    pub bulk_active: i64,
+    pub recent_activity: Option<String>,
+    pub recent_activity_at: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct CompanyDirectoryStats {
+    pub all: i64,
+    pub favorite: i64,
+    pub sample: i64,
+    pub bulk: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct CompanyDirectoryFilters {
+    pub country: String,
+    pub company_type: String,
+    pub tag: String,
+    pub include_facets: bool,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct CompanyDirectoryFacets {
+    pub countries: Vec<String>,
+    pub company_types: Vec<String>,
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -368,6 +419,12 @@ pub enum Result {
         rows: Vec<CompanyDirectoryRow>,
         total: i64,
         has_more: bool,
+        stats: CompanyDirectoryStats,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        facets: Option<CompanyDirectoryFacets>,
+    },
+    CompanyDirectoryItem {
+        row: Option<CompanyDirectoryRow>,
     },
     AgentRunReviewed {
         revision: i64,

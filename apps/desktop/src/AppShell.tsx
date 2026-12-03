@@ -1,8 +1,10 @@
-import { useState, useSyncExternalStore, type ReactNode } from 'react'
-import { PanelLeftClose, PanelLeftOpen, Monitor, type LucideIcon } from 'lucide-react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import * as Popover from '@radix-ui/react-popover'
+import { ChevronDown, Monitor, PanelLeftClose, PanelLeftOpen, type LucideIcon } from 'lucide-react'
 import { HelpTip, IconButton, TooltipProvider } from './ui/WorkbenchUI'
 
-type NavigationItem<Kind> = { kind: Kind; label: string; active: boolean; icon: LucideIcon }
+type NavigationChild = { id: string; label: string; icon: LucideIcon; active: boolean }
+export type NavigationItem = { kind: string; label: string; active: boolean; icon: LucideIcon; children?: NavigationChild[] }
 const sidebarPreference = 'ftw.navigation.collapsed'
 const compactWidth = window.matchMedia('(max-width: 1100px)')
 
@@ -17,12 +19,15 @@ function readSidebarPreference() {
 }
 
 // Header/content/footer composition adapted from Shadcn Admin's AppSidebar.
-export function AppShell<Kind extends string>({ navigation, navigate, page, children }: {
-  navigation: NavigationItem<Kind>[]; navigate: (kind: Kind) => void; page: string; children: ReactNode
+export function AppShell({ navigation, navigate, page, children }: {
+  navigation: NavigationItem[]; navigate: (kind: string, child?: string) => void; page: string; children: ReactNode
 }) {
   const [collapsed, setCollapsed] = useState(readSidebarPreference)
   const narrow = useSyncExternalStore(subscribeToWidth, () => compactWidth.matches)
   const isCompact = collapsed ?? narrow
+  const activeGroup = navigation.find(item => item.active && item.children)?.kind
+  const [expanded, setExpanded] = useState<string | null>(activeGroup ?? null)
+  useEffect(() => { if (activeGroup) setExpanded(activeGroup) }, [activeGroup])
   function toggle() {
     localStorage.setItem(sidebarPreference, String(!isCompact))
     setCollapsed(!isCompact)
@@ -35,12 +40,41 @@ export function AppShell<Kind extends string>({ navigation, navigate, page, chil
           <div className="brand-name">FTW <span>外贸智能工作台</span></div>
         </div>
         <nav className="app-nav" id="workbench-navigation" aria-label="工作台导航">
-          {navigation.map(({ kind, label, active, icon: Icon }) => <HelpTip key={kind} label={label} side="right">
-            <button type="button" onClick={() => navigate(kind)} aria-label={label} aria-current={active ? 'page' : undefined}
-              aria-keyshortcuts={kind === 'search' ? 'Control+K' : undefined}>
-              <Icon aria-hidden="true" strokeWidth={1.75} /><span>{label}</span>
-            </button>
-          </HelpTip>)}
+          {navigation.map(({ kind, label, active, icon: Icon, children: items }) => {
+            if (isCompact && items?.length) return <Popover.Root key={kind}>
+              <Popover.Trigger asChild><button type="button" className="app-nav-compact-group" data-active={active} aria-label={`${label}子菜单`}>
+                <Icon aria-hidden="true" strokeWidth={1.75} /><span>{label}</span>
+              </button></Popover.Trigger>
+              <Popover.Portal><Popover.Content side="right" align="start" sideOffset={8} className="ftw-popup app-nav-popover" aria-label={`${label}导航`}>
+                <strong>{label}</strong>{items.map(({ id, label: childLabel, icon: ChildIcon, active: childActive }) =>
+                  <Popover.Close asChild key={id}><button type="button" aria-current={childActive ? 'page' : undefined} onClick={() => navigate(kind, id)}>
+                    <ChildIcon aria-hidden="true" /><span>{childLabel}</span>
+                  </button></Popover.Close>)}
+              </Popover.Content></Popover.Portal>
+            </Popover.Root>
+            if (!items?.length) return <HelpTip key={kind} label={label} side="right">
+              <button type="button" onClick={() => navigate(kind)} aria-label={label} aria-current={active ? 'page' : undefined}
+                aria-keyshortcuts={kind === 'search' ? 'Control+K' : undefined}>
+                <Icon aria-hidden="true" strokeWidth={1.75} /><span>{label}</span>
+              </button>
+            </HelpTip>
+            const open = expanded === kind
+            return <div className="app-nav-group" key={kind}>
+              <div className="app-nav-parent" data-active={active}>
+                <button type="button" className="app-nav-parent-link" onClick={() => { setExpanded(kind); navigate(kind) }} aria-label={label}>
+                  <Icon aria-hidden="true" strokeWidth={1.75} /><span>{label}</span>
+                </button>
+                <button type="button" className="app-nav-expand" aria-label={`${open ? '收起' : '展开'}${label}`} aria-expanded={open}
+                  aria-controls={`nav-group-${kind}`} onClick={() => setExpanded(open ? null : kind)}><ChevronDown aria-hidden="true" /></button>
+              </div>
+              <div className="app-nav-children" id={`nav-group-${kind}`} hidden={!open}>
+                {items.map(({ id, label: childLabel, icon: ChildIcon, active: childActive }) =>
+                  <button type="button" key={id} aria-current={childActive ? 'page' : undefined} onClick={() => navigate(kind, id)}>
+                    <ChildIcon aria-hidden="true" /><span>{childLabel}</span>
+                  </button>)}
+              </div>
+            </div>
+          })}
         </nav>
         <div className="sidebar-footer">
           <div className="sidebar-profile"><span className="sidebar-profile-icon"><Monitor aria-hidden="true" /></span>

@@ -31,16 +31,18 @@ const defaultQuery: ContactQuery = {
 }
 const contactSorts = { updated: '最近更新', name: '客户名称', last_contact: '最近联系' } as const
 
-export function ContactList({ compose, history, files, company, create, importCsv, quality, samples, initialView }: {
+export function ContactList({ compose, history, files, company, create, importCsv, quality, samples, initialView, onViewChange, viewRequestSequence }: {
   compose: (contact: Contact) => void; history: (id: string) => void; files: (id: string) => void; create: () => void
   company: (id: string) => void; importCsv: () => void; quality: (duplicates?: boolean) => void; samples: () => void; initialView?: string
+  onViewChange?: (view: 'worklist' | 'all' | null) => void
+  viewRequestSequence?: number
 }) {
   const catalog = useStateCatalog()
   const fields = useCustomerFields()
   const views = useSavedViews()
   const records = views.data?.views ?? []
   const [activeId,setActiveId] = useState(initialView ?? '')
-  const [preset, setPreset] = useState<string | null>(initialView ?? null)
+  const [preset, setPreset] = useState<string | null>(initialView === 'all' ? 'active' : initialView ?? null)
   const [temporaryLabel, setTemporaryLabel] = useState<string | null>(null)
   const active = records.find(view => view.id === activeId && !view.archived) ?? records.find(view => view.is_default)
   const [local,setLocal] = useState<{ id: string; revision: number | null; config: ViewConfig } | null>(null)
@@ -66,6 +68,11 @@ export function ContactList({ compose, history, files, company, create, importCs
     active?.id === 'worklist' || active?.id === 'all')
   const projection = columns.filter(column => !column.hidden && available.some(field => field.id === column.field && field.custom)).map(column => column.field)
   const query: ContactQuery = { ...defaultQuery, ...config.query, offset, custom_columns: projection }
+  const navigationView = query.quick_view === 'worklist' ? 'worklist' : (preset === 'active' || active?.id === 'all') && !query.quick_view ? 'all' : null
+  const requestedViewHidden = !views.isPending && (initialView === 'all' || initialView === 'worklist') && preset !== null
+    && !records.some(view => view.id === initialView && !view.archived && !view.hidden)
+  const shownTemporaryLabel = temporaryLabel ?? (requestedViewHidden ? (initialView === 'all' ? '全部联系人' : '客户工作清单') : null)
+  useEffect(() => { onViewChange?.(navigationView) }, [navigationView, onViewChange])
   const keyword = useDeferredValue(query.keyword)
   const requestQuery = { ...query, keyword }
   const bulkQuery: ContactQuery = { ...requestQuery, offset: 0, order: [], custom_columns: [], page_size: undefined, sort: 'updated' }
@@ -140,6 +147,17 @@ export function ContactList({ compose, history, files, company, create, importCs
     setPreset(key)
     close()
   }
+  useEffect(() => {
+    if (viewRequestSequence === undefined || (initialView !== 'worklist' && initialView !== 'all')) return
+    setActiveId(initialView)
+    setPreset(initialView === 'all' ? 'active' : initialView)
+    setTemporaryLabel(null)
+    setLocal(null)
+    setOffset(0)
+    setBulkSelection({ key: '', data: { targets: {} } })
+    setShowAdvanced(false)
+    drawer.current?.close()
+  }, [initialView, viewRequestSequence])
   function manageColumnFields() {
     close()
     setSelection(null)
@@ -190,8 +208,8 @@ export function ContactList({ compose, history, files, company, create, importCs
     {views.isError && <Problem error={views.error} />}
     {fields.isError && <Problem error={fields.error} />}
     <SavedViewBar views={records} active={active} config={config} available={available} catalog={catalog} manageFields={manageColumnFields} savingLayout={layout.busy}
-      selectedId={temporaryLabel ? null : active?.id} temporaryLabel={temporaryLabel}
-      baseRevision={local?.id === active?.id ? local?.revision ?? null : preset && active && metricScope(active.config.query ?? {}) !== metricScope(config.query ?? {}) && !temporaryLabel ? active.revision : null}
+      selectedId={shownTemporaryLabel ? null : active?.id} temporaryLabel={shownTemporaryLabel}
+      baseRevision={local?.id === active?.id ? local?.revision ?? null : preset && active && metricScope(active.config.query ?? {}) !== metricScope(config.query ?? {}) && !shownTemporaryLabel ? active.revision : null}
       counts={overview.data} select={select} saved={select} />
     <div className="customer-toolbar">
       <div className="customer-search">

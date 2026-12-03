@@ -17,8 +17,8 @@ function revision(record: Contact) {
 const companyKey = (value: string) => value.replace(/[A-Z]/g, char => char.toLowerCase())
 const companyTarget = ({ id, revision, epoch }: CompanyProfile): CellTarget => ({ id, revision, epoch })
 
-export function CompanyContacts({ id, back, open, history, openOrders }: {
-  id: string; back: () => void; open: (id: string) => void; history: (id: string) => void; openOrders: (id: string) => void
+export function CompanyContacts({ id, back, open, history, openOrders, embedded = false }: {
+  id: string; back: () => void; open: (id: string) => void; history: (id: string) => void; openOrders: (id: string) => void; embedded?: boolean
 }) {
   const [offset, setOffset] = useState(0)
   const [candidate, setCandidate] = useState('')
@@ -78,7 +78,7 @@ export function CompanyContacts({ id, back, open, history, openOrders }: {
     cancel={() => setCreating(undefined)} saved={() => { setCreating(undefined); setOffset(0); setNotice('已新增公司联系人。') }} />
 
   return <section className="ops-workspace company-workspace">
-    <header className="page-heading"><div><button className="text-button back-link" onClick={back}><ArrowLeft aria-hidden="true" />返回客户管理</button>
+    <header className="page-heading"><div>{!embedded && <button className="text-button back-link" onClick={back}><ArrowLeft aria-hidden="true" />返回客户管理</button>}
       <h1>公司与多联系人</h1><p>在同一家公司中查看各联系人的业务阶段、邮件状态与最近联系。</p></div>
       <div className="row-actions">
         <FollowupCustomerPicker primary={false} icon={Link2} label="关联现有联系人" title="选择要关联的联系人" disabled={!writable || associate.isPending || membership.isPending}
@@ -88,7 +88,7 @@ export function CompanyContacts({ id, back, open, history, openOrders }: {
         })}><Plus aria-hidden="true" />新增联系人</button>
       </div>
     </header>
-    <section className="panel company-banner" aria-label="当前公司">
+    {!embedded && <section className="panel company-banner" aria-label="当前公司">
       <span className="dashboard-symbol" data-tone="teal"><Building2 aria-hidden="true" /></span>
       <div><h2>{profile?.name ?? (company_name || '待补充公司名称')}</h2><p><Globe aria-hidden="true" />{country_region || '待补充国家或地区'}
         {members.data?.branch && <><span aria-hidden="true">·</span>{members.data.branch}</>}
@@ -96,7 +96,7 @@ export function CompanyContacts({ id, back, open, history, openOrders }: {
       <div className="company-banner-status">{record.archived_at !== null && <OpsTag tone="gray">当前客户已归档</OpsTag>}
         {members.data && <OpsTag tone="teal">{members.data.total} 位在用联系人</OpsTag>}
         <button className="text-button" onClick={() => open(id)}>查看当前客户<ChevronRight aria-hidden="true" /></button></div>
-    </section>
+    </section>}
     {!complete && !profile && <p className="relation-notice">可以创建公司档案，或按公司名称与别名查找已有档案。</p>}
     {notice && <p className="relation-notice" role="status">{notice}</p>}
     {candidate && <section className="panel company-confirm" aria-label="核对联系人关联">
@@ -144,7 +144,7 @@ export function CompanyContacts({ id, back, open, history, openOrders }: {
           <dl><div><dt>公司或店铺</dt><dd>{profile?.name ?? (company_name || '待补充')}</dd></div>
             <div><dt>{profile ? '联系人地区' : '国家或地区'}</dt><dd>{country_region || '待补充'}</dd></div>
             <div><dt>网站</dt><dd>{(profile ? profile.website : website_url) || '待补充'}</dd></div>
-            <div><dt>客户类型</dt><dd>{customer_type ? stateLabel(catalog, 'customer_type', customer_type) : '待补充'}</dd></div>
+            <div><dt>当前联系人类型</dt><dd>{customer_type ? stateLabel(catalog, 'customer_type', customer_type) : '待补充'}</dd></div>
             {profile && <><div><dt>公司别名</dt><dd>{profile.aliases.join('、') || '—'}</dd></div>
               <div><dt>当前分支</dt><dd>{members.data?.branch || '—'}</dd></div>
               {profile.notes && <div><dt>公司备注</dt><dd className="long-text">{profile.notes}</dd></div>}</>}
@@ -189,7 +189,7 @@ export function CompanyContacts({ id, back, open, history, openOrders }: {
           </div>
         </section>
     </div>
-    <CompanyOrders anchor={id} open={openOrders} />
+    {!embedded && <CompanyOrders anchor={id} open={openOrders} />}
   </section>
 }
 

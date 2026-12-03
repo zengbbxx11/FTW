@@ -181,6 +181,7 @@ async fn parity1111_company_directory_groups_without_linking_and_paginates_all_c
         rows,
         total,
         has_more,
+        ..
     } = company_directory::list(&pool, "", 0).await.unwrap()
     else {
         panic!()
@@ -188,7 +189,7 @@ async fn parity1111_company_directory_groups_without_linking_and_paginates_all_c
     assert_eq!((rows.len(), total, has_more), (20, 23, true));
     assert_eq!(rows[0].contacts, 2);
     assert!(
-        matches!(company_directory::list(&pool,"",20).await.unwrap(),Reply::CompanyDirectory { rows,total:23,has_more:false } if rows.len()==3)
+        matches!(company_directory::list(&pool,"",20).await.unwrap(),Reply::CompanyDirectory { rows,total:23,has_more:false,.. } if rows.len()==3)
     );
     let memberships: i64 = sqlx::query_scalar("SELECT count(*) FROM crm_company_memberships")
         .fetch_one(&pool)

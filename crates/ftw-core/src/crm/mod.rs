@@ -193,6 +193,17 @@ async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Resul
             company::associate(pool, actor, anchor, contact).await
         }
         Command::FindCompanyProfiles { keyword } => company::find(pool, keyword).await,
+        Command::GetCompanyProfile { id } => company::get_profile(pool, &id).await,
+        Command::CompanyRecords {
+            anchor_id,
+            category,
+            offset,
+        } => company::related_records(pool, actor, &anchor_id, &category, offset).await,
+        Command::SaveCompanyRecord {
+            profile,
+            input,
+            details,
+        } => company::save_record(pool, actor, profile, input, details).await,
         Command::SaveCompanyProfile {
             anchor,
             profile,
@@ -252,12 +263,16 @@ async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Resul
             company,
             confirmed_relationship,
         } => {
-            if confirmed_relationship && !matches!(actor.source, Source::Manual) { return Err(Error::ReadOnly); }
+            if confirmed_relationship && !matches!(actor.source, Source::Manual) {
+                return Err(Error::ReadOnly);
+            }
             let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
             let result = contacts::save(&mut tx, None, *input, allow_duplicate, actor).await?;
             if let Reply::Saved { id } = &result {
                 fields::apply(&mut tx, actor, id, 1, entries).await?;
-                if confirmed_relationship { relationship::write(&mut tx, actor, id, true).await?; }
+                if confirmed_relationship {
+                    relationship::write(&mut tx, actor, id, true).await?;
+                }
                 if company.is_some() {
                     company::set_membership(&mut tx, actor, id, company, String::new()).await?;
                 }

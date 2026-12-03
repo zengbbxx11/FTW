@@ -266,6 +266,19 @@ pub enum Command {
     FindCompanyProfiles {
         keyword: String,
     },
+    GetCompanyProfile {
+        id: String,
+    },
+    CompanyRecords {
+        anchor_id: String,
+        category: String,
+        offset: u32,
+    },
+    SaveCompanyRecord {
+        profile: Option<crate::views::CellTarget>,
+        input: CompanyProfileInput,
+        details: CompanyDetails,
+    },
     SaveCompanyProfile {
         anchor: crate::views::CellTarget,
         profile: Option<crate::views::CellTarget>,
@@ -522,6 +535,14 @@ pub enum Result {
     },
     CompanyProfiles {
         rows: Vec<CompanyProfile>,
+        has_more: bool,
+    },
+    CompanyRecord {
+        profile: CompanyProfile,
+        details: CompanyDetails,
+    },
+    CompanyRecords {
+        rows: Vec<CompanyRelatedRecord>,
         has_more: bool,
     },
     CustomerStats {
@@ -925,6 +946,32 @@ pub struct CompanyProfileInput {
     pub website: String,
     pub notes: String,
     pub aliases: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct CompanyDetails {
+    pub brand: String,
+    pub country_region: String,
+    pub company_type: String,
+    pub description: String,
+    pub main_products: String,
+    pub sales_channels: String,
+    pub markets: String,
+    pub cooperation: String,
+    pub tags: Vec<String>,
+    pub research_url: String,
+    pub favorite: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct CompanyRelatedRecord {
+    pub id: String,
+    pub contact_id: String,
+    pub contact_name: String,
+    pub title: String,
+    pub category: String,
+    pub occurred_at: i64,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]

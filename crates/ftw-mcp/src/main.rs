@@ -270,6 +270,16 @@ struct CompanyDirectoryQuery {
     keyword: String,
     #[serde(default)]
     offset: u32,
+    #[serde(default)]
+    scope: String,
+    #[serde(default)]
+    sort: String,
+    #[serde(default)]
+    filters: ftw_ipc::data::CompanyDirectoryFilters,
+    #[serde(default)]
+    company_id: Option<String>,
+    #[serde(default)]
+    anchor_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -659,6 +669,30 @@ struct CompanySave {
     input: CompanyProfileInput,
     #[serde(default)]
     include_group: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CompanyRecordSave {
+    request_id: String,
+    profile: Option<CellTarget>,
+    input: CompanyProfileInput,
+    details: ftw_ipc::crm::CompanyDetails,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CompanyProfileId {
+    company_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CompanyRecordsQuery {
+    anchor_id: String,
+    category: String,
+    #[serde(default)]
+    offset: u32,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1398,6 +1432,52 @@ impl Ftw {
     }
 
     #[tool(
+        description = "Read one company profile and its optional business details. Related contacts and orders are queried separately."
+    )]
+    async fn get_company_profile(
+        &self,
+        Parameters(input): Parameters<CompanyProfileId>,
+    ) -> ToolResult {
+        self.crm(AgentCrm::GetCompanyProfile {
+            id: input.company_id,
+        })
+        .await
+    }
+
+    #[tool(
+        description = "List a company's related activity summaries or customer documents, one page at a time. Set category to activities or documents; use a directory row's anchor_id."
+    )]
+    async fn list_company_records(
+        &self,
+        Parameters(input): Parameters<CompanyRecordsQuery>,
+    ) -> ToolResult {
+        self.crm(AgentCrm::CompanyRecords {
+            anchor_id: input.anchor_id,
+            category: input.category,
+            offset: input.offset,
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Create an independent company without a contact, or update an existing profile using its current revision and epoch. Supply all current details when updating."
+    )]
+    async fn save_company_record(
+        &self,
+        Parameters(input): Parameters<CompanyRecordSave>,
+    ) -> ToolResult {
+        self.change_company(
+            input.request_id,
+            CompanyChange::SaveRecord {
+                profile: input.profile,
+                input: input.input,
+                details: input.details,
+            },
+        )
+        .await
+    }
+
+    #[tool(
         description = "Create or update a shared company profile. Read current targets before writing. Omit profile to create, and opt in with include_group to link unassociated contacts with the same company and region."
     )]
     async fn save_company_profile(&self, Parameters(input): Parameters<CompanySave>) -> ToolResult {
@@ -1561,7 +1641,7 @@ impl Ftw {
     }
 
     #[tool(
-        description = "Read or manage a shared sample/bulk order, shipment batch, or links to existing customer activities and files. Use decimal strings for quantities and money. For edits use the current order revision and epoch, and reuse request_id only for identical retries. Import legacy samples only after confirming their common order with the user."
+        description = "Read or manage a shared sample/bulk order, shipment batch, or links to existing customer activities and files. The company_directory command optionally filters kind sample or bulk before pagination. Use decimal strings for quantities and money. For edits use the current order revision and epoch, and reuse request_id only for identical retries. Import legacy samples only after confirming their common order with the user."
     )]
     async fn manage_customer_order(
         &self,
@@ -1886,15 +1966,26 @@ impl Ftw {
     }
 
     #[tool(
-        description = "List companies grouped from active contacts, including linked profiles and unlinked company/region groups. Search and pagination run over the full database. Open a company with get_customer_company using anchor_id."
+        description = "List independent companies and unlinked company/region groups with paginated business summaries. Optional filters select country, company_type and tag before pagination; include_facets returns available options. Optional company_id or anchor_id returns one summary; use get_company_profile for details or get_customer_company for contacts."
     )]
     async fn list_company_directory(
         &self,
         Parameters(input): Parameters<CompanyDirectoryQuery>,
     ) -> ToolResult {
+        if input.company_id.is_some() || input.anchor_id.is_some() {
+            return self
+                .collaborate(Collaboration::CompanyDirectoryItem {
+                    profile_id: input.company_id,
+                    anchor_id: input.anchor_id,
+                })
+                .await;
+        }
         self.collaborate(Collaboration::CompanyDirectory {
             keyword: input.keyword,
             offset: input.offset,
+            scope: input.scope,
+            sort: input.sort,
+            filters: input.filters,
         })
         .await
     }

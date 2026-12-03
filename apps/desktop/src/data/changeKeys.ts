@@ -11,9 +11,9 @@ const keysByDomain: Record<string, string[]> = {
   custom_fields: ['crm-fields', 'contact-fields', 'contacts', 'crm-views'],
   crm_views: ['crm-views'],
   orders: ['orders', 'contacts', 'contact', 'development-overview', 'dashboard', 'sample-workspace'],
-  mail_assets: ['mail-assets', 'inbox-body', 'global-search'],
+  mail_assets: ['mail-assets', 'inbox-body', 'global-search', 'contacts'],
   mail_templates: ['mail-templates', 'mail-template-preview'],
-  customer_documents: ['orders', 'customer-files', 'global-search'],
+  customer_documents: ['orders', 'customer-files', 'global-search', 'contacts'],
   mail_agent_policy: ['agent-mail-settings'],
 }
 
