@@ -39,6 +39,7 @@ fn builtin(field: &str) -> Option<Builtin> {
         "sample" => ("c.sample_status",Kind::SingleSelect),
         "customer_type" => ("c.customer_type",Kind::SingleSelect),
         "customer_source" => ("c.customer_source",Kind::SingleSelect),
+        "first_contact_channel" => ("c.first_contact_channel",Kind::Text),
         "bulk_order_status" => ("c.bulk_order_status",Kind::SingleSelect),
         "source" => ("c.source",Kind::Text),
         "email" => ("(SELECT value FROM contact_methods m WHERE m.contact_id=c.id AND m.kind='email' ORDER BY m.is_primary DESC,m.position LIMIT 1)",Kind::Text),
@@ -46,8 +47,8 @@ fn builtin(field: &str) -> Option<Builtin> {
         "last_contact" => ("dates.effective_last",Kind::Number),
         "updated" => ("c.updated_at",Kind::Number),
         "mail_status" => ("outreach.mail_status",Kind::SingleSelect),
-        "mail_last_sent" => ("outreach.last_sent_at",Kind::Number),
-        "mail_last_reply" => ("outreach.last_reply_at",Kind::Number),
+        "mail_last_sent" => ("outreach.outreach_last_sent_at",Kind::Number),
+        "mail_last_reply" => ("outreach.outreach_last_reply_at",Kind::Number),
         "mail_count" => ("outreach.outreach_count",Kind::Number),
         "mail_subject" => ("outreach.recent_subject",Kind::Text),
         _ => return None,
@@ -349,7 +350,19 @@ fn rule(
                     builder.push_bind(date);
                 }
                 _ => {
-                    builder.push_bind(text(value)?).push(" COLLATE NOCASE");
+                    let value = text(value)?;
+                    if matches!(field, "customer_source" | "customer_type") {
+                        builder
+                            .push("COALESCE((SELECT code FROM crm_state_aliases WHERE field=")
+                            .push_bind(field.to_owned())
+                            .push(" AND alias=")
+                            .push_bind(value.clone())
+                            .push("),")
+                            .push_bind(value)
+                            .push(") COLLATE NOCASE");
+                    } else {
+                        builder.push_bind(value).push(" COLLATE NOCASE");
+                    }
                 }
             }
         }

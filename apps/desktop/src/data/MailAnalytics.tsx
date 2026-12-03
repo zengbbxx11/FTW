@@ -29,6 +29,7 @@ export function MailAnalytics({ open }: { open: (kind: MailReportLink) => void }
         {periods.map(period => <option value={period} key={period}>最近 {period} 天</option>)}
       </Select></label>
       <label><input type="checkbox" disabled={csv.isPending} checked={includeLegacy} onChange={event => { setIncludeLegacy(event.target.checked); csv.reset() }} />包含历史未分类邮件</label>
+      {includeLegacy && <small>历史邮件用途不明，包含后可能混入普通业务邮件。</small>}
     </div></div>
     {csv.data && <p role="status" className="review-notice long-text">统计已导出到 {csv.data.path}</p>}
     {csv.isError && <DataError error={csv.error} />}
@@ -77,7 +78,7 @@ function ReportBody({ report, open }: { report: Report; open: (kind: MailReportL
               </div>
             </div></li>}
             <li><span className="dashboard-symbol" data-tone="purple"><Database aria-hidden="true" /></span><div>
-              <strong>{totals.unsynced} 封同步待确认</strong><small>{totals.latest_sync ? `关联邮箱最新成功同步 ${dateLabel(totals.latest_sync)}` : '所选发信记录暂无可核对的成功同步。'}</small>
+              <strong>{totals.unsynced} 封同步或来信关联待确认</strong><small>{totals.latest_sync ? `关联邮箱最新成功同步 ${dateLabel(totals.latest_sync)}` : '所选发信记录暂无可核对的成功同步。'}</small>
               <button type="button" className="text-button" onClick={() => open('sync')}><ArrowRight aria-hidden="true" />查看收件设置</button>
             </div></li>
           </ul>
@@ -121,7 +122,7 @@ function Distribution({ totals }: { totals: Report['totals'] }) {
       <dl className="dashboard-legend"><div data-tone="teal"><dt>确认有回复</dt><dd>{totals.replied}</dd></div>
         <div data-tone="purple"><dt>已发未见回复</dt><dd>{totals.waiting}</dd></div>
         <div data-tone="orange"><dt>明确退信</dt><dd>{totals.bounced}</dd></div>
-        <div data-tone="gray"><dt>同步待确认</dt><dd>{totals.unsynced}</dd></div>
+        <div data-tone="gray"><dt>同步或关联待确认</dt><dd>{totals.unsynced}</dd></div>
       </dl>
     </div>
     <p className="muted">回复比例按已接受邮件中能匹配到人工回复的邮件计算。</p>

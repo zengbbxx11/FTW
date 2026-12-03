@@ -32,9 +32,9 @@ WITH duplicate_pairs AS (
     SELECT 'invalid_email',c.id,c.display_name,NULL,NULL,'invalid_email',4
     FROM json_each(?1) bad JOIN contacts c ON c.id=bad.value
     UNION ALL
-    SELECT 'mail_problem',c.id,c.display_name,NULL,NULL,o.mail_status,0
+    SELECT 'mail_problem',c.id,c.display_name,NULL,NULL,o.general_mail_status,0
     FROM contacts c JOIN mail_contact_outreach o ON o.contact_id=c.id
-    WHERE ?3 AND c.archived_at IS NULL AND o.mail_status IN ('failed','delivery_unknown','bounced')
+    WHERE ?3 AND c.archived_at IS NULL AND o.general_mail_status IN ('failed','delivery_unknown','bounced')
     UNION ALL
     SELECT 'missing_market',c.id,c.display_name,NULL,NULL,'missing_market',6 FROM contacts c
     WHERE c.archived_at IS NULL AND c.country_region=''

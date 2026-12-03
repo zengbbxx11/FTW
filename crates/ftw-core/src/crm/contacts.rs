@@ -7,6 +7,14 @@ use ftw_ipc::crm::{
 use sqlx::{sqlite::SqliteRow, QueryBuilder, Row, SqliteConnection, SqlitePool};
 use std::collections::HashMap;
 
+const GENERAL_SYNC_COLUMNS: &str =
+    "(SELECT s.outcome FROM email_messages e LEFT JOIN imap_sync_state s
+    ON s.account_id=e.account_id AND s.folder='INBOX' WHERE e.contact_id=c.id
+    ORDER BY e.submitted_at DESC,e.id DESC LIMIT 1) general_sync_outcome,
+    (SELECT s.last_sync FROM email_messages e LEFT JOIN imap_sync_state s
+    ON s.account_id=e.account_id AND s.folder='INBOX' WHERE e.contact_id=c.id
+    ORDER BY e.submitted_at DESC,e.id DESC LIMIT 1) general_sync_at";
+
 fn priority_filter() -> String {
     format!("{}='A'", state_sql("customer_level"))
 }
@@ -73,6 +81,7 @@ async fn query_contacts(
 ) -> Result<Reply> {
     let mut query = QueryBuilder::new(format!(
         "SELECT c.id, c.display_name, c.company_name, c.country_region, c.stage, c.customer_level,
+         c.customer_source, c.customer_type, c.first_contact_channel,
          {} sample_status,
          (SELECT count(*) FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample') sample_order_count,
          c.archived_at, c.source, dates.effective_last, c.record_revision,
@@ -80,7 +89,7 @@ async fn query_contacts(
          COALESCE((SELECT product_text FROM customer_interests i WHERE i.contact_id=c.id ORDER BY position LIMIT 1),'') primary_interest,
          (SELECT value FROM contact_methods WHERE contact_id = c.id AND kind = 'email'
             ORDER BY is_primary DESC, position LIMIT 1) AS email,
-         outreach.*", display_state_sql("sample_status"),
+         outreach.*, {GENERAL_SYNC_COLUMNS}", display_state_sql("sample_status"),
     ));
     if preview {
         query.push(",COUNT(*) OVER() AS total_matches");
@@ -124,6 +133,9 @@ async fn query_contacts(
             display_name: row.get("display_name"),
             company_name: row.get("company_name"),
             country_region: row.get("country_region"),
+            customer_source: row.get("customer_source"),
+            customer_type: row.get("customer_type"),
+            first_contact_channel: row.get("first_contact_channel"),
             stage: row.get("stage"),
             customer_level: row.get("customer_level"),
             sample_status: row.get("sample_status"),
@@ -282,8 +294,14 @@ fn outreach(row: &SqliteRow) -> MailOutreach {
         outreach_count: row.get("outreach_count"),
         recent_subject: row.get("recent_subject"),
         thread_id: row.get("thread_id"),
-        sync_outcome: row.get("sync_outcome"),
-        sync_at: row.get("sync_at"),
+        sync_outcome: row.get("general_sync_outcome"),
+        sync_at: row.get("general_sync_at"),
+        outreach_last_sent_at: row.get("outreach_last_sent_at"),
+        outreach_last_reply_at: row.get("outreach_last_reply_at"),
+        outreach_sync_outcome: row.get("sync_outcome"),
+        outreach_sync_at: row.get("sync_at"),
+        has_unclassified: row.get("has_unclassified"),
+        has_unmatched_reply: row.get("has_unmatched_reply"),
     }
 }
 
@@ -299,6 +317,7 @@ pub async fn get(pool: &SqlitePool, id: &str) -> Result<Reply> {
 pub async fn development_overview(pool: &SqlitePool, id: &str) -> Result<Reply> {
     let mut tx = pool.begin().await?;
     let contact = record_on(&mut tx, id).await?;
+    let business_relationship = super::relationship::describe(&mut tx, id).await?;
     let sample_status: String = sqlx::query_scalar(&format!(
         "SELECT {} FROM contacts c WHERE c.id=?",
         display_state_sql("sample_status")
@@ -382,6 +401,8 @@ pub async fn development_overview(pool: &SqlitePool, id: &str) -> Result<Reply> 
             interests_has_more,
             email,
             mail_outreach: contact.mail_outreach,
+            business_relationship,
+            agent_send_access: None,
             activities,
             related_contacts: rows.into_iter().take(20).collect(),
             related_has_more,
@@ -390,14 +411,14 @@ pub async fn development_overview(pool: &SqlitePool, id: &str) -> Result<Reply> 
 }
 
 pub(super) async fn record_on(db: &mut SqliteConnection, id: &str) -> Result<Contact> {
-    let row = sqlx::query(
+    let row = sqlx::query(&format!(
         "SELECT c.*,dates.observed_first,dates.observed_last,dates.effective_first,dates.effective_last,
                 (SELECT count(*) FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample') sample_order_count,
                 (SELECT count(*) FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='bulk') bulk_order_count,
-                (SELECT epoch FROM app_change_epoch WHERE singleton=1) data_epoch, outreach.*
+                (SELECT epoch FROM app_change_epoch WHERE singleton=1) data_epoch, outreach.*, {GENERAL_SYNC_COLUMNS}
          FROM contacts c JOIN crm_contact_dates dates ON dates.id=c.id
          JOIN mail_contact_outreach outreach ON outreach.contact_id=c.id WHERE c.id=?",
-    ).bind(id).fetch_optional(&mut *db).await?.ok_or(Error::NotFound)?;
+    )).bind(id).fetch_optional(&mut *db).await?.ok_or(Error::NotFound)?;
 
     let methods = sqlx::query("SELECT * FROM contact_methods WHERE contact_id=? ORDER BY position")
         .bind(id)

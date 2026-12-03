@@ -202,6 +202,7 @@ export function ActivityEditor({ activity, contactId, close, initialType, initia
         <Field className={initialType ? 'activity-field-wide' : ''} label="计入客户联系日期"><Select value={input.counts_as_contact == null ? '' : String(input.counts_as_contact)} onChange={e => setInput(current => ({ ...current, counts_as_contact: e.target.value === '' ? null : e.target.value === 'true' }))}>
           {activity?.counts_as_contact == null && <option value="">按跟进类型判断</option>}<option value="true">是</option><option value="false">否</option>
         </Select></Field>
+        <small className="activity-field-wide">人工记录的电话、即时沟通或会议计入联系日期时，也会作为已有业务往来的依据。</small>
         <Field className="activity-field-wide" label="发生时间"><input required type="datetime-local" value={dateInput(input.occurred_at || null)}
           onChange={e => setInput(old => ({ ...old, occurred_at: fromDateInput(e.target.value) ?? 0 }))} /></Field>
         <Field label="沟通渠道"><input placeholder="阿里国际站、邮件等" value={input.channel} onChange={e => setInput(old => ({ ...old, channel: e.target.value }))} /></Field>

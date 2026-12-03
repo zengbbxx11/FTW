@@ -83,12 +83,21 @@ impl MailService {
         let mail = match command {
             Collaboration::Context => return agent_data(self.agent_context(&id).await),
             Collaboration::CustomerDevelopmentOverview { contact_id } => {
-                return crm::dispatch(
+                let mut reply = crm::dispatch(
                     &self.pool,
                     CrmCommand::DevelopmentOverview { id: contact_id },
                     actor,
                 )
                 .await;
+                if let ftw_ipc::Response::Crm { data } = &mut reply {
+                    if let ftw_ipc::crm::Result::DevelopmentOverview { record } = data.as_mut() {
+                        match self.agent_send_access(&id).await {
+                            Ok(access) => record.agent_send_access = Some(access),
+                            Err(error) => return response(Err(error)),
+                        }
+                    }
+                }
+                return reply;
             }
             Collaboration::CustomerDocumentAsset {
                 contact_id,
@@ -145,6 +154,7 @@ impl MailService {
                 entries,
             } => {
                 let command = CrmCommand::CreateContactWithFields {
+                    confirmed_relationship: false,
                     input,
                     entries,
                     allow_duplicate: false,
@@ -396,6 +406,7 @@ impl MailService {
                     } => (
                         "create_company_contact",
                         CrmCommand::CreateContactWithFields {
+                            confirmed_relationship: false,
                             input,
                             allow_duplicate,
                             entries,
@@ -857,6 +868,9 @@ impl MailService {
                     .await
             }
             Collaboration::ReadDocument { id, offset } => self.read_document(&id, offset).await,
+            Collaboration::SetBusinessPurpose { job_id, expected_revision, purpose } => {
+                self.set_business_purpose(&job_id, expected_revision, purpose, actor).await
+            }
             Collaboration::EditDraft {
                 id,
                 expected_revision,

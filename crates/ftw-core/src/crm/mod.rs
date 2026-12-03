@@ -12,6 +12,7 @@ mod merge;
 mod orders;
 pub(crate) mod quality;
 mod query;
+pub(crate) mod relationship;
 mod samples;
 mod timeline;
 mod validation;
@@ -108,6 +109,7 @@ async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Resul
                 let catalog_field = match field {
                     "stage" => "stage",
                     "sample" => "sample_status",
+                    "level" => "customer_level",
                     _ => return Err(Error::Invalid("status_colors")),
                 };
                 let exists: bool = sqlx::query_scalar(
@@ -118,10 +120,11 @@ async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Resul
                 .fetch_one(pool)
                 .await?;
                 if !(exists || (field == "sample" && code == "unknown"))
-                    || ![
-                        "gray", "blue", "teal", "green", "amber", "orange", "purple", "rose",
-                    ]
-                    .contains(&color.as_str())
+                    || !(is_hex_color(color)
+                        || [
+                            "gray", "blue", "teal", "green", "amber", "orange", "purple", "rose",
+                        ]
+                        .contains(&color.as_str()))
                 {
                     return Err(Error::Invalid("status_colors"));
                 }
@@ -222,6 +225,9 @@ async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Resul
         } => views::move_view(pool, actor, &id, expected_revision, direction).await,
         Command::GetContact { id } => contacts::get(pool, &id).await,
         Command::DevelopmentOverview { id } => contacts::development_overview(pool, &id).await,
+        Command::SetBusinessRelationship { targets, confirmed } => {
+            relationship::set(pool, actor, targets, confirmed).await
+        }
         Command::StateCatalog => contacts::state_catalog(pool).await,
         Command::ListFields { include_archived } => {
             fields::list(pool, actor, include_archived).await
@@ -244,11 +250,14 @@ async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Resul
             allow_duplicate,
             entries,
             company,
+            confirmed_relationship,
         } => {
+            if confirmed_relationship && !matches!(actor.source, Source::Manual) { return Err(Error::ReadOnly); }
             let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
             let result = contacts::save(&mut tx, None, *input, allow_duplicate, actor).await?;
             if let Reply::Saved { id } = &result {
                 fields::apply(&mut tx, actor, id, 1, entries).await?;
+                if confirmed_relationship { relationship::write(&mut tx, actor, id, true).await?; }
                 if company.is_some() {
                     company::set_membership(&mut tx, actor, id, company, String::new()).await?;
                 }
@@ -353,6 +362,11 @@ async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Resul
             history::custom_fields(pool, actor, &id, offset).await
         }
     }
+}
+
+fn is_hex_color(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)
 }
 
 fn new_id() -> String {

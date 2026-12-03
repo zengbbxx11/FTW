@@ -65,6 +65,7 @@ pub struct ValuePatch {
 pub struct Choice {
     pub id: String,
     pub label: String,
+    /// A legacy color name (gray, teal, blue, green, amber, purple, rose) or #RRGGBB.
     pub color: String,
     pub archived: bool,
 }
@@ -76,6 +77,7 @@ pub struct Field {
     pub revision: i64,
     pub name: String,
     pub kind: Kind,
+    /// A legacy color name (gray, teal, blue, green, amber, purple, rose) or #RRGGBB.
     pub color: String,
     pub agent_access: Access,
     pub show_in_details: bool,
@@ -110,6 +112,7 @@ pub struct Definition {
     pub expected_revision: Option<i64>,
     pub name: String,
     pub kind: Kind,
+    /// A legacy color name (gray, teal, blue, green, amber, purple, rose) or #RRGGBB.
     pub color: String,
     pub agent_access: Access,
     pub show_in_details: bool,

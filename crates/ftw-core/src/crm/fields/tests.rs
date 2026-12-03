@@ -95,6 +95,7 @@ async fn typed_values_and_archived_options_survive_reload() {
     let response = super::super::dispatch(
         &pool,
         Command::CreateContactWithFields {
+            confirmed_relationship: false,
             input: Box::new(ContactInput {
                 display_name: "Custom fields fixture".into(),
                 ..Default::default()
@@ -289,4 +290,73 @@ async fn agent_access_and_validation_are_atomic() {
     .unwrap();
     assert_eq!(source, "agent");
     pool.close().await;
+}
+
+#[tokio::test]
+async fn custom_colors_are_shared_between_desktop_and_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = crate::storage::open(dir.path(), dir.path()).await.unwrap();
+    let agent = Actor {
+        source: Source::Agent,
+        id: "mcp",
+        agent_run_id: Some("field-colors-test"),
+    };
+    let option_id = new_id();
+    let choice = Choice {
+        id: option_id.clone(),
+        label: "样品".into(),
+        color: "#f1A2b3".into(),
+        archived: false,
+    };
+    let mut input = definition(
+        "颜色共享",
+        Kind::SingleSelect,
+        Access::Write,
+        None,
+        vec![choice],
+    );
+    input.color = "#12ab34".into();
+    let Reply::Saved { id } = save(&pool, agent, input).await.unwrap() else {
+        panic!("field write")
+    };
+    let Reply::Fields { fields } = list(&pool, Actor::DESKTOP, false).await.unwrap() else {
+        panic!("desktop fields")
+    };
+    let field = fields.iter().find(|field| field.id == id).unwrap();
+    assert_eq!(field.color, "#12ab34");
+    assert_eq!(field.options[0].color, "#f1A2b3");
+
+    let mut updated = definition(
+        "颜色共享",
+        Kind::SingleSelect,
+        Access::Write,
+        None,
+        field.options.clone(),
+    );
+    updated.id = Some(id.clone());
+    updated.expected_revision = Some(field.revision);
+    updated.color = "purple".into();
+    updated.options[0].color = "#00aaee".into();
+    save(&pool, Actor::DESKTOP, updated).await.unwrap();
+    let Reply::Fields { fields } = list(&pool, agent, false).await.unwrap() else {
+        panic!("agent fields")
+    };
+    let field = fields.iter().find(|field| field.id == id).unwrap();
+    assert_eq!(field.color, "purple");
+    assert_eq!(field.options[0].color, "#00aaee");
+
+    let mut invalid = definition("错误颜色", Kind::Text, Access::Write, None, vec![]);
+    invalid.color = "#12345g".into();
+    assert!(matches!(
+        save(&pool, agent, invalid).await,
+        Err(Error::Invalid("field_color"))
+    ));
+    pool.close().await;
+    let restarted = crate::storage::open(dir.path(), dir.path()).await.unwrap();
+    let Reply::Fields { fields } = list(&restarted, Actor::DESKTOP, false).await.unwrap() else {
+        panic!("reloaded fields")
+    };
+    let field = fields.iter().find(|field| field.id == id).unwrap();
+    assert_eq!(field.options[0].id, option_id);
+    assert_eq!(field.options[0].color, "#00aaee");
 }

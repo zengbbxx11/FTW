@@ -23,6 +23,20 @@ pub(super) struct SourceMail {
 }
 
 impl MailService {
+    pub(super) async fn reply_purpose_suggestion(&self, inbox_id: &str) -> Result<Reply> {
+        let purpose: Option<String> = sqlx::query_scalar(
+            "SELECT coalesce(j.business_purpose,nullif(j.purpose,'legacy_unclassified'))
+             FROM inbox_messages i JOIN email_messages e ON e.contact_id=i.contact_id AND e.account_id=i.account_id AND e.submitted_at<=i.received_at
+               AND (i.reply_to_sent_id=e.id OR i.thread_id=coalesce(e.conversation_id,'sent:'||e.id))
+             JOIN email_outbox_jobs j ON j.id=e.outbox_id
+             WHERE i.id=? AND i.message_role='correspondence' AND i.match_state IN ('thread','manual')
+             ORDER BY (i.reply_to_sent_id=e.id) DESC,e.submitted_at DESC,e.id DESC LIMIT 1")
+            .bind(inbox_id).fetch_optional(&self.pool).await?.flatten();
+        Ok(Reply::PurposeSuggestion { purpose: purpose.map(|value| match value.as_str() {
+            "first_outreach" | "outreach_followup" => "outreach_followup".to_owned(),
+            _ => value,
+        }) })
+    }
     pub(super) async fn create_reply_draft(
         &self,
         input: ReplyDraftInput,
@@ -35,6 +49,7 @@ impl MailService {
             recipient: String::new(),
             subject: input.subject.unwrap_or_default(),
             body: input.body,
+            business_purpose: input.business_purpose,
             attachments: Vec::new(),
             replace_attachments: false,
         };

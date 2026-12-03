@@ -62,6 +62,75 @@ async fn open_database(data: &Path) -> SqliteConnection {
 }
 
 #[tokio::test]
+async fn upgrading_mail_business_context_preserves_views_and_human_evidence() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let data = root.join("data");
+    fs::create_dir(&data).unwrap();
+    let mut database = open_database(&data).await;
+    let mut previous = sqlx::migrate!("./migrations");
+    previous
+        .migrations
+        .to_mut()
+        .retain(|migration| migration.version <= 31);
+    previous.run(&mut database).await.unwrap();
+    for id in ["human", "edited", "agent"] {
+        sqlx::query("INSERT INTO contacts(id,display_name,company_name,country_region,customer_type,customer_source,customer_level,stage,
+          first_contact_channel,primary_language,main_need,sample_status,bulk_order_status,website_url,website_domain,alibaba_buyer_id,notes,source,created_by,updated_by)
+          VALUES(?,?,'','','','','','prospect','','','','','','','','','','manual','desktop-user','desktop-user')")
+            .bind(id).bind(id).execute(&mut database).await.unwrap();
+        sqlx::query("INSERT INTO activities(id,contact_id,event_type,occurred_at,summary,details,source,actor_id)
+          VALUES(?,?,'chat',1700000000,'Fixture','','manual','desktop-user')")
+            .bind(format!("activity-{id}")).bind(id).execute(&mut database).await.unwrap();
+        sqlx::query("INSERT INTO audit_logs(id,actor_id,source,entity,entity_id,operation) VALUES(?,'desktop-user','manual','activity',?,'create')")
+            .bind(format!("audit-{id}")).bind(format!("activity-{id}")).execute(&mut database).await.unwrap();
+    }
+    sqlx::query("INSERT INTO audit_logs(id,actor_id,source,entity,entity_id,operation) VALUES('agent-edit','agent','agent','activity','activity-edited','update')")
+        .execute(&mut database).await.unwrap();
+    sqlx::query("UPDATE activities SET source='agent' WHERE id='activity-agent'")
+        .execute(&mut database)
+        .await
+        .unwrap();
+    let layout = r#"{"columns":[{"field":"name","width":244,"hidden":false},{"field":"mail_status","width":155,"hidden":false}],"density":"compact"}"#;
+    sqlx::query("UPDATE crm_views SET config_json=? WHERE id IN ('all','worklist')")
+        .bind(layout)
+        .execute(&mut database)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO crm_views(id,name,position,config_json) VALUES('custom-fixture','Custom fixture',999,?)")
+        .bind(layout).execute(&mut database).await.unwrap();
+    database.close().await.unwrap();
+    let mut core = CoreProcess::start(root);
+    assert_eq!(core.ready(root).await.schema_version, 34);
+    let mut upgraded = open_database(&data).await;
+    let eligible: Vec<String> = sqlx::query_scalar(
+        "SELECT contact_id FROM contact_business_relationships WHERE confirmed ORDER BY contact_id",
+    )
+    .fetch_all(&mut upgraded)
+    .await
+    .unwrap();
+    assert_eq!(eligible, ["human"]);
+    for id in ["all", "worklist", "custom-fixture"] {
+        let value: String = sqlx::query_scalar("SELECT config_json FROM crm_views WHERE id=?")
+            .bind(id)
+            .fetch_one(&mut upgraded)
+            .await
+            .unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&value).unwrap();
+        assert_eq!(parsed["columns"][0]["width"], 244);
+        assert_eq!(parsed["density"], "compact");
+        assert_eq!(parsed["columns"][1]["hidden"], id != "custom-fixture");
+    }
+    assert!(fs::read_dir(root.join("backups"))
+        .unwrap()
+        .any(|entry| entry
+            .unwrap()
+            .path()
+            .extension()
+            .is_some_and(|ext| ext == "db")));
+}
+
+#[tokio::test]
 async fn upgrading_preserves_agent_identity_and_allows_pause_and_resume() {
     use ftw_ipc::{agent::Collaboration, mail};
     use sha2::{Digest, Sha256};
@@ -83,7 +152,7 @@ async fn upgrading_preserves_agent_identity_and_allows_pause_and_resume() {
     database.close().await.unwrap();
 
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 31);
+    assert_eq!(core.ready(root).await.schema_version, 34);
     assert!(fs::read_dir(root.join("backups")).unwrap().any(|entry| {
         entry
             .unwrap()
@@ -143,7 +212,7 @@ async fn only_one_core_opens_a_profile_and_settings_survive_restart() {
     let mut first = CoreProcess::start(root);
     let health = first.ready(root).await;
     assert_eq!(health.process_id, first.0.id());
-    assert_eq!(health.schema_version, 31);
+    assert_eq!(health.schema_version, 34);
     assert!(matches!(health.storage_mode, StorageMode::Development));
     assert!(health.data_root.contains("FTW 验收 "));
 
@@ -179,7 +248,7 @@ async fn only_one_core_opens_a_profile_and_settings_survive_restart() {
     database.close().await.unwrap();
 
     let mut restarted = CoreProcess::start(root);
-    assert_eq!(restarted.ready(root).await.schema_version, 31);
+    assert_eq!(restarted.ready(root).await.schema_version, 34);
     drop(restarted);
 
     let mut database = open_database(&data).await;
@@ -791,12 +860,25 @@ async fn crm_contacts_timeline_search_and_archive_survive_restart() {
     );
     drop(restarted);
     let mut database = open_database(&root.join("data")).await;
-    let audit_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE entity_id=?")
-        .bind(&id)
-        .fetch_one(&mut database)
-        .await
-        .unwrap();
-    assert_eq!(audit_count, 4);
+    let audit_operations: Vec<(String, String)> =
+        sqlx::query_as("SELECT entity,operation FROM audit_logs WHERE entity_id=? ORDER BY rowid")
+            .bind(&id)
+            .fetch_all(&mut database)
+            .await
+            .unwrap();
+    assert_eq!(
+        audit_operations,
+        [
+            ("contact".into(), "create".into()),
+            ("contact".into(), "update".into()),
+            (
+                "business_relationship".into(),
+                "confirm_from_activity".into()
+            ),
+            ("contact".into(), "archive".into()),
+            ("contact".into(), "restore".into()),
+        ]
+    );
     database.close().await.unwrap();
 }
 
@@ -841,8 +923,27 @@ async fn candidate_review_deduplication_and_promotion_use_one_core_transaction()
         },
     )
     .await;
-    assert!(matches!(result, crm::Result::Duplicates { ref matches }
-        if matches[0].id == lead && matches[0].reason == "domain"));
+    let related = saved(result);
+    assert_ne!(related, lead);
+    let details = crm_ok(&pipe, crm::Command::GetLead { id: related }).await;
+    assert!(matches!(details, crm::Result::Lead { duplicates, .. }
+        if duplicates.iter().any(|item| item.id == lead && item.reason == "domain")));
+    let same_email = crm_ok(
+        &pipe,
+        crm::Command::SaveLead {
+            id: None,
+            allow_duplicate: false,
+            expected: None,
+            input: Box::new(crm::LeadInput {
+                display_name: "Same email".into(),
+                email: "buyer@example.com".into(),
+                ..Default::default()
+            }),
+        },
+    )
+    .await;
+    assert!(matches!(same_email, crm::Result::Duplicates { matches }
+        if matches.iter().any(|item| item.id == lead && item.reason == "email")));
 
     saved(
         crm_ok(
@@ -936,7 +1037,7 @@ async fn upgrading_m0_takes_a_readable_snapshot_before_changing_schema() {
     original.close().await.unwrap();
 
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 31);
+    assert_eq!(core.ready(root).await.schema_version, 34);
     let snapshot = fs::read_dir(root.join("backups"))
         .unwrap()
         .map(|entry| entry.unwrap().path())

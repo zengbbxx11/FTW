@@ -19,7 +19,7 @@ const previewFields = [
   ['stage', '客户阶段', (row: ContactRow) => stages[row.stage]],
   ['email', '主要邮箱', (row: ContactRow) => row.email],
   ['mail', '邮件开发', (row: ContactRow) => outreachLabels[row.mail_outreach.status]],
-  ['sent', '最近发信', (row: ContactRow) => dateLabel(row.mail_outreach.last_sent_at)],
+  ['sent', '最近开发发信', (row: ContactRow) => dateLabel(row.mail_outreach.outreach_last_sent_at)],
   ['last', '最近联系', (row: ContactRow) => dateLabel(row.last_contact_at)],
 ] as const
 type PreviewField = typeof previewFields[number][0]
@@ -34,6 +34,7 @@ const filterControls = { valueSelector: FilterSelect, fieldSelector: FilterSelec
 function queryField(column: AvailableColumn, catalog: StateOption[]): QueryField {
   const basic = { name: column.id, label: column.title }
   if (['last_contact','mail_last_sent','mail_last_reply'].includes(column.id)) return { ...basic, inputType: 'number', operators: options(['within_days', 'older_than_days', 'empty']) }
+  if (column.id === 'customer_source' || column.id === 'customer_type') return { ...basic, operators: options(['eq', 'not_eq', 'empty']) }
   if (column.kind === 'checkbox') return {
     ...basic, valueEditorType: 'select', values: [{ name: 'true', label: '是' }, { name: 'false', label: '否' }],
     operators: options(['eq', 'not_eq', 'empty']),

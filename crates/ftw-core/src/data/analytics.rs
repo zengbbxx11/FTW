@@ -6,16 +6,23 @@ use ftw_ipc::{
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use std::{fs, io::Write, path::Path};
 
-const PURPOSE: &str = "(j.purpose IN ('first_outreach','outreach_followup') OR (?3 AND j.purpose='legacy_unclassified'))";
+const PURPOSE: &str = "(coalesce(j.business_purpose,nullif(j.purpose,'legacy_unclassified')) IN ('first_outreach','outreach_followup') OR (?3 AND coalesce(j.business_purpose,nullif(j.purpose,'legacy_unclassified')) IS NULL))";
 
 fn cohort() -> String {
     format!("WITH evidence AS (
         SELECT e.submitted_at,coalesce(c.customer_source,'') source,
                (SELECT min(i.received_at) FROM inbox_messages i WHERE
-                 (i.reply_to_sent_id=e.id OR (i.reply_to_sent_id IS NULL AND i.thread_id='sent:' || e.id))
+                 (i.reply_to_sent_id=e.id OR i.thread_id=coalesce(e.conversation_id,'sent:' || e.id))
                  AND i.account_id=e.account_id AND i.contact_id=e.contact_id
                  AND i.message_role='correspondence' AND i.match_state IN ('thread','manual')
                  AND i.received_at BETWEEN e.submitted_at AND ?2) reply_at,
+               EXISTS(SELECT 1 FROM inbox_messages i WHERE i.account_id=e.account_id AND NOT i.non_customer
+                 AND (i.contact_id=e.contact_id OR (i.contact_id IS NULL AND EXISTS(SELECT 1 FROM contact_methods m
+                   WHERE m.contact_id=e.contact_id AND m.kind='email' AND m.normalized=lower(i.sender))))
+                 AND i.message_role='correspondence' AND i.match_state IN ('pending','contact','thread','manual')
+                 AND i.received_at BETWEEN e.submitted_at AND ?2
+                 AND NOT EXISTS(SELECT 1 FROM email_messages linked WHERE linked.contact_id=e.contact_id AND linked.account_id=i.account_id
+                   AND i.received_at>=linked.submitted_at AND (i.reply_to_sent_id=linked.id OR i.thread_id=coalesce(linked.conversation_id,'sent:'||linked.id)))) unmatched_reply,
                EXISTS(SELECT 1 FROM mail_delivery_events b WHERE b.outbox_id=j.id AND b.action='failed') bounced,
                CASE WHEN a.archived_at IS NULL AND s.outcome='ok' AND ia.account_id IS NOT NULL THEN s.last_sync END sync_at
         FROM email_messages e JOIN email_outbox_jobs j ON j.id=e.outbox_id
@@ -26,7 +33,7 @@ fn cohort() -> String {
         LEFT JOIN imap_sync_state s ON s.account_id=e.account_id AND s.folder='INBOX'
         WHERE e.submitted_at BETWEEN ?1 AND ?2 AND {PURPOSE}
     ), cohort AS (
-        SELECT *,CASE WHEN bounced THEN 'bounced' WHEN reply_at IS NOT NULL THEN 'replied'
+        SELECT *,CASE WHEN bounced THEN 'bounced' WHEN reply_at IS NOT NULL THEN 'replied' WHEN unmatched_reply THEN 'unsynced'
                       WHEN sync_at>submitted_at THEN 'waiting' ELSE 'unsynced' END state FROM evidence
     )")
 }
@@ -186,7 +193,7 @@ fn write_csv(data: &MailAnalytics, mut output: impl Write) -> std::io::Result<()
         ("最近天数", i64::from(data.days)),
         ("含历史未分类", i64::from(data.include_legacy)),
         ("已发未见回复", totals.waiting),
-        ("待同步或同步未确认", totals.unsynced),
+        ("同步或来信关联待确认", totals.unsynced),
         ("提交失败", totals.failed),
         ("提交结果未知", totals.unknown),
     ] {

@@ -139,6 +139,9 @@ pub async fn merge(
     super::fields::record_merged_values(&mut tx, actor, &primary.id, primary.revision + 1, &copied)
         .await?;
     for query in [
+        "INSERT INTO contact_business_relationships(contact_id,confirmed,confirmed_by,confirmed_at,activity_id,revision)
+         SELECT ?,confirmed,confirmed_by,confirmed_at,activity_id,revision FROM contact_business_relationships
+         WHERE contact_id=? ON CONFLICT(contact_id) DO NOTHING",
         "INSERT INTO crm_company_memberships(contact_id,company_id,branch)
          SELECT ?,company_id,branch FROM crm_company_memberships WHERE contact_id=? ON CONFLICT(contact_id) DO NOTHING",
         "UPDATE activities SET contact_id=?,record_revision=record_revision+1 WHERE contact_id=?",

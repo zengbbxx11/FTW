@@ -311,6 +311,10 @@ pub enum Command {
     DevelopmentOverview {
         id: String,
     },
+    SetBusinessRelationship {
+        targets: Vec<crate::views::CellTarget>,
+        confirmed: bool,
+    },
     StateCatalog,
     ListFields {
         #[serde(default)]
@@ -339,6 +343,8 @@ pub enum Command {
         input: Box<ContactInput>,
         allow_duplicate: bool,
         entries: Vec<crate::fields::Entry>,
+        #[serde(default)]
+        confirmed_relationship: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         company: Option<crate::views::CellTarget>,
     },
@@ -598,6 +604,32 @@ pub struct MailOutreach {
     pub thread_id: Option<String>,
     pub sync_outcome: Option<String>,
     pub sync_at: Option<i64>,
+    #[serde(default)]
+    pub outreach_last_sent_at: Option<i64>,
+    #[serde(default)]
+    pub outreach_last_reply_at: Option<i64>,
+    #[serde(default)]
+    pub outreach_sync_outcome: Option<String>,
+    #[serde(default)]
+    pub outreach_sync_at: Option<i64>,
+    #[serde(default)]
+    pub has_unclassified: bool,
+    #[serde(default)]
+    pub has_unmatched_reply: bool,
+}
+
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
+pub struct BusinessRelationship {
+    pub confirmed: bool,
+    pub source: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct AgentSendAccess {
+    pub mode: String,
+    pub authorized: bool,
+    pub accounts: Vec<String>,
+    pub purposes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -617,6 +649,10 @@ pub struct DevelopmentOverview {
     pub interests_has_more: bool,
     pub email: Option<String>,
     pub mail_outreach: MailOutreach,
+    #[serde(default)]
+    pub business_relationship: BusinessRelationship,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_send_access: Option<AgentSendAccess>,
     pub activities: Vec<DevelopmentActivity>,
     pub related_contacts: Vec<DevelopmentRelated>,
     pub related_has_more: bool,
@@ -658,6 +694,12 @@ pub struct ContactRow {
     pub display_name: String,
     pub company_name: String,
     pub country_region: String,
+    #[serde(default)]
+    pub customer_source: String,
+    #[serde(default)]
+    pub customer_type: String,
+    #[serde(default)]
+    pub first_contact_channel: String,
     pub stage: String,
     pub customer_level: String,
     pub sample_status: String,

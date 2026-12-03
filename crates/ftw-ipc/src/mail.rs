@@ -26,6 +26,8 @@ pub struct DraftInput {
     pub recipient: String,
     pub subject: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub business_purpose: Option<String>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
     #[serde(default)]
@@ -38,6 +40,8 @@ pub struct ReplyDraftInput {
     pub inbox_message_id: String,
     pub subject: Option<String>,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub business_purpose: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
@@ -279,6 +283,14 @@ pub enum Command {
     GetDraft {
         id: String,
     },
+    ReplyPurposeSuggestion {
+        inbox_message_id: String,
+    },
+    SetBusinessPurpose {
+        job_id: String,
+        expected_revision: i64,
+        purpose: Option<String>,
+    },
     SaveDraft {
         id: Option<String>,
         input: DraftInput,
@@ -363,6 +375,8 @@ pub enum AgentCommand {
         recipient: String,
         subject: String,
         body: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        business_purpose: Option<String>,
     },
     RequestApproval {
         id: String,
@@ -422,6 +436,12 @@ pub struct DraftRow {
     pub approval_expired: bool,
     #[serde(default)]
     pub purpose: String,
+    #[serde(default)]
+    pub business_purpose: Option<String>,
+    #[serde(default)]
+    pub business_purpose_revision: i64,
+    #[serde(default)]
+    pub business_purpose_source: Option<String>,
     #[serde(default)]
     pub job_id: Option<String>,
     #[serde(default)]
@@ -486,6 +506,9 @@ pub struct Draft {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Result {
+    PurposeSuggestion {
+        purpose: Option<String>,
+    },
     DocumentUploadProgress {
         upload_id: String,
         next_offset: u32,

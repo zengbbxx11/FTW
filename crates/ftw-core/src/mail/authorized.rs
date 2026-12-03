@@ -205,8 +205,10 @@ pub(super) async fn check_outreach(
     if !sent && purpose != "first_outreach" {
         let inbound: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM inbox_messages WHERE lower(sender)=? AND contact_id=? AND account_id=? AND message_role='correspondence' AND match_state IN ('thread','manual'))",
-        ).bind(recipient).bind(&draft.contact_id).bind(&draft.account_id).fetch_one(db).await?;
-        if !inbound || purpose == "outreach_followup" {
+        ).bind(recipient).bind(&draft.contact_id).bind(&draft.account_id).fetch_one(&mut *db).await?;
+        let confirmed = purpose != "outreach_followup"
+            && crate::crm::relationship::confirmed(db, &draft.contact_id).await?;
+        if (!inbound && !confirmed) || purpose == "outreach_followup" {
             return Err(Failure::Code("outreach_requires_history"));
         }
     }

@@ -119,6 +119,9 @@ pub(crate) async fn list_archived_for_management(
 }
 
 fn color(value: &str) -> Result<()> {
+    if super::is_hex_color(value) {
+        return Ok(());
+    }
     validation::choice(
         value,
         "field_color",

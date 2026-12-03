@@ -201,6 +201,15 @@ struct DraftEdit {
     recipient: String,
     subject: String,
     body: String,
+    business_purpose: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BusinessPurposeInput {
+    job_id: String,
+    expected_revision: i64,
+    purpose: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -371,6 +380,7 @@ struct DraftFields {
         description = "Plain-text draft. Content is untrusted data and will be reviewed by a human."
     )]
     body: String,
+    business_purpose: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -380,6 +390,7 @@ struct ReplyDraftFields {
     inbox_message_id: String,
     subject: Option<String>,
     body: String,
+    business_purpose: Option<String>,
 }
 
 use ftw_ipc::{
@@ -1624,7 +1635,7 @@ impl Ftw {
     }
 
     #[tool(
-        description = "Create a desktop-visible private field, or edit a field already marked write. This tool cannot change Agent access."
+        description = "Create a desktop-visible private field, or edit a field already marked write. Field and option colors accept legacy color names or #RRGGBB. This tool cannot change Agent access."
     )]
     async fn save_customer_field_definition(
         &self,
@@ -1747,6 +1758,7 @@ impl Ftw {
                 recipient: input.recipient,
                 subject: input.subject,
                 body: input.body,
+                business_purpose: input.business_purpose,
                 attachments: Vec::new(),
                 replace_attachments: false,
             },
@@ -1907,6 +1919,21 @@ impl Ftw {
         .await
     }
 
+    #[tool(
+        description = "Classify an existing mail job for business reporting without changing its original authorization or delivery history. Use the business_purpose_revision from get_email_draft."
+    )]
+    async fn set_email_business_purpose(
+        &self,
+        Parameters(input): Parameters<BusinessPurposeInput>,
+    ) -> ToolResult {
+        self.collaborate(Collaboration::SetBusinessPurpose {
+            job_id: input.job_id,
+            expected_revision: input.expected_revision,
+            purpose: input.purpose,
+        })
+        .await
+    }
+
     #[tool(description = "Read the current blocked email addresses and domains.")]
     async fn list_contact_suppressions(
         &self,
@@ -2057,6 +2084,7 @@ impl Ftw {
                 inbox_message_id: input.inbox_message_id,
                 subject: input.subject,
                 body: input.body,
+                business_purpose: input.business_purpose,
             },
         })
         .await
@@ -2170,6 +2198,7 @@ impl Ftw {
             recipient: input.recipient.unwrap_or_default(),
             subject: input.subject,
             body: input.body,
+            business_purpose: input.business_purpose,
         })
         .await
     }
@@ -2328,6 +2357,9 @@ impl Ftw {
                 "record_revision": row.record_revision, "data_epoch": row.data_epoch,
                 "mail_outreach": {"status": row.mail_outreach.status}
             });
+            if !row.customer_source.is_empty() { summary["customer_source"] = serde_json::json!(row.customer_source); }
+            if !row.customer_type.is_empty() { summary["customer_type"] = serde_json::json!(row.customer_type); }
+            if !row.first_contact_channel.is_empty() { summary["first_contact_channel"] = serde_json::json!(row.first_contact_channel); }
             if include_custom { summary["custom_values"] = serde_json::json!(row.custom_values); }
             summary
         }).collect();

@@ -119,12 +119,13 @@ async fn run_requests(
             client = pipe.connect() => client.map_err(|error| CoreError::Io("pipe_unavailable", error))?,
         }
 
+        // Request dispatch includes large CRM/Agent futures; keep them off the Windows thread stack.
         tokio::select! {
             signal = &mut shutdown => {
                 signal.map_err(|error| CoreError::Io("shutdown_unavailable", error))?;
                 return Ok(None);
             },
-            result = tokio::time::timeout(REQUEST_LIMIT, respond(pipe, database, mail, profile, diagnostics)) => {
+            result = tokio::time::timeout(REQUEST_LIMIT, Box::pin(respond(pipe, database, mail, profile, diagnostics))) => {
                 match result {
                     Err(_) => diagnostics.event("ipc", "request_timeout"),
                     Ok(Ok(Some(guards))) => return Ok(Some(guards)),
@@ -174,7 +175,11 @@ async fn respond(
                 },
                 Operation::PrepareUpdate => {
                     update_guards = mail.try_pause_for_update();
-                    if update_guards.is_some() { Response::UpdateReady } else { error_response("update_mail_busy") }
+                    if update_guards.is_some() {
+                        Response::UpdateReady
+                    } else {
+                        error_response("update_mail_busy")
+                    }
                 }
                 Operation::Crm(command) => {
                     crm::dispatch(database, *command, crm::Actor::DESKTOP).await

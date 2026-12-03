@@ -1,7 +1,8 @@
 import { Select } from '../ui/Select'
+import { colorStyle } from '../ui/colors'
 import { lazy, Suspense, useDeferredValue, useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { dateInput, dateLabel, fromDateInput, methodKinds, outreachLabels, request, sourceLabel, stages,
+import { dateInput, dateLabel, findState, fromDateInput, methodKinds, outreachLabels, request, sourceLabel, stages,
   type Contact, type ContactInput, type ContactQuery, type Duplicate, type Interest, type Method, type MethodKind, type Outreach, type Stage, type StateOption, type ContactRow } from './api'
 import { ConfirmButton, Duplicates, Empty, Field, Pagination, Problem } from './components'
 import { Timeline } from './Timeline'
@@ -61,7 +62,8 @@ export function ContactList({ compose, history, files, company, create, importCs
   } } : baseConfig
   const board = config.layout === 'board'
   const available = availableColumns(fields.data?.fields ?? [])
-  const columns = columnsWithDefaults(config.columns?.length ? config.columns : initialColumnsForView(active?.id), available)
+  const columns = columnsWithDefaults(config.columns?.length ? config.columns : initialColumnsForView(active?.id), available,
+    active?.id === 'worklist' || active?.id === 'all')
   const projection = columns.filter(column => !column.hidden && available.some(field => field.id === column.field && field.custom)).map(column => column.field)
   const query: ContactQuery = { ...defaultQuery, ...config.query, offset, custom_columns: projection }
   const keyword = useDeferredValue(query.keyword)
@@ -368,9 +370,9 @@ function ContactBoard({ query, group, available, open }: {
   const [drag,setDrag] = useState<ContactRow|null>(null)
   const cache = useQueryClient()
   const custom = available.find(column=>column.id===group)?.custom
-  const groups: Array<{id:string|null; label:string}> = group==='stage'
+  const groups: Array<{id:string|null; label:string; color?:string}> = group==='stage'
     ? Object.entries(stages).filter(([stage])=>!query.stage||stage===query.stage).map(([id,label])=>({id,label}))
-    : [...(custom?.options.map(option=>({id:option.id,label:option.label+(option.archived?'（已归档）':'')})) ?? []),{id:null,label:'未设置'}]
+    : [...(custom?.options.map(option=>({id:option.id,label:option.label+(option.archived?'（已归档）':''),color:option.color})) ?? []),{id:null,label:'未设置'}]
   const move = useMutation({
     mutationFn: async ({row,value}:{row:ContactRow;value:string|null}) => {
       if (group==='stage') return request({action:'update_cells',targets:[targetFor(row)],field:'stage',value:value??''},'cells_updated')
@@ -385,16 +387,16 @@ function ContactBoard({ query, group, available, open }: {
     {move.isError && <Problem error={move.error} />}
     <div className="stage-board" aria-label="客户看板">
       {groups.map(item=><BoardColumn key={JSON.stringify({...query,offset:0,group,item:item.id})}
-        query={query} group={group} value={item.id} label={item.label} open={open}
+        query={query} group={group} value={item.id} label={item.label} color={item.color} open={open}
         groups={groups.filter(option=>!custom?.options.find(x=>x.id===option.id&&x.archived))}
         move={(row,value)=>move.mutate({row,value})} drag={drag} setDrag={setDrag} />)}
     </div>
   </>
 }
 
-function BoardColumn({ query, group, value, label, open, groups, move, drag, setDrag }: {
-  query:ContactQuery;group:string;value:string|null;label:string;open:(id:string)=>void
-  groups:Array<{id:string|null;label:string}>;move:(row:ContactRow,value:string|null)=>void
+function BoardColumn({ query, group, value, label, color, open, groups, move, drag, setDrag }: {
+  query:ContactQuery;group:string;value:string|null;label:string;color?:string;open:(id:string)=>void
+  groups:Array<{id:string|null;label:string;color?:string}>;move:(row:ContactRow,value:string|null)=>void
   drag:ContactRow|null;setDrag:(row:ContactRow|null)=>void
 }) {
   const [offset,setOffset]=useState(0)
@@ -406,7 +408,8 @@ function BoardColumn({ query, group, value, label, open, groups, move, drag, set
     setDrag(null)
     if(event.dataTransfer.getData('application/x-ftw-contact')===drag.id&&groups.some(x=>x.id===value))move(drag,value)
   }}>
-    <h2>{group === 'stage' && value ? <span className="stage-tag" data-stage={value}>{label}</span> : label}</h2>
+    <h2>{group === 'stage' && value ? <span className="stage-tag" data-stage={value}>{label}</span>
+      : color ? <span className="custom-field-value" style={colorStyle(color)}>{label}</span> : label}</h2>
     {result.isError&&<Problem error={result.error}/>}
     {result.isPending&&<small>正在读取…</small>}
     {result.data?.rows.length===0&&<small>暂无客户</small>}
@@ -415,7 +418,7 @@ function BoardColumn({ query, group, value, label, open, groups, move, drag, set
       onDragEnd={()=>setDrag(null)}>
       <button className="text-button" onClick={()=>open(row.id)}>{row.display_name}</button>
       <small>{[row.company_name,row.country_region,row.primary_interest].filter(Boolean).join(' · ')}</small>
-      {row.archived_at===null&&<Select statusField={group === 'stage' ? 'stage' : undefined} aria-label={'移动客户 ' + row.display_name} value={value??''}
+      {row.archived_at===null&&<Select statusField={group === 'stage' ? 'stage' : undefined} optionColors={Object.fromEntries(groups.filter(item=>item.id && item.color).map(item=>[item.id!,item.color!]))} aria-label={'移动客户 ' + row.display_name} value={value??''}
         onChange={event=>move(row,event.target.value||null)}>
         {!groups.some(item=>item.id===value)&&<option value={value??''} disabled>{label}</option>}
         {groups.map(item=><option key={item.id??'unset'} value={item.id??''}>{item.label}</option>)}
@@ -467,6 +470,7 @@ export function ContactEditor({ record, saved, cancel, initialGroup = 'basic', i
   const discard = useRef<HTMLDialogElement>(null)
   const sectionPrefix = useId()
   const [custom, setCustom] = useState<Record<string, FieldValue | null>>({})
+  const [confirmedRelationship, setConfirmedRelationship] = useState(false)
   const [base, setBase] = useState(() => record && { revision: record.record_revision, epoch: record.data_epoch })
   const changed = record && base && (record.record_revision !== base.revision || record.data_epoch !== base.epoch)
   const catalog = useStateCatalog()
@@ -476,7 +480,7 @@ export function ContactEditor({ record, saved, cancel, initialGroup = 'basic', i
   const mutation = useMutation({
     mutationFn: (allow: boolean) => request(record && base
       ? { action: 'save_contact_checked', id: record.id, input, allow_duplicate: allow, expected_revision: base.revision, expected_epoch: base.epoch }
-      : { action: 'create_contact_with_fields', input, allow_duplicate: allow, entries: fieldEntries(custom), company: companyProfile }, 'saved', 'duplicates'),
+      : { action: 'create_contact_with_fields', input, allow_duplicate: allow, entries: fieldEntries(custom), company: companyProfile, confirmed_relationship: confirmedRelationship }, 'saved', 'duplicates'),
     onSuccess: async result => {
       if (result.kind === 'duplicates') { setDuplicate(result.matches); return }
       await Promise.all([
@@ -498,7 +502,7 @@ export function ContactEditor({ record, saved, cancel, initialGroup = 'basic', i
   const updateInterest = (index: number, changes: Partial<Interest>) =>
     update('interests', input.interests.map((interest, position) => position === index ? { ...interest, ...changes } : interest))
 
-  const dirty = input !== original || Object.keys(custom).length > 0
+  const dirty = input !== original || Object.keys(custom).length > 0 || confirmedRelationship
   function cancelEdit() {
     if (!mutation.isPending) {
       if (dirty) discard.current?.showModal()
@@ -600,6 +604,7 @@ export function ContactEditor({ record, saved, cancel, initialGroup = 'basic', i
           </Select></Field>
           {fieldsFor(['customer_level','customer_source'])}
         </div>
+        {!record && <label><input type="checkbox" checked={confirmedRelationship} onChange={event => setConfirmedRelationship(event.target.checked)} /> 已通过其他渠道与这位客户进行过业务沟通</label>}
       </section>
       <section className="panel" id={sectionPrefix+'channels'} data-editor-group="channels" data-active={group === 'channels'} tabIndex={-1}>
         <div className="section-heading"><h2><CustomerIcon name="mail" />联系方式</h2></div>
@@ -706,6 +711,14 @@ const quickFields = [
 ] as const
 
 function outreachSyncLabel(outreach: Outreach) {
+  if (outreach.outreach_last_sent_at === null) return '暂无主动开发发信'
+  if (outreach.outreach_sync_at === null) return '尚未同步'
+  const time = dateLabel(outreach.outreach_sync_at)
+  if (outreach.outreach_sync_outcome !== 'ok') return `同步未完成 · ${time}`
+  return outreach.outreach_sync_at > outreach.outreach_last_sent_at ? `已同步 · ${time}` : `同步早于最近发信 · ${time}`
+}
+
+function generalSyncLabel(outreach: Outreach) {
   if (outreach.last_sent_at === null) return '暂无关联发信'
   if (outreach.sync_at === null) return '尚未同步'
   const time = dateLabel(outreach.sync_at)
@@ -740,6 +753,11 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
       cache.invalidateQueries({ queryKey: ['contacts'] }), cache.invalidateQueries({ queryKey: ['contact', id] }),
     ]),
   })
+  const relationship = useMutation({
+    mutationFn: ({ target, confirmed }: { target: CellTarget; confirmed: boolean }) =>
+      request({ action: 'set_business_relationship', targets: [target], confirmed }, 'cells_updated'),
+    onSuccess: () => Promise.all([cache.invalidateQueries({ queryKey: ['development-overview', id] }), cache.invalidateQueries({ queryKey: ['contacts'] })]),
+  })
   if (!query.data) return <>{!drawer && <button className="button" onClick={back}>返回客户列表</button>}
     {query.isError ? <Problem error={query.error} /> : <Empty>正在读取客户…</Empty>}</>
   const record = query.data.record
@@ -773,7 +791,7 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
         <div><h1>{input.display_name}</h1>
           <p>{input.company_name && input.company_name.trim().toLowerCase() !== input.display_name.trim().toLowerCase() && <button className="text-button" onClick={() => company(id)}>{input.company_name}</button>}{input.company_name && input.company_name.trim().toLowerCase() !== input.display_name.trim().toLowerCase() && input.country_region && ' · '}{input.country_region}{archived && ' · 已归档'}</p>
           <span className="stage-tag" data-stage={input.stage}>{stages[input.stage]}</span>
-          {input.customer_level && <span className="customer-status" data-status="level" data-value={input.customer_level}>{stateLabel(catalog,'customer_level',input.customer_level)}</span>}
+          {input.customer_level && <span className="customer-status" data-status="level" data-value={findState(catalog, 'customer_level', input.customer_level)?.code ?? input.customer_level}>{stateLabel(catalog,'customer_level',input.customer_level)}</span>}
         </div>
       </div>
       <div className="row-actions">
@@ -805,11 +823,18 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
     {overview.data && <section className="panel customer-development-summary">
       <div className="section-heading"><h2>开发概况</h2><button type="button" className="text-button" onClick={() => openSection('mail')}>查看邮件</button></div>
       <dl className="profile-grid">
-        <div><dt>邮件状态</dt><dd><span className="customer-status" data-status={overview.data.record.mail_outreach.status}>{outreachLabels[overview.data.record.mail_outreach.status]}</span></dd></div>
+        <div><dt>邮件开发</dt><dd><span className="customer-status" data-status={overview.data.record.mail_outreach.status}>{overview.data.record.mail_outreach.status === 'not_started' ? '暂无主动开发记录' : outreachLabels[overview.data.record.mail_outreach.status]}</span></dd></div>
         <div><dt>最近发信</dt><dd>{dateLabel(overview.data.record.mail_outreach.last_sent_at)}</dd></div>
         <div><dt>最近回复</dt><dd>{dateLabel(overview.data.record.mail_outreach.last_reply_at)}</dd></div>
-        <div><dt>收件同步</dt><dd>{outreachSyncLabel(overview.data.record.mail_outreach)}</dd></div>
+        <div><dt>收件同步</dt><dd>{generalSyncLabel(overview.data.record.mail_outreach)}</dd></div>
+        {overview.data.record.mail_outreach.outreach_last_sent_at !== null && <div><dt>开发信同步</dt><dd>{outreachSyncLabel(overview.data.record.mail_outreach)}</dd></div>}
+        <div><dt>其他渠道往来</dt><dd>{overview.data.record.business_relationship.confirmed ? '已确认' : '未确认'}
+          {!archived && <ConfirmButton label={overview.data.record.business_relationship.confirmed ? '撤销此客户已有业务往来的确认？' : '确认你已经通过其他渠道与这位客户进行过业务沟通？'} disabled={relationship.isPending}
+            onConfirm={() => relationship.mutate({ target: targetFor(record), confirmed: !overview.data!.record.business_relationship.confirmed })}>
+            {overview.data.record.business_relationship.confirmed ? '撤销确认' : '确认已有往来'}</ConfirmButton>}</dd></div>
       </dl>
+      {relationship.isError && <Problem error={relationship.error} />}
+      {overview.data.record.mail_outreach.has_unclassified && <p className="muted">有历史邮件用途尚未标注，可在邮件中心查看并标注。</p>}
       {overview.data.record.related_contacts.length > 0 && <div className="customer-related-hint"><strong>相关公司或同域联系人</strong>
         <p className="muted">以下为资料关联提示，可分别维护和联系。</p>
         <ul>{overview.data.record.related_contacts.map(row => <li key={row.id}>
@@ -845,7 +870,8 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
           if (!value && !showEmpty && !hasSampleOrders && key !== 'sample_status') return null
           const label = summary?.label ?? (key === 'stage' ? stages[input.stage] : key === 'sample_status' && !value ? '未设置' : stateLabel(catalog, key, value))
           const content = key === 'stage' ? <span className="stage-tag" data-stage={input.stage}>{label}</span>
-            : key === 'sample_status' && label ? <span className="customer-status" data-status="sample" data-value={summary?.value ?? findState(catalog, key, value)?.code ?? value}>{label}</span> : label
+            : key === 'sample_status' && label ? <span className="customer-status" data-status="sample" data-value={summary?.value ?? findState(catalog, key, value)?.code ?? value}>{label}</span>
+              : key === 'customer_level' && value ? <span className="customer-status" data-status="level" data-value={findState(catalog, key, value)?.code ?? value}>{label}</span> : label
           return <div key={id}><dt>{column.title}</dt><dd>
             {hasSampleOrders && !archived ? <button type="button" className="customer-edit-property" aria-label={`编辑${column.title}`} onClick={event => setPropertyEditor({ field: id, anchor: event.currentTarget })}>{content}<CustomerIcon name="edit" /></button> : (drawer || key === 'sample_status') && !archived ? <button type="button" className="customer-edit-property" aria-label={`编辑${column.title}`}
               onClick={event => setPropertyEditor({ field: id, anchor: event.currentTarget })}>
@@ -918,7 +944,7 @@ function CustomerMail({ contactId, outreach, open, openFiles }: { contactId: str
       <button className="button" onClick={openFiles}><CustomerIcon name="note" />查看客户附件</button></div>
   </div>
     <dl className="profile-grid">
-      <div><dt>开发状态</dt><dd><span className="customer-status" data-status={outreach.status}>{outreachLabels[outreach.status]}</span></dd></div>
+      <div><dt>开发状态</dt><dd><span className="customer-status" data-status={outreach.status}>{outreach.status === 'not_started' ? '暂无主动开发记录' : outreachLabels[outreach.status]}</span></dd></div>
       <div><dt>最近发信</dt><dd>{dateLabel(outreach.last_sent_at)}</dd></div>
       <div><dt>最近回复</dt><dd>{dateLabel(outreach.last_reply_at)}</dd></div>
       <div><dt>开发提交数</dt><dd>{outreach.outreach_count}</dd></div>
@@ -938,13 +964,6 @@ export function useStateCatalog() {
   return useQuery({ queryKey: ['crm-states'], queryFn: () => request({ action: 'state_catalog' }, 'state_catalog'), staleTime: Infinity }).data?.options ?? []
 }
 
-function findState(catalog: StateOption[], field: string, value: string) {
-  const normalized = value.trim().toLowerCase()
-  const code = field === 'customer_level' && normalized.startsWith('a |') ? 'a' : normalized
-  return catalog.find(option => option.field === field &&
-    (option.code.toLowerCase() === code || option.aliases.includes(code)))
-}
-
 export function stateLabel(catalog: StateOption[], field: string, value: string) {
   return findState(catalog, field, value)?.label ?? (value || '—')
 }
@@ -956,7 +975,7 @@ function StateSelect({ field, catalog, value, change }: {
   const allowCustom = field === 'customer_type' || field === 'customer_source'
   const [custom, setCustom] = useState(false)
   const editingCustom = allowCustom && (custom || Boolean(value && !option))
-  return <><Select statusField={field === 'sample_status' ? 'sample' : undefined} value={editingCustom ? '__custom__' : option?.code ?? value} onChange={e => {
+  return <><Select statusField={field === 'sample_status' ? 'sample' : field === 'customer_level' ? 'level' : undefined} value={editingCustom ? '__custom__' : option?.code ?? value} onChange={e => {
     if (e.target.value === '__custom__') { setCustom(true); if (option) change('') }
     else { setCustom(false); change(e.target.value) }
   }}>
@@ -971,7 +990,7 @@ function StateFilter({ field, catalog, value, change }: {
   field: string; catalog: StateOption[]; value: string; change: (value: string) => void
 }) {
   const option = findState(catalog, field, value)
-  return <Select statusField={field === 'sample_status' ? 'sample' : undefined} value={option?.code ?? value} onChange={event => change(event.target.value)}>
+  return <Select statusField={field === 'sample_status' ? 'sample' : field === 'customer_level' ? 'level' : undefined} value={option?.code ?? value} onChange={event => change(event.target.value)}>
     <option value="">全部</option>
     {value && !option && <option value={value}>历史值 · {value}</option>}
     {catalog.filter(item => item.field === field).map(item => <option key={item.code} value={item.code}>{item.label}</option>)}

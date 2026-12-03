@@ -1,6 +1,6 @@
 # FTW CRM 内部接口与共享数据合约
 
-适用于 1.2.2，数据库 Schema 31。公司目录查询和重复建档处理状态服务自 1.1.11 起提供；当前实现和验证范围见[项目状态](PROJECT_STATUS.md)。
+适用于 1.2.5，数据库 Schema 33。公司目录查询和重复建档处理状态服务自 1.1.11 起提供；当前实现和验证范围见[项目状态](PROJECT_STATUS.md)。
 
 桌面 WebView 通过 Tauri 的 `crm_request` 调用 Core，参数对象包含 `command`。Rust 调用者可以使用 `ftw_ipc::crm::Command` 与 `ftw_ipc::crm::Result`。桌面操作由 Core 识别为 `manual`。MCP 经受限命令进入同一套 CRM 校验，Core 记录 Agent 来源和请求标识。下表是主要桌面接口，MCP 客户端用 [MCP 工具合约](MCP_MAIL.md)。
 
@@ -14,7 +14,7 @@ IPC 响应返回 `{"status":"crm","data":{...}}`。桌面命令直接返回 `dat
 
 | 操作 | 参数 | 成功返回 |
 | --- | --- | --- |
-| `list_contacts` | `query` 支持关键字与基础筛选，也支持 `filter`、`order`、`custom_columns`、`page_size`、`offset` | `contacts` |
+| `list_contacts` | `query` 支持关键字与基础筛选，也支持 `filter`、`order`、`custom_columns`、`page_size`、`offset` | `contacts`，列表行包含客户来源、客户类型及首次沟通渠道 |
 | `get_contact` | `id` | `contact`，含资料、渠道、兴趣、计算的联系日期、`record_revision` 与 `data_epoch` |
 | `development_overview` | `id` | `development_overview`，返回精简身份与需求、最近五条活动、邮件与同步状态，以及最多二十条同公司或同域联系人；`related_has_more` 标记剩余结果。 |
 | `state_catalog` | 无 | `state_catalog`，含稳定代码、标签和兼容别名 |
@@ -60,6 +60,8 @@ Schema 31 在迁移前沿用现有一致性备份，将 `sample_in_progress` 客
 
 桌面「客户 → 字段管理」可新增字段并管理选项、默认值、颜色、显示和顺序。归档会保留定义和值，可恢复。字段与选项使用稳定 ID，改名后现有值仍有效。现有字段的类型固定。新建客户时 Core 应用当前默认值，旧客户数据继续保留。
 
+字段及选项的 `color` 可使用既有名称 `gray`、`teal`、`blue`、`green`、`amber`、`purple`、`rose`，或 6 位十六进制颜色代码（例如 `#008c88`）。桌面和 MCP 共用这一格式与 Core 校验；选项 ID 和字段值不会因更改颜色而改变。客户阶段、样品进度和客户等级的颜色属于工作台偏好，不修改业务状态或等级。
+
 `list_fields` 与 `get_field_values` 分别读取定义和值。用 `patch_field_values` 提交 `contact_id`、最新 `expected_revision` 和 `expected_epoch`，及数组 `entries`。每项含 `field_id` 和带 `type`、`value` 的值，传 `null` 清除。新建可用 `create_contact_with_fields` 在同一事务提交客户和属性。
 
 MCP 的 `create_customer_profile` 与桌面共用上述原子创建规则，`input` 使用 [`ContactInput`](../crates/ftw-ipc/src/crm.rs)，附带的 `entries` 限 Agent 可写字段。后续读取和写入仍遵守字段的当前访问等级。客户字段历史可以区分人工和 Agent，受限字段的历史仅在桌面查看。
@@ -82,6 +84,10 @@ cargo run --locked -p ftw-ipc --example crm_schema -- result
 视图保存条件、排序、列宽、显示列、行密度、表格或看板布局。`list_views`、`save_view`、`archive_view` 与 `move_view` 是桌面的维护接口。视图修改需要当前版本。视图保存时清除分页位置和看板列值，恢复和归档保留客户原始记录。默认视图需要保持可见，切换默认视图后才可归档旧默认视图。
 
 `query_customers` 和桌面 `list_contacts` 可接收组合条件。`filter` 支持 `group`（AND 或 OR）及 `rule`（稳定字段和选项 ID、运算符、类型化值）。分页支持 20、50 或 100 行。最多 3 个排序字段和 12 个投影自定义字段。表格列和看板分组需要保留原有的字段访问规则。行内和批量更新要求对应联系人的记录版本和数据纪元；批量最多更新 50 位客户，限阶段、等级和样品进度。
+
+客户来源 `customer_source` 表示发现客户的方式；预设代码 `agent_research` 显示为“AI 寻客”，旧称“Agent 调查”仍可用于筛选。`first_contact_channel` 表示首次沟通方式，`source` 表示人工或 Agent 记录来源。来源和类型筛选可使用标准代码、已有中文名称或自定义值；首次沟通渠道支持文本筛选和排序。MCP 客户列表在这些字段有值时返回相应信息，空值省略以控制数据量。
+
+Schema 34 起，客户来源、客户类型和首次沟通渠道的更改也会记录在客户变更历史中，包含原值、新值和操作主体；历史记录保持原样。
 
 看板可按业务阶段或自定义单选字段分组。切换布局保留视图筛选和排序。看板各列单独分页，可拖动卡片或在卡片内用下拉菜单移动。
 
@@ -108,3 +114,8 @@ cargo run --locked -p ftw-ipc --example crm_schema -- result
 1.1.10 的面板填充区域只负责窗口适配，不是客户属性，不写入视图列定义，不改变 MCP 查询结果或保存的列宽。
 
 桌面的列宽、顺序、显示状态和密度通过原有 `save_view` 持久化。自动保存将显示修改合并到已保存的视图定义，保留其原查询与排序；当前页面尚未保存的业务条件不会进入自动保存请求。沿用 `expected_revision` 校验，冲突时保留本地预览并提示重新读取，不自动覆盖。自建字段仍通过 `save_field`，新增后仅在当前视图显示，受已有自定义列数量限制。客户姓名保持可见。数据库和 MCP 工具不新增。
+## 1.2.5 多渠道客户与邮件开发
+
+客户阶段反映整体业务进度；`mail_outreach` 只按明确开发用途计算开发状态和数量。通用最近发信、最近回复字段继续覆盖普通业务邮件；开发邮件时间使用 `outreach_last_sent_at` 和 `outreach_last_reply_at`。历史用途不明及关联待核对分别返回状态和标记。
+
+工作台可以在创建客户、批量选择客户或详情中确认已有其他渠道往来；人工记录的电话、聊天和会议可按计入联系日期规则自动确认。Agent 只能读取确认情况，不能自行更改。首次开发去重、发信授权和其他发送规则继续由 Core 执行。

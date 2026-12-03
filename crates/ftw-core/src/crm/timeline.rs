@@ -145,6 +145,7 @@ pub(super) async fn save_guarded(
         }
     }
     let has_sample = input.sample.is_some();
+    let relationship_activity = (input.contact_id.clone(), input.event_type.clone(), input.occurred_at);
     let sample = input.sample.unwrap_or_default();
     sqlx::query(
         "INSERT INTO activities(id,contact_id,event_type,occurred_at,summary,details,source,actor_id,agent_run_id,channel,followup_category,customer_feedback,counts_as_contact,sample_model,sample_quantity,sample_batch_ref,sample_progress)
@@ -164,6 +165,10 @@ pub(super) async fn save_guarded(
     .bind(input.followup_category)
     .bind(input.customer_feedback).bind(input.counts_as_contact)
     .bind(sample.model).bind(sample.quantity).bind(sample.batch_ref).bind(sample.progress).bind(has_sample).execute(&mut *tx).await?;
+    let counts_as_contact: Option<bool> = sqlx::query_scalar("SELECT counts_as_contact FROM activities WHERE id=?")
+        .bind(&id).fetch_one(&mut *tx).await?;
+    super::relationship::record_human_activity(&mut tx, actor, &relationship_activity.0, &id,
+        &relationship_activity.1, relationship_activity.2, counts_as_contact).await?;
     audit(
         &mut tx,
         actor,

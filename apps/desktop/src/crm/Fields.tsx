@@ -1,10 +1,12 @@
 import { Select } from '../ui/Select'
+import { ColorPicker } from '../ui/ColorPicker'
+import { colorStyle } from '../ui/colors'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, ArrowDown, ArrowLeft, ArrowUp, Pencil, Plus, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { request } from './api'
 import { Empty, Field, Problem } from './components'
-import { fieldColors, fieldEntries, fieldKinds, type CustomField, type FieldChoice, type FieldColor,
+import { fieldEntries, fieldKinds, type CustomField, type FieldChoice,
   type FieldDefinition, type FieldKind, type FieldPatch, type FieldValue } from './fieldTypes'
 
 type DraftValues = Record<string, FieldValue | null>
@@ -30,12 +32,12 @@ export function FieldInput({ label, kind, options, value, change }: FieldInputPr
         <input type="checkbox" checked={selected.includes(option.id)} onChange={event => {
           const next = event.target.checked ? [...selected, option.id] : selected.filter(id => id !== option.id)
           change(next.length ? { type: kind, value: next } : null)
-        }} /> {option.label}{option.archived && '（已归档）'}</label>)}
+        }} /> <span className="custom-field-value" style={colorStyle(option.color)}>{option.label}{option.archived && '（已归档）'}</span></label>)}
     </fieldset>
   }
   if (kind === 'single_select') {
     const selected = value?.type === kind ? value.value : ''
-    return <Field label={label}><Select value={selected} onChange={event => change(event.target.value ? { type: kind, value: event.target.value } : null)}>
+    return <Field label={label}><Select value={selected} optionColors={Object.fromEntries(options.map(option => [option.id, option.color]))} onChange={event => change(event.target.value ? { type: kind, value: event.target.value } : null)}>
       <option value="">未设置</option>
       {options.filter(option => !option.archived || selected === option.id).map(option =>
         <option key={option.id} value={option.id} disabled={option.archived}>{option.label}{option.archived && '（已归档）'}</option>)}
@@ -76,6 +78,19 @@ export function displayFieldValue(field: CustomField, value: FieldValue | null |
     }).join('、')
   }
   return String(value.value)
+}
+
+export function CustomFieldValue({ field, value }: { field: CustomField; value: FieldValue | null | undefined }) {
+  if (value == null) return <span>—</span>
+  if (value.type === 'single_select' || value.type === 'multi_select') {
+    const ids = value.type === 'single_select' ? [value.value] : value.value
+    return <span className="custom-field-values">{ids.map(id => {
+      const option = field.options.find(item => item.id === id)
+      return <span key={id} className="custom-field-value" style={colorStyle(option?.color ?? field.color)}>
+        {option ? option.label + (option.archived ? '（已归档）' : '') : '历史选项'}</span>
+    })}</span>
+  }
+  return <span className="custom-field-value" style={colorStyle(field.color)}>{displayFieldValue(field, value)}</span>
 }
 
 export function NewCustomerFields({ values, change, manage }: {
@@ -147,7 +162,7 @@ export function CustomerFieldPanel({ contactId, archived }: { contactId: string;
       </fieldset>
     </form> : current && (view.length ? <dl className="profile-grid">
       {view.map(field => {
-        const value = <span className="custom-field-value" data-field-color={field.color}>{displayFieldValue(field, persisted[field.id])}</span>
+        const value = <CustomFieldValue field={field} value={persisted[field.id]} />
         return <div key={field.id}><dt>{field.name}</dt><dd>{archived ? value : <button type="button" className="text-button"
           aria-label={'编辑 ' + field.name} onClick={() => {
             setActiveField(field.id)
@@ -192,7 +207,7 @@ export function FieldManager({ back, backLabel = '返回客户', initialNew = fa
       {fields.isPending && <Empty>正在读取字段…</Empty>}
       {fields.data && (list.length ? <ul className="record-list field-manager-list">{list.map((field, index) => {
         const target = { id: field.id, expected_revision: field.revision }
-        return <li key={field.id} data-active={edit !== 'new' && edit?.id === field.id}><div><strong className="custom-field-value" data-field-color={field.color}>{field.name}</strong>
+        return <li key={field.id} data-active={edit !== 'new' && edit?.id === field.id}><div><strong className="custom-field-value" style={colorStyle(field.color)}>{field.name}</strong>
           <small> {fieldKinds[field.kind]} · {accessLabels[field.agent_access]}</small></div>
           <div className="row-actions">
             {!field.archived && <>
@@ -210,12 +225,6 @@ export function FieldManager({ back, backLabel = '返回客户', initialNew = fa
       field={edit === 'new' ? undefined : edit} close={() => setEdit(null)} created={created} />}
     </div>
   </div>
-}
-
-function ColorSelect({ value, change }: { value: FieldColor; change: (color: FieldColor) => void }) {
-  return <Select value={value} onChange={event => change(event.target.value as FieldColor)}>
-    {Object.entries(fieldColors).map(([id,label]) => <option value={id} key={id}>{label}</option>)}
-  </Select>
 }
 
 function DefinitionEditor({ field, close, created }: { field?: CustomField; close: () => void; created?: (id: string) => void }) {
@@ -267,7 +276,7 @@ function DefinitionEditor({ field, close, created }: { field?: CustomField; clos
           setDraft(current => ({ ...current, kind: event.target.value as FieldKind, options: [], default_value: null }))}>
           {Object.entries(fieldKinds).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
         </Select></Field>
-        <Field label="标签颜色"><ColorSelect value={draft.color} change={value => update('color', value)} /></Field>
+        <Field label="标签颜色"><ColorPicker label="字段标签颜色" preview={draft.name || '字段名称'} value={draft.color} change={value => update('color', value)} /></Field>
         <Field label="Agent 权限"><Select value={draft.agent_access} onChange={event => update('agent_access', event.target.value as keyof typeof accessLabels)}>
           {Object.entries(accessLabels).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
         </Select></Field>
@@ -278,7 +287,7 @@ function DefinitionEditor({ field, close, created }: { field?: CustomField; clos
         <h3>选项</h3>
         {draft.options.map((option,index) => <div className="form-grid" key={option.id}>
           <Field label="选项名称"><input value={option.label} maxLength={80} onChange={event => updateChoice(option.id, { label: event.target.value })} required /></Field>
-          <Field label="选项颜色"><ColorSelect value={option.color} change={color => updateChoice(option.id, { color })} /></Field>
+          <Field label="选项颜色"><ColorPicker label={`${option.label || '选项'}颜色`} preview={option.label || '选项名称'} value={option.color} change={color => updateChoice(option.id, { color })} /></Field>
           <div className="row-actions">
             <button type="button" className="button" disabled={index === 0} onClick={() => moveChoice(index,-1)}>上移</button>
             <button type="button" className="button" disabled={index === draft.options.length - 1} onClick={() => moveChoice(index,1)}>下移</button>

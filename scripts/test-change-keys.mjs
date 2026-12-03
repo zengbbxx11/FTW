@@ -9,7 +9,7 @@ test('uses the previous revision to update exactly the affected views', () => {
   assert.deepEqual(changedQueryKeys(before, customerWrite), new Set(['contacts', 'contact', 'development-overview', 'contact-history', 'lead', 'sample-workspace', 'customer-files', 'audit', 'dashboard', 'data-overview', 'global-search', 'agent-runs', 'agent-run-mail', 'mail-analytics']))
   assert.deepEqual(changedQueryKeys(customerWrite, customerWrite), new Set())
   const activityWrite = { ...customerWrite, domains: { ...customerWrite.domains, activity: 3 } }
-  assert.deepEqual(changedQueryKeys(customerWrite, activityWrite), new Set(['contacts', 'contact', 'development-overview', 'activities', 'reply-updates', 'dashboard', 'sample-workspace', 'global-search']))
+  assert.deepEqual(changedQueryKeys(customerWrite, activityWrite), new Set(['orders', 'contacts', 'contact', 'development-overview', 'activities', 'reply-updates', 'dashboard', 'sample-workspace', 'global-search']))
   const leadWrite = { ...before, domains: { ...before.domains, leads: 1 } }
   assert.deepEqual(changedQueryKeys(before, leadWrite), new Set(['leads', 'lead', 'contact', 'global-search', 'dashboard']))
 })

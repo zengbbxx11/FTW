@@ -213,6 +213,11 @@ pub enum Collaboration {
         expected_revision: i64,
         input: crate::mail::DraftInput,
     },
+    SetBusinessPurpose {
+        job_id: String,
+        expected_revision: i64,
+        purpose: Option<String>,
+    },
     EditActivity {
         id: String,
         expected_revision: i64,

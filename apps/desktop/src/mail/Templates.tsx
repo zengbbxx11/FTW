@@ -152,7 +152,7 @@ function Preview({ data }: { data: TemplatePreview }) {
 }
 
 export function DraftTemplatePicker({ contactId, onApply, onClose, hasText }: {
-  contactId: string; onApply: (data: TemplatePreview) => void; onClose: () => void; hasText: boolean
+  contactId: string; onApply: (data: TemplatePreview, purpose?: Purpose) => void; onClose: () => void; hasText: boolean
 }) {
   const [offset, setOffset] = useState(0)
   const [purpose, setPurpose] = useState<Purpose | ''>('')
@@ -176,7 +176,7 @@ export function DraftTemplatePicker({ contactId, onApply, onClose, hasText }: {
     {rows.data?.rows.length === 0 && <Empty>当前没有在用模板。</Empty>}
     {id && preview.isPending && <small>正在生成预览…</small>}
     {rendered && <><Preview data={rendered} />{rendered.missing.length === 0 && (hasText
-      ? <ConfirmButton primary label="用模板预览替换当前草稿主题和正文？" onConfirm={() => onApply(rendered)}>替换主题和正文</ConfirmButton>
-      : <button type="button" className="button primary" onClick={() => onApply(rendered)}>填入草稿</button>)}</>}
+      ? <ConfirmButton primary label="用模板预览替换当前草稿主题和正文？" onConfirm={() => onApply(rendered, rows.data?.rows.find(row => row.id === id)?.purpose)}>替换主题和正文</ConfirmButton>
+      : <button type="button" className="button primary" onClick={() => onApply(rendered, rows.data?.rows.find(row => row.id === id)?.purpose)}>填入草稿</button>)}</>}
   </section>
 }

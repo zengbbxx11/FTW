@@ -8,7 +8,7 @@ import { useSavedViews } from '../crm/SavedViews'
 import { AgentMail } from './AgentMail'
 import { Accounts } from './Accounts'
 import { InboxView, MailThread, type ReplyTarget } from './Inbox'
-import { chooseMailAssets, mailCall, mailError, type Asset, type Draft, type DraftFolder, type DraftInput } from './api'
+import { chooseMailAssets, mailCall, mailError, mailPurposes, type Purpose, type Asset, type Draft, type DraftFolder, type DraftInput } from './api'
 import { AttachmentActions } from './AttachmentActions'
 import { MailSearch, MailStatus } from './MailWorkspace'
 import { DraftTemplatePicker, Templates } from './Templates'
@@ -247,6 +247,8 @@ function DraftForm({ contact, existing, reply, saved, close }: {
   const [recipient, setRecipient] = useState(existing?.recipient ?? reply?.sender ?? (emails.find(m => m.is_primary) ?? emails[0])?.value ?? '')
   const [subject, setSubject] = useState(existing?.subject ?? '')
   const [body, setBody] = useState(existing?.body ?? '')
+  const [purpose, setPurpose] = useState<Purpose | ''>(existing?.business_purpose ?? '')
+  const [purposeChosen, setPurposeChosen] = useState(Boolean(existing))
   const [revision] = useState(existing?.revision ?? null)
   const [files, setFiles] = useState<Asset[]>([])
   const [replace, setReplace] = useState(false)
@@ -257,6 +259,9 @@ function DraftForm({ contact, existing, reply, saved, close }: {
   const [choosingTemplate, setChoosingTemplate] = useState(false)
   const cache = useQueryClient()
   const accounts = useQuery({ queryKey: ['mail-accounts'], queryFn: () => mailCall({ action: 'list_accounts' }, 'accounts') })
+  const suggestion = useQuery({ queryKey: ['reply-purpose', reply?.id], enabled: Boolean(reply),
+    queryFn: () => mailCall({ action: 'reply_purpose_suggestion', inbox_message_id: reply!.id }, 'purpose_suggestion') })
+  const effectivePurpose = purposeChosen ? purpose : suggestion.data?.purpose ?? purpose
   const overview = useQuery({ queryKey: ['development-overview', contact.id], queryFn: () => request({ action: 'development_overview', id: contact.id }, 'development_overview') })
   const documents = useQuery({ queryKey: ['customer-files', contact.id, 'draft', documentOffset], enabled: showDocuments,
     queryFn: () => mailCall({ action: 'file_workspace', contact_id: contact.id, keyword: '', direction: 'document', offset: documentOffset }, 'file_workspace') })
@@ -267,9 +272,9 @@ function DraftForm({ contact, existing, reply, saved, close }: {
   const save = useMutation({
     mutationFn: () => {
       const input: DraftInput = { contact_id: contact.id, account_id: sender, recipient: currentRecipient,
-        subject, body, attachments: [], replace_attachments: replace }
+        subject, body, business_purpose: effectivePurpose, attachments: [], replace_attachments: replace }
       const assetIds = files.map(file => file.id)
-      if (reply) return mailCall({ action: 'create_reply_draft', input: { inbox_message_id: reply.id, subject: subject.trim() || null, body }, asset_ids: assetIds }, 'saved')
+      if (reply) return mailCall({ action: 'create_reply_draft', input: { inbox_message_id: reply.id, subject: subject.trim() || null, body, business_purpose: effectivePurpose }, asset_ids: assetIds }, 'saved')
       if (existing && revision !== null) {
         return mailCall({ action: 'update_draft', id: existing.id, expected_revision: revision, input, asset_ids: replace ? assetIds : null }, 'saved')
       }
@@ -334,12 +339,15 @@ function DraftForm({ contact, existing, reply, saved, close }: {
       </div>}
       {reply && <p className="muted">原邮件 · {reply.subject || '无主题'}</p>}
       {choosingTemplate && <DraftTemplatePicker contactId={contact.id} hasText={Boolean(subject.trim() || body.trim())}
-        onClose={() => setChoosingTemplate(false)} onApply={data => { setSubject(data.subject); setBody(data.body); setChoosingTemplate(false) }} />}
+        onClose={() => setChoosingTemplate(false)} onApply={(data, templatePurpose) => { setSubject(data.subject); setBody(data.body); if (!purposeChosen && templatePurpose) { setPurpose(templatePurpose); setPurposeChosen(true) }; setChoosingTemplate(false) }} />}
       <div className="form-grid">
         <Field label="发件账户"><Select value={sender} onChange={e => setAccount(e.target.value)} disabled={fixedReply} required>
           <option value="" disabled>选择账户</option>{senderRows.map(row => <option key={row.id} value={row.id}>{row.name} · {row.email}</option>)}</Select></Field>
         <Field label="收件邮箱"><Select value={currentRecipient} onChange={e => setRecipient(e.target.value)} disabled={fixedReply} required>
           <option value="" disabled>选择邮箱</option>{emails.map(row => <option key={row.value} value={row.value}>{row.value}</option>)}</Select></Field>
+        <Field label="邮件用途（可选）"><Select value={effectivePurpose} onChange={event => { setPurpose(event.target.value as Purpose | ''); setPurposeChosen(true) }}>
+          <option value="">未标注</option>{Object.entries(mailPurposes).map(([value,label]) => <option value={value} key={value}>{label}</option>)}
+        </Select><small>用于业务分类，不改变发送授权。</small></Field>
         <Field label="主题"><input value={subject} onChange={e => setSubject(e.target.value)} required={!reply} placeholder={reply ? '留空沿用原邮件主题' : undefined} /></Field>
       </div>
       <Field label="正文"><textarea rows={10} value={body} onChange={e => setBody(e.target.value)} required /></Field>
@@ -401,6 +409,10 @@ function DraftView({ id, editing, edit, saved, openContact, bounced, queueArea, 
         cache.invalidateQueries({ queryKey: ['mail-queue-summary'] })])
     },
   })
+  const classify = useMutation({
+    mutationFn: (purpose: Purpose | null) => mailCall({ action: 'set_business_purpose', job_id: record!.job_id!, expected_revision: record!.business_purpose_revision, purpose }, 'saved'),
+    onSuccess: async () => { await Promise.all([cache.invalidateQueries({ queryKey: ['mail-draft', id] }), cache.invalidateQueries({ queryKey: ['mail-drafts'] }), cache.invalidateQueries({ queryKey: ['contacts'] }), cache.invalidateQueries({ queryKey: ['development-overview'] })]) },
+  })
   if (draft.isError) return <ErrorNotice error={draft.error} />
   if (!record) return <Empty>正在读取草稿…</Empty>
   if (history && record.thread_id) return <MailThread threadId={record.thread_id} close={() => setHistory(false)} openContact={openContact} onReply={onReply} />
@@ -433,9 +445,14 @@ function DraftView({ id, editing, edit, saved, openContact, bounced, queueArea, 
     {attempt?.state === 'approved' && attempt.revision === record.revision && record.state === 'approved' && !expired && <p role="status">当前修订已批准，可以提交发件。</p>}
     {attempt?.outcome && (attempt.state === 'failed' || attempt.state === 'interrupted') && <ErrorNotice error={attempt.outcome} />}
     {transition.isError && <ErrorNotice error={transition.error} />}
+    {classify.isError && <ErrorNotice error={classify.error} />}
     <dl className={queueArea ? 'review-properties mail-job-properties' : 'profile-grid'}>
       <div><dt>发件人</dt><dd>{record.sender}</dd></div>
       <div><dt>收件人</dt><dd>{record.recipient}</dd></div>
+      {record.job_id && <div><dt>邮件用途</dt><dd><Select aria-label="邮件用途" value={record.business_purpose ?? ''} disabled={classify.isPending}
+        onChange={event => classify.mutate((event.target.value || null) as Purpose | null)}>
+        <option value="">未标注 / 使用原用途</option>{Object.entries(mailPurposes).map(([value,label]) => <option value={value} key={value}>{label}</option>)}
+      </Select><small>只调整业务分类，不改变原发送记录。</small></dd></div>}
       {queueArea && <>
         <div><dt>更新时间</dt><dd>{dateLabel(record.updated_at)}</dd></div>
         {record.job_id && <div><dt>发送编号</dt><dd>{record.job_id}</dd></div>}

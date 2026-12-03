@@ -4,12 +4,14 @@ import * as RadixSelect from '@radix-ui/react-select'
 import * as Popover from '@radix-ui/react-popover'
 import { Command } from 'cmdk'
 import { Check, ChevronDown, ChevronUp, Search } from 'lucide-react'
+import { colorStyle } from './colors'
 import './select.css'
 
 type Choice = { value: string; label: string; disabled: boolean; group?: string }
 type Props = Omit<ComponentPropsWithoutRef<'button'>, 'value' | 'defaultValue' | 'onChange' | 'children'> & {
   children: ReactNode; value?: string | number; defaultValue?: string | number; required?: boolean
-  onChange?: ChangeEventHandler<HTMLSelectElement>; searchable?: boolean; statusField?: 'stage' | 'sample'
+  onChange?: ChangeEventHandler<HTMLSelectElement>; searchable?: boolean; statusField?: 'stage' | 'sample' | 'level'
+  optionColors?: Record<string, string>
 }
 function textOf(node: ReactNode): string {
   return Children.toArray(node).map(child => isValidElement<{ children?: ReactNode }>(child) ? textOf(child.props.children) : String(child ?? '')).join('')
@@ -24,7 +26,7 @@ function choicesOf(children: ReactNode, group?: string): Choice[] {
   return choices
 }
 
-export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ children, value, defaultValue, onChange, searchable, statusField, className = '', disabled, required, name, autoFocus, id, ...props }, forwardedRef) {
+export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ children, value, defaultValue, onChange, searchable, statusField, optionColors, className = '', disabled, required, name, autoFocus, id, ...props }, forwardedRef) {
   const choices = choicesOf(children)
   const [internal, setInternal] = useState(String(defaultValue ?? choices[0]?.value ?? ''))
   const current = value === undefined ? internal : String(value)
@@ -57,7 +59,8 @@ export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ chi
     onChange={event => { setInternal(event.target.value); onChange?.(event) }}>{children}</select>
   function optionLabel(choice: Choice) {
     return statusField && choice.value ? <span className="customer-status" data-stage={statusField === 'stage' ? choice.value : undefined}
-      data-status={statusField === 'sample' ? 'sample' : undefined} data-value={statusField === 'sample' ? choice.value : undefined}>{choice.label}</span> : choice.label
+      data-status={statusField !== 'stage' ? statusField : undefined} data-value={statusField !== 'stage' ? choice.value : undefined}>{choice.label}</span>
+      : optionColors?.[choice.value] ? <span className="custom-field-value" style={colorStyle(optionColors[choice.value])}>{choice.label}</span> : choice.label
   }
   const content = <><span className="ftw-select-value">{selected ? optionLabel(selected) : current || '请选择'}</span><ChevronDown className="ftw-select-chevron" aria-hidden="true" /></>
   if (search) return <span className="ftw-select-control">

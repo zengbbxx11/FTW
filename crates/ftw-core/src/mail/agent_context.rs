@@ -8,6 +8,19 @@ use serde_json::{json, Value};
 use sqlx::Row;
 
 impl MailService {
+    pub(super) async fn agent_send_access(&self, id: &str) -> Result<ftw_ipc::crm::AgentSendAccess> {
+        let mut db = self.pool.acquire().await?;
+        let automatic: bool = sqlx::query_scalar("SELECT automatic FROM mail_agent_clients WHERE id=? AND NOT paused AND NOT revoked")
+            .bind(id).fetch_optional(&mut *db).await?.unwrap_or(false);
+        let policy = super::policy::current(&mut db).await?;
+        let active: Vec<String> = sqlx::query_scalar("SELECT id FROM email_accounts WHERE archived_at IS NULL")
+            .fetch_all(&mut *db).await?;
+        let accounts = policy.accounts.iter().filter(|id| active.contains(id)).cloned().collect();
+        Ok(ftw_ipc::crm::AgentSendAccess {
+            authorized: policy.mode == "automatic" && automatic && self.ledger.is_some(),
+            mode: policy.mode, accounts, purposes: policy.purposes,
+        })
+    }
     pub(super) async fn agent_context(&self, id: &str) -> Result<Value> {
         let versions = storage::changes(&self.pool).await?;
         let schema_version = storage::schema_version(&self.pool).await?;

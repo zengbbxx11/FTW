@@ -237,7 +237,18 @@ async fn worklist_uses_shared_full_database_rules_and_real_reply_changes() {
         },
     )
     .await;
-    assert_eq!(replied[0].mail_outreach.status, "failed");
+    assert_eq!(replied[0].mail_outreach.status, "not_started");
+    let general_status: String = sqlx::query_scalar(
+        "SELECT general_mail_status FROM mail_contact_outreach WHERE contact_id=?",
+    )
+    .bind(&pending)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        general_status, "failed",
+        "a non-outreach failure remains visible to general mail checks"
+    );
     assert!(replied[0].mail_outreach.last_reply_at.is_some());
     expected.insert(pending);
     assert_eq!(worklist_ids(&pool, Actor::DESKTOP).await, expected);
@@ -319,7 +330,7 @@ async fn worklist_migration_preserves_user_views_and_default_choices() {
         }
         pool.close().await;
         let pool = crate::storage::open(&data, dir.path()).await.unwrap();
-        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 31);
+        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 34);
         let Reply::Views { views } = list(&pool, AGENT, false).await.unwrap() else {
             panic!("views")
         };
@@ -391,6 +402,245 @@ fn rule(field: &str, operator: Operator, value: serde_json::Value) -> Filter {
         operator,
         value: Some(value),
     }
+}
+
+#[tokio::test]
+async fn customer_source_columns_are_shared_and_filterable() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = crate::storage::open(dir.path(), dir.path()).await.unwrap();
+    let first = add(&pool, "Fair customer", "法国", "contacted").await;
+    let second = add(&pool, "Custom customer", "法国", "contacted").await;
+    sqlx::query(
+        "UPDATE contacts SET customer_source=?,customer_type=?,first_contact_channel=? WHERE id=?",
+    )
+    .bind("canton_fair")
+    .bind("distributor")
+    .bind("微信")
+    .bind(&first)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE contacts SET customer_source=?,customer_type=?,first_contact_channel=? WHERE id=?",
+    )
+    .bind("老客户介绍")
+    .bind("设计工作室")
+    .bind("电话")
+    .bind(&second)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for actor in [Actor::DESKTOP, AGENT] {
+        let Reply::Contacts { rows, .. } = contacts::list(&pool, ContactQuery::default(), actor)
+            .await
+            .unwrap()
+        else {
+            panic!("expected customer rows")
+        };
+        let customer = rows.iter().find(|row| row.id == first).unwrap();
+        assert_eq!(
+            (
+                &*customer.customer_source,
+                &*customer.customer_type,
+                &*customer.first_contact_channel
+            ),
+            ("canton_fair", "distributor", "微信")
+        );
+        for (field, value, expected) in [
+            ("customer_source", "广交会", &first),
+            ("customer_type", "分销商", &first),
+            ("customer_source", "老客户介绍", &second),
+            ("first_contact_channel", "电话", &second),
+        ] {
+            let query = ContactQuery {
+                filter: Some(rule(field, Operator::Eq, json!(value))),
+                ..Default::default()
+            };
+            let Reply::Contacts { rows, .. } = contacts::list(&pool, query, actor).await.unwrap()
+            else {
+                panic!("expected filtered customer rows")
+            };
+            assert_eq!(rows.len(), 1);
+            assert_eq!(&rows[0].id, expected);
+        }
+    }
+    let Reply::Saved { .. } = save(
+        &pool,
+        Actor::DESKTOP,
+        ViewInput {
+            id: None,
+            expected_revision: None,
+            name: "Customer fields".into(),
+            hidden: false,
+            is_default: false,
+            config: Config {
+                columns: [
+                    "name",
+                    "customer_source",
+                    "customer_type",
+                    "first_contact_channel",
+                ]
+                .into_iter()
+                .map(|field| Column {
+                    field: field.into(),
+                    label: None,
+                    width: 136,
+                    hidden: false,
+                })
+                .collect(),
+                query: ContactQuery {
+                    order: vec![ftw_ipc::views::Order {
+                        field: "first_contact_channel".into(),
+                        descending: false,
+                    }],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!("view was not saved")
+    };
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn ai_customer_source_migration_preserves_customers_and_aliases() {
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let options = SqliteConnectOptions::new()
+        .filename(data.join("workbench.db"))
+        .create_if_missing(true);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap();
+    let mut previous = sqlx::migrate!("./migrations");
+    previous
+        .migrations
+        .to_mut()
+        .retain(|migration| migration.version <= 33);
+    previous.run(&pool).await.unwrap();
+    let ai = add(&pool, "AI discovery", "法国", "prospect").await;
+    let alibaba = add(&pool, "Alibaba sample", "法国", "won").await;
+    let original = add(&pool, "Untouched custom source", "法国", "contacted").await;
+    for (id, source) in [
+        (&ai, "Agent 调查"),
+        (&alibaba, "alibaba"),
+        (&original, "决策人名单调研"),
+    ] {
+        sqlx::query("UPDATE contacts SET customer_source=? WHERE id=?")
+            .bind(source)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let before: Vec<(String, String)> =
+        sqlx::query_as("SELECT id,customer_source FROM contacts ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    pool.close().await;
+
+    let pool = crate::storage::open(&data, dir.path()).await.unwrap();
+    assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 34);
+    let after: Vec<(String, String)> =
+        sqlx::query_as("SELECT id,customer_source FROM contacts ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(before, after);
+    let label: String = sqlx::query_scalar("SELECT label FROM crm_state_options WHERE field='customer_source' AND code='agent_research'")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(label, "AI 寻客");
+    for value in ["AI 寻客", "Agent 调查", "agent_research"] {
+        let result = rows(
+            &pool,
+            ContactQuery {
+                source: value.into(),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].id, ai);
+        let advanced = rows(
+            &pool,
+            ContactQuery {
+                filter: Some(rule("customer_source", Operator::Eq, json!(value))),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(advanced.len(), 1);
+        assert_eq!(advanced[0].id, ai);
+    }
+    let Reply::Contact { record } = contacts::get(&pool, &original).await.unwrap() else {
+        panic!("missing contact")
+    };
+    let mut input = record.input;
+    input.customer_source = "agent_research".into();
+    let mut tx = pool.begin().await.unwrap();
+    contacts::save(&mut tx, Some(original.clone()), input, false, AGENT)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let Reply::ContactHistory { rows, .. } = crate::crm::history::list(&pool, &original, 0)
+        .await
+        .unwrap()
+    else {
+        panic!("missing contact history")
+    };
+    let change = rows[0]
+        .fields
+        .iter()
+        .find(|field| field.field == "customer_source")
+        .unwrap();
+    assert_eq!(change.before, json!("决策人名单调研"));
+    assert_eq!(change.after, json!("agent_research"));
+    assert_eq!(rows[0].actor_id, AGENT.id);
+
+    let Reply::Contact { record } = contacts::get(&pool, &original).await.unwrap() else {
+        panic!("missing contact")
+    };
+    let mut input = record.input;
+    input.customer_type = "retailer".into();
+    input.first_contact_channel = "email".into();
+    input.stage = "replied".into();
+    let mut tx = pool.begin().await.unwrap();
+    contacts::save(
+        &mut tx,
+        Some(original.clone()),
+        input,
+        false,
+        Actor::DESKTOP,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let Reply::ContactHistory { rows, .. } = crate::crm::history::list(&pool, &original, 0)
+        .await
+        .unwrap()
+    else {
+        panic!("missing contact history")
+    };
+    assert_eq!(rows[0].actor_id, Actor::DESKTOP.id);
+    for field in ["customer_type", "first_contact_channel", "stage"] {
+        assert!(rows[0].fields.iter().any(|change| change.field == field));
+    }
+    assert!(std::fs::read_dir(dir.path().join("backups"))
+        .unwrap()
+        .next()
+        .is_some());
+    pool.close().await;
 }
 
 #[tokio::test]

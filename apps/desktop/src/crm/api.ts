@@ -62,7 +62,7 @@ export type ContactInput = {
 }
 
 export const outreachLabels = {
-  not_started: '未开发', pending: '待发送', sent_no_reply_seen: '已发 · 暂未同步到回复',
+  not_started: '—', history_unclassified: '历史用途待确认', reply_link_pending: '有来信 · 待核对', pending: '待发送', sent_no_reply_seen: '已发 · 暂未发现回复',
   sent_reply_pending_sync: 'SMTP 已接受 · 回复待同步', replied: '已回复', failed: '发送失败',
   delivery_unknown: '提交结果未知', bounced: '已退信', do_not_contact: '拒发名单',
 } as const
@@ -71,18 +71,21 @@ export type Outreach = {
   status: keyof typeof outreachLabels; last_sent_at: number | null; last_reply_at: number | null
   outreach_count: number; recent_subject: string | null; thread_id: string | null
   sync_outcome: string | null; sync_at: number | null
+  outreach_last_sent_at: number | null; outreach_last_reply_at: number | null; has_unclassified: boolean; has_unmatched_reply: boolean
+  outreach_sync_outcome: string | null; outreach_sync_at: number | null
 }
 
 export type DevelopmentOverview = {
   id: string; record_revision: number; data_epoch: string; display_name: string; company_name: string
   country_region: string; stage: string; customer_level: string; email: string | null; mail_outreach: Outreach
+  business_relationship: { confirmed: boolean; source: string }
   sample_status: string; main_need: string; main_need_truncated: boolean; product_interests: string[]; interests_has_more: boolean
   activities: { id: string; event_type: string; summary: string; occurred_at: number }[]
   related_contacts: { id: string; display_name: string; company_name: string; reason: string; last_contact_at: number | null; mail_status: Outreach['status'] }[]
   related_has_more: boolean
 }
 
-export type ContactRow = Pick<ContactInput, 'display_name' | 'company_name' | 'country_region' | 'stage' | 'customer_level' | 'last_contact_at'> & {
+export type ContactRow = Pick<ContactInput, 'display_name' | 'company_name' | 'country_region' | 'stage' | 'customer_level' | 'customer_source' | 'customer_type' | 'first_contact_channel' | 'last_contact_at'> & {
   id: string
   sample_status: string
   sample_order_count: number
@@ -223,6 +226,13 @@ export type CompanyProfile = CompanyProfileInput & CellTarget
 
 export type StateOption = { field: string; code: string; label: string; aliases: string[] }
 
+export function findState(catalog: StateOption[], field: string, value: string) {
+  const normalized = value.trim().toLowerCase()
+  const code = field === 'customer_level' && normalized.startsWith('a |') ? 'a' : normalized
+  return catalog.find(option => option.field === field &&
+    (option.code.toLowerCase() === code || option.aliases.includes(code)))
+}
+
 type Result =
   | { kind: 'status_colors'; colors: Record<string, string> }
   | { kind: 'views'; views: SavedView[] }
@@ -268,7 +278,7 @@ type Command =
   | { action: 'move_field'; id: string; expected_revision: number; direction: -1 | 1 }
   | { action: 'get_field_values'; contact_id: string }
   | { action: 'patch_field_values'; patch: FieldPatch }
-  | { action: 'create_contact_with_fields'; input: ContactInput; allow_duplicate: boolean; entries: FieldEntry[]; company?: CellTarget }
+  | { action: 'create_contact_with_fields'; input: ContactInput; allow_duplicate: boolean; entries: FieldEntry[]; company?: CellTarget; confirmed_relationship?: boolean }
   | { action: 'state_catalog' }
   | { action: 'save_contact_checked'; id: string; input: ContactInput; allow_duplicate: boolean; expected_revision: number; expected_epoch: string }
   | { action: 'customer_stats' }
@@ -286,6 +296,7 @@ type Command =
   | { action: 'preview_contacts'; query: ContactQuery }
   | { action: 'get_contact' | 'get_lead'; id: string }
   | { action: 'development_overview'; id: string }
+  | { action: 'set_business_relationship'; targets: CellTarget[]; confirmed: boolean }
   | { action: 'list_lead_evidence'; lead_id: string; offset: number }
   | { action: 'add_lead_evidence'; lead_id: string; input: LeadEvidenceInput }
   | { action: 'list_contact_evidence'; contact_id: string; offset: number }

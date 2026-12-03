@@ -17,3 +17,7 @@ Twenty CRM 用于参考联系人身份、企业信息与记录活动的布局。
 ## 1.1.9 选择控件
 
 使用 npm `@radix-ui/react-select` 2.4.1（MIT，WorkOS）和 `cmdk` 1.1.1（MIT，Paco Coursey），结合现有 Radix Popover，实现统一单选、搜索、键盘与弹层交互。`Select.tsx` 保留原表单的选项值、清空选项、禁用及必填校验，不引入新的业务状态。版权声明随包保存在 `THIRD_PARTY_UI.txt`。
+
+## 1.2.3 Radix Colors
+
+状态与自定义字段预设复用 [Radix Colors](https://github.com/radix-ui/colors) 3.0.0（MIT）。版权声明见桌面随包 `THIRD_PARTY_UI.txt`。

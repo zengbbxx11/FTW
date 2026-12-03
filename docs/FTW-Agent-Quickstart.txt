@@ -1,6 +1,6 @@
 FTW · WorkBuddy 和 Codex 接入说明（Windows）
 
-适用于 FTW 1.1.14。Schema 30，当前提供 106 个 MCP 工具。
+适用于 FTW 1.2.7。Schema 34，当前提供 109 个 MCP 工具。
 
 1. 使用同一份工作台
 

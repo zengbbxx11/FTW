@@ -305,13 +305,14 @@
 .customer-grid .customer-name { color: var(--ftw-ink); }
 .customer-list-footer { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: .4rem 0; color: var(--ftw-muted); font-size: .8rem; }
 .customer-status, .stage-tag { display: inline-flex; width: fit-content; align-items: center; background: #e8edf4; color: #374b65; border-radius: .36rem; padding: .15rem .4rem; font-size: .74rem; font-weight: 600; }
-.customer-status[data-status="level"], [data-stage="new"] { background: #fff1d7; color: #80510c; }
+[data-stage="new"] { background: #fff1d7; color: #80510c; }
 [data-stage="contacted"], [data-stage="replied"] { background: #dfedfc; color: #174b88; }
 [data-stage="sample_in_progress"], .customer-status[data-status="sample"] { background: #e8e5fb; color: #513083; }
 [data-stage="won"], .customer-status[data-status="smtp_accepted"] { background: #e2f5e6; color: #1e5d33; }
 [data-stage="lost"], .customer-status[data-status="failed"] { background: #fae4e7; color: #82243b; }
 .customer-status[data-status="delivery_unknown"] { background: #fff1d7; color: #80510c; }
-.customer-status[data-status="level"][data-value="B"], .customer-status[data-status="level"][data-value="C"] { background: #e8edf4; color: #53657a; }
+.customer-status[data-status="history_unclassified"] { background: #edf1f5; color: #475569; }
+.customer-status[data-status="reply_link_pending"] { background: #fff1d7; color: #80510c; }
 .customer-status[data-status="sample"][data-value="passed"], .customer-status[data-status="sample"][data-value="complete"] { background: #e2f5e6; color: #1e5d33; }
 .customer-status[data-status="sample"][data-value="failed"] { background: #fae4e7; color: #82243b; }
 .customer-status[data-status="sample"][data-value="not_sent"] { background: #e8edf4; color: #53657a; }
@@ -371,7 +372,10 @@
 .customer-status[data-status="sample"][data-value="unknown"] { --state-bg: var(--ftw-status-sample-unknown-bg); --state-text: var(--ftw-status-sample-unknown-text); }
 .customer-status[data-status="sample"][data-value="multiple"] { --state-bg: var(--ftw-status-sample-multiple-bg); --state-text: var(--ftw-status-sample-multiple-text); }
 .customer-status[data-status="sample"][data-value="archived"] { --state-bg: var(--ftw-status-sample-archived-bg); --state-text: var(--ftw-status-sample-archived-text); }
-html .customer-status[data-stage], html .stage-tag[data-stage], html .customer-status[data-status="sample"] { background: var(--state-bg, #e8edf4); color: var(--state-text, #374b65); }
+.customer-status[data-status="level"][data-value="A"] { --state-bg: var(--ftw-status-level-A-bg); --state-text: var(--ftw-status-level-A-text); }
+.customer-status[data-status="level"][data-value="B"] { --state-bg: var(--ftw-status-level-B-bg); --state-text: var(--ftw-status-level-B-text); }
+.customer-status[data-status="level"][data-value="C"] { --state-bg: var(--ftw-status-level-C-bg); --state-text: var(--ftw-status-level-C-text); }
+html .customer-status[data-stage], html .stage-tag[data-stage], html .customer-status[data-status="sample"], html .customer-status[data-status="level"] { background: var(--state-bg, #e8edf4); color: var(--state-text, #374b65); }
 .status-color-settings { width: min(27rem, calc(100vw - 2rem)); }
 .status-color-list { max-height: min(55vh, 30rem); overflow-y: auto; margin: .7rem 0; }
 .status-color-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .3rem 0; }
@@ -412,6 +416,7 @@ html .customer-status[data-stage], html .stage-tag[data-stage], html .customer-s
 }
 
 .customer-status[data-status="replied"] { background: #e2f5e6; color: #1e5d33; }
+.customer-status[data-status="sent_reply_pending_sync"] { background: #dfedfc; color: #174b88; }
 .customer-status[data-status="bounced"], .customer-status[data-status="do_not_contact"] { background: #fae4e7; color: #82243b; }
 .customer-status[data-status="pending"], .customer-status[data-status="delivery_unknown"] { background: #fff1d7; color: #80510c; }
 

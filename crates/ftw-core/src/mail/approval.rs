@@ -134,8 +134,9 @@ impl MailService {
         check_suppression(&mut tx, &draft.recipient).await?;
         let job_id = new_id();
         let message_id = format!("<{job_id}@ftw.local>");
-        sqlx::query("INSERT INTO email_outbox_jobs(id,draft_id,approval_id,revision,message_id_header,state,queued_source) VALUES (?,?,?,?,?,'queued',?)")
-            .bind(&job_id).bind(id).bind(approval).bind(revision).bind(message_id).bind(actor.source.as_str()).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO email_outbox_jobs(id,draft_id,approval_id,revision,message_id_header,state,queued_source,business_purpose,business_purpose_source)
+          SELECT ?,?,?,?,?,'queued',?,business_purpose,business_purpose_source FROM email_drafts WHERE id=?")
+            .bind(&job_id).bind(id).bind(approval).bind(revision).bind(message_id).bind(actor.source.as_str()).bind(id).execute(&mut *tx).await?;
         sqlx::query("UPDATE email_drafts SET state='queued', updated_at=unixepoch() WHERE id=?")
             .bind(id)
             .execute(&mut *tx)
@@ -292,6 +293,7 @@ mod tests {
                 Command::SaveDraft {
                     id: None,
                     input: DraftInput {
+                        business_purpose: None,
                         contact_id,
                         account_id: "acct".into(),
                         recipient: "receiver@example.test".into(),
@@ -339,12 +341,125 @@ mod tests {
         token
     }
 
+    #[tokio::test]
+    async fn business_relationship_is_human_controlled_and_preserves_send_guards() {
+        let (directory, service, contact) = setup().await;
+        let service = service.with_send_ledger(directory.path()).await;
+        let draft = new_draft(&service, contact.clone()).await;
+        let submission = |request: &str| AgentCommand::SendAuthorized {
+            token: ftw_ipc::mail::Secret(String::new()), id: draft.clone(), revision: 1,
+            purpose: "other_business".into(), task_id: "business-fixture".into(), request_id: request.into(),
+        };
+        assert!(matches!(service.local_agent_session(submission("not-authorized")).await,
+            Response::Error { code, .. } if code == "agent_policy_not_authorized"));
+        let Reply::AgentMailSettings { mut policy, .. } = service.policy_settings().await.unwrap() else { panic!("policy") };
+        policy.mode = "automatic".into(); policy.accounts = vec!["acct".into()];
+        policy.purposes = vec!["other_business".into(), "first_outreach".into()];
+        service.change_policy(policy, Some(vec![ftw_ipc::agent::LOCAL_AGENT_ID.into()])).await.unwrap();
+        let activity = || crm::Command::SaveActivity { id: None, input: crm::ActivityInput {
+            contact_id: contact.clone(), event_type: "chat".into(), occurred_at: 1_700_000_000,
+            summary: "Conversation".into(), ..Default::default()
+        }};
+        let agent = crate::crm::Actor { source: Source::Agent, id: "fixture-agent", agent_run_id: None };
+        assert!(matches!(crate::crm::dispatch(&service.pool, activity(), agent).await, Response::Crm { .. }));
+        assert!(matches!(service.local_agent_session(submission("no-human-evidence")).await,
+            Response::Error { code, .. } if code == "outreach_requires_history"));
+        assert!(matches!(crate::crm::dispatch(&service.pool, activity(), crate::crm::Actor::DESKTOP).await, Response::Crm { .. }));
+        let context = service.local_collaborate(ftw_ipc::agent::Collaboration::CustomerDevelopmentOverview { contact_id: contact.clone() }).await;
+        assert!(matches!(context, Response::Crm { data } if matches!(data.as_ref(), crm::Result::DevelopmentOverview { record }
+            if record.business_relationship.confirmed && record.agent_send_access.as_ref().is_some_and(|access|
+                access.authorized && access.accounts == ["acct"] && access.purposes.contains(&"other_business".to_owned())))));
+        let reply = service.local_agent_session(submission("confirmed")).await;
+        assert!(matches!(reply, Response::Mail { data } if matches!(*data, Reply::Queued { .. })));
+        let check = service.outreach_check("receiver@example.test").await.unwrap();
+        assert!(matches!(check, Reply::OutreachCheck { allowed_for_first_outreach: false, .. }));
+        let crm::Result::Contact { record } = crate::crm::contacts::get(&service.pool, &contact).await.unwrap() else { panic!("contact") };
+        let target = || ftw_ipc::views::CellTarget { id: contact.clone(), revision: record.record_revision, epoch: record.data_epoch.clone() };
+        let deny = crate::crm::dispatch(&service.pool, crm::Command::SetBusinessRelationship { targets: vec![target()], confirmed: false }, agent).await;
+        assert!(matches!(deny, Response::Error { code, .. } if code == "crm_read_only"));
+        assert!(matches!(crate::crm::dispatch(&service.pool, crm::Command::SetBusinessRelationship { targets: vec![target()], confirmed: false }, crate::crm::Actor::DESKTOP).await, Response::Crm { .. }));
+        assert!(matches!(crate::crm::dispatch(&service.pool, activity(), crate::crm::Actor::DESKTOP).await, Response::Crm { .. }));
+        let state: bool = sqlx::query_scalar("SELECT confirmed FROM contact_business_relationships WHERE contact_id=?")
+            .bind(&contact).fetch_one(&service.pool).await.unwrap();
+        assert!(!state, "revocation must not be undone by a later follow-up");
+    }
+
+    #[tokio::test]
+    async fn mail_outreach_uses_classified_messages_and_confirmed_threads() {
+        let (_directory, service, contact) = setup().await;
+        async fn status(pool: &sqlx::SqlitePool, id: &str) -> (String, i64, bool) {
+            sqlx::query_as("SELECT mail_status,outreach_count,has_unclassified FROM mail_contact_outreach WHERE contact_id=?")
+                .bind(id).fetch_one(pool).await.unwrap()
+        }
+        assert_eq!(status(&service.pool, &contact).await, ("not_started".into(), 0, false));
+        sqlx::query("INSERT INTO email_drafts(id,contact_id,account_id,recipient,subject,body_text,attachments_json,state,source)
+          VALUES('legacy-draft',?,'acct','receiver@example.test','Business','fixture','[]','smtp_accepted','manual')")
+            .bind(&contact).execute(&service.pool).await.unwrap();
+        sqlx::raw_sql("INSERT INTO email_approvals(id,draft_id,revision,content_sha256,approved_by_user,expires_at) VALUES('legacy-approval','legacy-draft',1,'fixture','fixture',2000000000);
+          INSERT INTO email_outbox_jobs(id,draft_id,approval_id,revision,message_id_header,state) VALUES('legacy-job','legacy-draft','legacy-approval',1,'<legacy@example.test>','smtp_accepted');")
+            .execute(&service.pool).await.unwrap();
+        sqlx::query("INSERT INTO email_messages(id,contact_id,account_id,outbox_id,message_id_header,from_address,to_address,subject,body_text,submitted_at)
+          VALUES('legacy-message',?,'acct','legacy-job','<legacy@example.test>','sender@example.test','receiver@example.test','Business','fixture',1700000000)")
+            .bind(&contact).execute(&service.pool).await.unwrap();
+        assert_eq!(status(&service.pool, &contact).await, ("history_unclassified".into(), 0, true));
+        service.set_business_purpose("legacy-job", 0, Some("other_business".into()), crate::crm::Actor::DESKTOP).await.unwrap();
+        assert_eq!(status(&service.pool, &contact).await, ("not_started".into(), 0, false));
+        let agent = crate::crm::Actor { source: Source::Agent, id: "fixture-agent", agent_run_id: None };
+        assert!(matches!(service.set_business_purpose("legacy-job", 1, Some("other_business".into()), agent).await, Ok(Reply::Saved { .. })));
+        assert!(matches!(service.set_business_purpose("legacy-job", 1, Some("first_outreach".into()), agent).await,
+            Err(super::super::Failure::Code("mail_purpose_human_confirmed"))));
+        assert!(matches!(service.set_business_purpose("legacy-job", 0, Some("first_outreach".into()), crate::crm::Actor::DESKTOP).await,
+            Err(super::super::Failure::Code("mail_revision_conflict"))));
+        let original: String = sqlx::query_scalar("SELECT purpose FROM email_outbox_jobs WHERE id='legacy-job'").fetch_one(&service.pool).await.unwrap();
+        assert_eq!(original, "legacy_unclassified");
+        service.set_business_purpose("legacy-job", 1, Some("first_outreach".into()), crate::crm::Actor::DESKTOP).await.unwrap();
+        assert_eq!(status(&service.pool, &contact).await, ("sent_reply_pending_sync".into(), 1, false));
+        sqlx::raw_sql("INSERT INTO local_secrets VALUES('imap-secret',X'00');
+          INSERT INTO imap_accounts(account_id,host,port,username,secret_ref) VALUES('acct','imap.example.test',993,'fixture','imap-secret');
+          INSERT INTO imap_sync_state(account_id,folder,uid_validity,last_uid,last_sync,outcome) VALUES('acct','INBOX',1,1,1700001000,'ok');")
+            .execute(&service.pool).await.unwrap();
+        assert_eq!(status(&service.pool, &contact).await.0, "sent_no_reply_seen");
+        sqlx::query("INSERT INTO inbox_messages(id,account_id,contact_id,thread_id,message_id_header,raw_sha256,sender,subject,body_text,attachment_names,received_at,raw,kind,message_role,match_state)
+          VALUES('reply','acct',?,'other-thread','<reply@example.test>','hash','receiver@example.test','Reply','','[]',1700000200,X'00','message','correspondence','contact')")
+            .bind(&contact).execute(&service.pool).await.unwrap();
+        assert_eq!(status(&service.pool, &contact).await.0, "reply_link_pending");
+        sqlx::query("UPDATE inbox_messages SET non_customer=1 WHERE id='reply'").execute(&service.pool).await.unwrap();
+        assert_eq!(status(&service.pool, &contact).await.0, "sent_no_reply_seen");
+        sqlx::query("UPDATE inbox_messages SET non_customer=0,match_state='manual',reply_to_sent_id='legacy-message' WHERE id='reply'").execute(&service.pool).await.unwrap();
+        assert_eq!(status(&service.pool, &contact).await.0, "replied");
+        sqlx::query("INSERT INTO email_drafts(id,contact_id,account_id,recipient,subject,body_text,attachments_json,state,source)
+          VALUES('later-draft',?,'acct','receiver@example.test','Later','fixture','[]','smtp_accepted','manual')")
+            .bind(&contact).execute(&service.pool).await.unwrap();
+        sqlx::raw_sql("INSERT INTO email_approvals(id,draft_id,revision,content_sha256,approved_by_user,expires_at) VALUES('later-approval','later-draft',1,'fixture','fixture',2000000000);
+          INSERT INTO email_outbox_jobs(id,draft_id,approval_id,revision,message_id_header,state,business_purpose) VALUES('later-job','later-draft','later-approval',1,'<later@example.test>','smtp_accepted','other_business');")
+            .execute(&service.pool).await.unwrap();
+        sqlx::query("INSERT INTO email_messages(id,contact_id,account_id,outbox_id,message_id_header,from_address,to_address,subject,body_text,submitted_at,conversation_id)
+          VALUES('later-message',?,'acct','later-job','<later@example.test>','sender@example.test','receiver@example.test','Later','fixture',1700000300,'sent:legacy-message')")
+            .bind(&contact).execute(&service.pool).await.unwrap();
+        assert!(matches!(service.reply_purpose_suggestion("reply").await.unwrap(),
+            Reply::PurposeSuggestion { purpose: Some(purpose) } if purpose == "outreach_followup"));
+        sqlx::raw_sql("INSERT INTO local_secrets VALUES('acct2',X'00'),('imap-secret2',X'00');
+          INSERT INTO email_accounts(id,display_name,email_address,smtp_host,smtp_port,smtp_security,smtp_username,secret_ref)
+            VALUES('acct2','Fixture 2','sender2@example.test','smtp.example.test',465,'tls','sender2','acct2');
+          INSERT INTO imap_accounts(account_id,host,port,username,secret_ref) VALUES('acct2','imap.example.test',993,'fixture','imap-secret2');
+          INSERT INTO imap_sync_state(account_id,folder,uid_validity,last_uid,last_sync,outcome) VALUES('acct2','INBOX',1,1,1700002000,'ok');")
+            .execute(&service.pool).await.unwrap();
+        sqlx::raw_sql("UPDATE email_drafts SET account_id='acct2' WHERE id='later-draft'; UPDATE email_messages SET account_id='acct2' WHERE id='later-message';")
+            .execute(&service.pool).await.unwrap();
+        let crm::Result::Contact { record } = crate::crm::contacts::get(&service.pool, &contact).await.unwrap() else { panic!("contact") };
+        assert_eq!(record.mail_outreach.last_sent_at, Some(1700000300));
+        assert_eq!(record.mail_outreach.sync_at, Some(1700002000));
+        assert_eq!(record.mail_outreach.outreach_last_sent_at, Some(1700000000));
+        assert_eq!(record.mail_outreach.outreach_sync_at, Some(1700001000));
+    }
+
     async fn new_draft(service: &MailService, contact_id: String) -> String {
         let token = fixture_agent(service).await;
         let result = service
             .agent_session(
                 &token,
                 AgentCommand::CreateDraft {
+                    business_purpose: None,
                     request_id: None,
                     contact_id,
                     account_id: "acct".into(),
@@ -421,6 +536,7 @@ mod tests {
             .save(
                 Some(draft.clone()),
                 ftw_ipc::mail::DraftInput {
+                    business_purpose: None,
                     contact_id: contact,
                     account_id: "acct".into(),
                     recipient: "receiver@example.test".into(),
@@ -550,6 +666,7 @@ mod tests {
         let request = || Collaboration::CreateReplyDraft {
             request_id: "reply-fixture-1".into(),
             input: ReplyDraftInput {
+                business_purpose: None,
                 inbox_message_id: "inbound".into(),
                 subject: None,
                 body: "Confirmed, here are the next steps.".into(),
@@ -748,6 +865,7 @@ mod tests {
             .save(
                 None,
                 ftw_ipc::mail::DraftInput {
+                    business_purpose: None,
                     contact_id: contact_id.clone(),
                     account_id: "acct".into(),
                     recipient: "receiver@example.test".into(),

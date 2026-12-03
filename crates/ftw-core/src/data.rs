@@ -155,7 +155,7 @@ async fn dashboard(pool: &SqlitePool) -> Result<Reply> {
             count(*) FILTER (WHERE m.mail_status='sent_no_reply_seen') waiting,
             count(*) FILTER (WHERE m.mail_status='replied') replied, count(*) sent_contacts
          FROM mail_contact_outreach m JOIN contacts c ON c.id=m.contact_id
-         WHERE c.archived_at IS NULL AND m.last_sent_at IS NOT NULL",
+         WHERE c.archived_at IS NULL AND m.outreach_last_sent_at IS NOT NULL",
     )
     .map(|row: SqliteRow| DashboardStats {
         contacts: row.get("contacts"),

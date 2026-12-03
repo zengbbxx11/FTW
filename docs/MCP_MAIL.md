@@ -1,6 +1,6 @@
 # FTW MCP 客户开发、邮件和协作
 
-适用于 1.1.14、Schema 30，当前共有 106 个 MCP 工具。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
+适用于 1.2.5、Schema 33。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
 
 1.1.11 新增 `list_company_directory`（公司全库搜索与分页）和 `update_agent_run_review`（重复建档提醒关联、处理及恢复）。先用 `list_agent_runs` 读取原记录及当前处理版本；核对最终客户后再提交处理，不修改原请求 ID 或重放旧建档调用。详情与参数见 [CRM 接口](CRM_API.md#1111-公司目录与重复请求核对)。
 
@@ -86,6 +86,12 @@ Core 按回复头和客户邮箱关联会话。Agent 可用 `sync_mailbox` 启�
 `list_customers` 和 `query_customers` 返回联系人摘要、记录版本和发信状态，使用 `next_offset` 翻页。`query_customers` 支持结构化筛选、排序及显式的 `custom_columns`。通过 `get_customer` 读取详情。附件列表仅传元数据，内容用文件 ID 分段读取。邮件列表按主题和状态查询，正文按草稿或会话读取。
 
 `get_customer_development_overview` 接收 `contact_id`，返回客户摘要、最近五条活动、邮件开发和同步状态，以及最多二十条同公司或同域联系人；`related_has_more` 表示还有更多。结果不包含邮件正文。同域仅是提示，不自动阻止联系。`check_customer_outreach` 保留原有编号字段，并补充同域联系人的姓名、最近联系时间和邮件状态。
+
+1.2.5 起，客户概况增加 `business_relationship`（其他渠道的人工确认情况）和 `agent_send_access`（当前 Agent 的授权模式、可用账户及用途）。这些摘要不代表某次发送一定可执行：Core 仍在入队和实际发送前重新检查收件人、拒发、授权、限额、幂等和历史。Agent 不能自行确认或撤销其他渠道往来。
+
+`mail_outreach.status` 中，`not_started` 表示暂无明确主动开发记录，`history_unclassified` 表示有历史发件用途不明，`sent_reply_pending_sync` 表示发信后尚未完成有效收件同步，`sent_no_reply_seen` 表示已同步且暂未发现开发回复，`reply_link_pending` 表示有来信但与开发会话的关系待核对。`replied` 只计算可靠关联到开发会话的业务回复。`has_unclassified` 和 `has_unmatched_reply` 表示并存的历史用途或关联待核对情况；`outreach_last_sent_at`、`outreach_last_reply_at` 和 `outreach_sync_at` 为开发邮件的时间与同步信息，原 `last_sent_at`、`last_reply_at`、`sync_at` 仍表示通用邮件往来。
+
+`create_email_draft`、`edit_email_draft` 和 `create_reply_draft` 可选传入 `business_purpose`，用于业务分类。`set_email_business_purpose` 使用 `job_id`、`expected_revision` 和可选 `purpose` 标注历史发件；修订号来自 `get_email_draft` 的 `business_purpose_revision`。人工确认过的用途不会被 Agent 覆盖。业务标注不修改发送时的授权用途、审批快照或安全账本。
 
 | 批量工具 | `items` 每项 |
 | --- | --- |
@@ -272,6 +278,8 @@ Core 在人工采纳时复核资料和目标行。更正邮箱实际地址时保
 | `list_agent_runs` | 可选 `filter`、`keyword` 和 `offset`。返回 Agent 的业务请求和邮件批次，包括 `success`、`retryable` 与 `requires_human`。 |
 | `update_mail_job` | `job_id` 和 `action`（`cancel` 或 `reopen`）。取消尚未提交的邮件，或为明确失败的邮件准备新草稿版本。 |
 | `list_contact_suppressions` | 可选 `offset`。读取拒发的地址和域名。 |
+
+共享字段和选项的 `color` 可填写 `#RRGGBB`（例如 `#008c88`），也兼容既有颜色名称 `gray`、`teal`、`blue`、`green`、`amber`、`purple`、`rose`。`list_customer_fields` 返回相同的颜色值，界面按各选项显示对应标签；颜色不改变字段 ID、筛选条件或客户数据。
 
 分段上传从偏移 0 开始。每次沿用同一上传编号及元数据，按 `next_offset` 继续，收到 `document_id` 即完成。重复提交内容相同的分段会返回当前进度。分段内容冲突时返回 `upload_chunk_conflict`，暂存记录可用 24 小时。每个客户端最多同时保留 4 项未完成上传。
 

@@ -8,6 +8,7 @@ export type Attachment = { filename: string; content_base64: string }
 export type DraftInput = {
   contact_id: string; account_id: string; recipient: string; subject: string; body: string
   attachments: Attachment[]; replace_attachments: boolean
+  business_purpose?: Purpose | ''
 }
 
 export const states = {
@@ -20,6 +21,7 @@ export type DraftRow = {
   id: string; contact_id: string; account_id: string; recipient: string; subject: string
   state: keyof typeof states; revision: number; source: string; updated_at: number; approval_expired: boolean
   purpose: string; job_id: string | null; task_id: string | null; agent_name: string | null
+  business_purpose: Purpose | null; business_purpose_revision: number; business_purpose_source: string | null
 }
 export type Draft = DraftRow & {
   account_active: boolean; sender: string; body: string; attachments: { asset_id: string | null; filename: string; size: number; sha256: string }[]
@@ -89,15 +91,18 @@ export type MailCommand =
   | { action: 'set_account_preferences'; id: string; daily_limit: number; signature: string }
   | { action: 'replace_password'; id: string; password: string }
   | { action: 'test_account' | 'get_draft' | 'request_approval' | 'open_approval' | 'send_approved'; id: string }
+  | { action: 'reply_purpose_suggestion'; inbox_message_id: string }
+  | { action: 'set_business_purpose'; job_id: string; expected_revision: number; purpose: Purpose | null }
   | { action: 'list_drafts'; contact_id: string | null; offset: number; folder?: DraftFolder; keyword?: string }
   | { action: 'queue_summary'; contact_id: string | null }
   | { action: 'file_workspace'; contact_id: string | null; keyword: string; direction: string; offset: number; document_id?: string }
   | { action: 'preview_customer_image'; id: string; offset: number }
   | { action: 'save_draft'; id: string | null; input: DraftInput }
-  | { action: 'create_reply_draft'; input: { inbox_message_id: string; subject: string | null; body: string }; asset_ids: string[] }
+  | { action: 'create_reply_draft'; input: { inbox_message_id: string; subject: string | null; body: string; business_purpose?: Purpose | '' }; asset_ids: string[] }
   | { action: 'set_suppression'; target: string; blocked: boolean }
 
 type MailResult =
+  | { kind: 'purpose_suggestion'; purpose: Purpose | null }
   | { kind: 'document_chunk'; id: string; content_base64: string; offset: number; next_offset: number | null; size: number; sha256: string }
   | AgentMailSettings
   | { kind: 'templates'; rows: Template[]; has_more: boolean }
@@ -136,6 +141,7 @@ const mailErrorLabels: Record<string, string> = {
   agent_policy_review_expired: '权限确认已过期，请重新发起。',
   agent_policy_changed: '权限设置已更新，请重新打开后再保存。',
   mail_revision_conflict: '草稿已被其他操作更新。请保留所需内容，关闭编辑后重新打开最新草稿。',
+  mail_purpose_human_confirmed: '这封邮件的用途已由人工确认，请先与用户核对。',
   agent_policy_invalid: '请检查发送限额、发件邮箱和授权用途。',
   agent_send_history_unavailable: '发信安全账本不可用，自动发送保持关闭。',
   agent_automatic_unavailable: '当前版本尚未开放自动发送。',

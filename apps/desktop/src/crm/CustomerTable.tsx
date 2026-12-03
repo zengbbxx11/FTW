@@ -3,9 +3,9 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { columnResizingFeature, columnSizingFeature, functionalUpdate, rowSelectionFeature,
   tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
-import { dateLabel, outreachLabels, request, shortDate, sourceLabel, stages, type ContactQuery, type ContactRow, type StateOption } from './api'
+import { dateLabel, findState, outreachLabels, request, shortDate, sourceLabel, stages, type ContactQuery, type ContactRow, type StateOption } from './api'
 import { ConfirmButton, Field, Problem } from './components'
-import { displayFieldValue, FieldInput } from './Fields'
+import { CustomFieldValue, displayFieldValue, FieldInput } from './Fields'
 import type { FieldValue } from './fieldTypes'
 import type { AvailableColumn, CellTarget, ColumnSetting } from './viewTypes'
 import { ActionMenu, IconButton, MenuAction } from '../ui/WorkbenchUI'
@@ -22,7 +22,7 @@ export function targetFor(row: Pick<ContactRow, 'id' | 'record_revision' | 'data
 
 function optionsFor(field: string, options: StateOption[]): Array<Omit<StateOption, 'field'>> {
   if (field === 'stage') return Object.entries(stages).map(([code,label]) => ({ code, label, aliases: [] }))
-  const code = field === 'level' ? 'customer_level' : 'sample_status'
+  const code = field === 'level' ? 'customer_level' : field === 'sample' ? 'sample_status' : field
   return options.filter(option => option.field === code)
 }
 
@@ -30,6 +30,7 @@ function statusLabel(field: string, value: string, options: StateOption[]) {
   if (field === 'sample' && value === 'multiple') return '多种进度'
   if (field === 'sample' && value === 'archived') return '样品单已归档'
   if (field === 'sample' && value === 'unknown') return '待核对进度'
+  if (field === 'level') return findState(options, 'customer_level', value)?.label ?? value
   const key = value.toLowerCase().trim()
   return optionsFor(field,options).find(option => option.code.toLowerCase() === key || option.aliases.includes(key))?.label ?? value
 }
@@ -43,11 +44,14 @@ function systemValue(row: ContactRow, field: string) {
     case 'level': return row.customer_level
     case 'sample': return row.sample_status
     case 'product': return row.primary_interest
+    case 'customer_source': return row.customer_source
+    case 'customer_type': return row.customer_type
+    case 'first_contact_channel': return row.first_contact_channel
     case 'last_contact': return shortDate(row.last_contact_at)
     case 'email': return row.email ?? ''
     case 'mail_status': return outreachLabels[row.mail_outreach.status]
-    case 'mail_last_sent': return shortDate(row.mail_outreach.last_sent_at)
-    case 'mail_last_reply': return shortDate(row.mail_outreach.last_reply_at)
+    case 'mail_last_sent': return shortDate(row.mail_outreach.outreach_last_sent_at)
+    case 'mail_last_reply': return shortDate(row.mail_outreach.outreach_last_reply_at)
     case 'mail_count': return String(row.mail_outreach.outreach_count)
     case 'mail_subject': return row.mail_outreach.recent_subject ?? ''
     case 'source': return sourceLabel(row.source)
@@ -66,8 +70,9 @@ function SystemEditor({ field, label, value, change, catalog }: {
 }) {
   if (['stage','level','sample'].includes(field)) {
     const options = optionsFor(field,catalog)
-    const matching = options.find(option => option.code === value || option.aliases.includes(value.trim().toLowerCase()))
-    return <Field label={label}><Select autoFocus statusField={field === 'stage' || field === 'sample' ? field : undefined} value={matching?.code ?? value} onChange={event => change(event.target.value)}>
+    const matching = field === 'level' ? findState(catalog, 'customer_level', value)
+      : options.find(option => option.code === value || option.aliases.includes(value.trim().toLowerCase()))
+    return <Field label={label}><Select autoFocus statusField={field as 'stage' | 'sample' | 'level'} value={matching?.code ?? value} onChange={event => change(event.target.value)}>
       {field !== 'stage' && <option value="">未设置</option>}
       {value && !matching && <option value={value}>{value}</option>}
       {options.map(option => <option value={option.code} key={option.code}>{option.label}</option>)}
@@ -231,6 +236,14 @@ export default function CustomerTable({ data, available, columns, density, catal
       await Promise.all([cache.invalidateQueries({ queryKey: ['contacts'] }), cache.invalidateQueries({ queryKey: ['contact'] })])
     },
   })
+  const confirmRelationships = useMutation({
+    mutationFn: () => request({ action: 'set_business_relationship', targets: Object.values(selection.targets), confirmed: true }, 'cells_updated'),
+    onSuccess: async result => {
+      setSelection({ targets: {} })
+      setBulkNotice('已确认 ' + result.count + ' 位客户有其他渠道业务往来。')
+      await Promise.all([cache.invalidateQueries({ queryKey: ['contacts'] }), cache.invalidateQueries({ queryKey: ['development-overview'] })])
+    },
+  })
   function toggleTargets(targets: CellTarget[], checked: boolean) {
     const next = { ...selection.targets }
     for (const target of targets) {
@@ -240,7 +253,7 @@ export default function CustomerTable({ data, available, columns, density, catal
     setBulkNotice('')
     setSelection({ targets: next })
   }
-  const selectionBusy = filtering || bulk.isPending || selectMatching.isPending
+  const selectionBusy = filtering || bulk.isPending || selectMatching.isPending || confirmRelationships.isPending
   function finish(key: string, next?: -1 | 1, focus = true) {
     setEditing(current => current?.key === key ? null : current)
     if (!focus) return
@@ -266,10 +279,14 @@ export default function CustomerTable({ data, available, columns, density, catal
       <SystemEditor field={bulkField} label="目标值" value={bulkValue} change={setBulkValue} catalog={catalog} />
       <ConfirmButton label={'将 ' + selectedCount + ' 位客户的选定字段更新为同一值？'}
         disabled={selectionBusy || !bulkValue || (!selection.match && selectedCount > 1000)} onConfirm={() => bulk.mutate()}>确认批量修改</ConfirmButton>
+      <ConfirmButton label={'确认选中的 ' + selectedCount + ' 位客户都已通过其他渠道进行过业务沟通？'}
+        disabled={selectionBusy || Boolean(selection.match) || selectedCount > 100} onConfirm={() => confirmRelationships.mutate()}>确认已有往来</ConfirmButton>
+      {(selection.match || selectedCount > 100) && <small>确认往来请手动勾选客户，每次最多 100 位。</small>}
       <button type="button" className="text-button" disabled={selectionBusy} onClick={() => { bulk.reset(); setSelection({ targets: {} }) }}><CustomerIcon name="close" />取消选择</button>
       {!selection.match && selectedCount > 1000 && <span>逐项选择最多提交 1,000 条，可用筛选后选择全部匹配客户。</span>}
       </>}
       {bulk.isError && <Problem error={bulk.error} />}
+      {confirmRelationships.isError && <Problem error={confirmRelationships.error} />}
       {selectMatching.isError && <Problem error={selectMatching.error} />}
     </div>}
     {renaming && <form className="column-rename panel" onSubmit={event => { event.preventDefault(); patchColumn(renaming, { label: columnName.trim() || null }); setRenaming(null) }}>
@@ -324,14 +341,14 @@ export default function CustomerTable({ data, available, columns, density, catal
           const column = columnMeta.get(cell.column.id)!
           const value = valueText(entry.original,column,catalog)
           const fullDate = column.id === 'last_contact' ? entry.original.last_contact_at
-            : column.id === 'mail_last_sent' ? entry.original.mail_outreach.last_sent_at
-              : column.id === 'mail_last_reply' ? entry.original.mail_outreach.last_reply_at : undefined
-          const secondary = emailPreview ? entry.original.email : entry.original.company_name || entry.original.email
+            : column.id === 'mail_last_sent' ? entry.original.mail_outreach.outreach_last_sent_at
+              : column.id === 'mail_last_reply' ? entry.original.mail_outreach.outreach_last_reply_at : undefined
+          const secondary = visible.some(setting => setting.field === 'email') ? null : entry.original.email
           const sampleSummary = column.id === 'sample' && entry.original.sample_order_count > 0
           const editable = (canEdit.has(column.id) || Boolean(column.custom)) && entry.original.archived_at === null && !sampleSummary
           const status = column.id === 'stage' || column.id === 'level' || column.id === 'sample' || column.id === 'mail_status'
-          const display = status && value !== '—'
-            ? <span className="customer-status" data-status={column.id === 'mail_status' ? entry.original.mail_outreach.status : column.id} data-value={column.id === 'sample' ? entry.original.sample_status : column.id === 'level' ? optionsFor('level', catalog).find(option => option.code.toLowerCase() === entry.original.customer_level.trim().toLowerCase() || option.aliases.includes(entry.original.customer_level.trim().toLowerCase()))?.code ?? entry.original.customer_level : undefined} data-stage={column.id === 'stage' ? entry.original.stage : undefined}>{value}</span>
+          const display = column.custom ? <CustomFieldValue field={column.custom} value={entry.original.custom_values.find(item => item.field_id === column.id)?.value} /> : status && value !== '—'
+            ? <span className="customer-status" data-status={column.id === 'mail_status' ? entry.original.mail_outreach.status : column.id} data-value={column.id === 'sample' ? entry.original.sample_status : column.id === 'level' ? findState(catalog, 'customer_level', entry.original.customer_level)?.code ?? entry.original.customer_level : undefined} data-stage={column.id === 'stage' ? entry.original.stage : undefined}>{value}</span>
             : status ? <span className="customer-status-placeholder">{value}</span> : value
           function editOnClick(event: MouseEvent<HTMLButtonElement>) {
             if (status && column.id !== 'mail_status') start(cell.id,event.currentTarget)

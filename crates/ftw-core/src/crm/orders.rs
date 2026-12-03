@@ -990,8 +990,9 @@ mod tests {
             .unwrap();
         let colors = std::collections::BTreeMap::from([
             ("stage.replied".to_owned(), "teal".to_owned()),
-            ("sample.planned".to_owned(), "amber".to_owned()),
+            ("sample.planned".to_owned(), "#12aBcD".to_owned()),
             ("sample.unknown".to_owned(), "purple".to_owned()),
+            ("level.B".to_owned(), "#dbeafe".to_owned()),
         ]);
         super::super::execute(
             &pool,
@@ -1010,6 +1011,20 @@ mod tests {
             panic!("colors")
         };
         assert_eq!(saved, colors);
+        assert!(matches!(
+            super::super::execute(
+                &pool,
+                CrmCommand::SaveStatusColors {
+                    colors: std::collections::BTreeMap::from([(
+                        "stage.replied".to_owned(),
+                        "#xyzxyz".to_owned()
+                    )]),
+                },
+                Actor::DESKTOP,
+            )
+            .await,
+            Err(Error::Invalid("status_colors"))
+        ));
         let agent = Actor {
             source: Source::Agent,
             id: "fixture",

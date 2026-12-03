@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { dateLabel, request, sourceLabel, stages } from './api'
+import { dateLabel, findState, request, sourceLabel, stages } from './api'
+import type { StateOption } from './api'
 import { Empty, Pagination, Problem } from './components'
 import { useCustomerFields } from './Fields'
 import type { CustomField, FieldValue } from './fieldTypes'
@@ -8,13 +9,15 @@ import type { CustomField, FieldValue } from './fieldTypes'
 const labels: Record<string, string> = {
   display_name: '客户名称', company_name: '公司', country_region: '国家或地区',
   stage: '客户阶段', customer_level: '客户等级', primary_language: '主要语言',
+  customer_type: '客户类型', customer_source: '客户来源', first_contact_channel: '首次沟通渠道',
   main_need: '主要需求', sample_status: '样品状态', notes: '备注', archived_at: '归档时间',
 }
 
-function display(field: string, value: string | number | null) {
+function display(field: string, value: string | number | null, catalog: StateOption[]) {
   if (value === null || value === '') return '—'
   if (field === 'stage' && value === 'sample_in_progress') return '样品推进中（旧阶段）'
   if (field === 'stage' && typeof value === 'string') return stages[value as keyof typeof stages] ?? value
+  if (typeof value === 'string') return findState(catalog, field, value)?.label ?? value
   return field === 'archived_at' && typeof value === 'number' ? dateLabel(value) : String(value)
 }
 
@@ -32,6 +35,7 @@ export function ContactHistory({ id }: { id: string }) {
 
 function BuiltInHistory({ id }: { id: string }) {
   const [offset, setOffset] = useState(0)
+  const catalog = useQuery({ queryKey: ['crm-states'], queryFn: () => request({ action: 'state_catalog' }, 'state_catalog'), staleTime: Infinity })
   const history = useQuery({ queryKey: ['contact-history', id, offset],
     queryFn: () => request({ action: 'contact_history', id, offset }, 'contact_history') })
   return <>
@@ -45,7 +49,7 @@ function BuiltInHistory({ id }: { id: string }) {
           <p className="muted">{sourceLabel(row.source)} · {dateLabel(row.occurred_at)} · 版本 {row.revision}</p>
           <dl className="profile-grid">{row.fields.map(change => <div key={change.field}>
             <dt>{labels[change.field] ?? change.field}</dt>
-            <dd className="long-text">原值 {display(change.field, change.before)}<br />新值 {display(change.field, change.after)}</dd>
+            <dd className="long-text">原值 {display(change.field, change.before, catalog.data?.options ?? [])}<br />新值 {display(change.field, change.after, catalog.data?.options ?? [])}</dd>
           </div>)}</dl>
         </div>
       </li>)}

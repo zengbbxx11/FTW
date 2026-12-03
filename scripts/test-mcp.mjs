@@ -76,7 +76,7 @@ async function exercise(protocol, token) {
       'move_customer_field', 'move_customer_view',
       'create_customer_profile', 'create_reply_draft', 'get_mailbox_sync_status',
       'get_workbench_context', 'get_workbench_definitions', 'get_customers_batch', 'create_customers_batch',
-      'add_customer_activities_batch', 'get_email_statuses', 'update_customer_profile', 'update_customers_batch',
+      'add_customer_activities_batch', 'get_email_statuses', 'update_customer_profile', 'update_customers_batch', 'set_email_business_purpose',
     ].sort())
     assert.ok(tools.every(tool => tool.inputSchema.type === 'object'))
     assert.deepEqual(tools.find(tool => tool.name === 'save_email_template').inputSchema.required,
@@ -97,7 +97,7 @@ async function exercise(protocol, token) {
       return JSON.parse(response.result.content[0].text)
     }
     const context = await call('get_workbench_context')
-    assert.equal(context.schema_version, 31)
+    assert.equal(context.schema_version, 34)
     assert.equal(context.agent.id, 'local-mcp')
     assert.deepEqual(context.sender_accounts, [])
     const full = await call('get_workbench_definitions', { kind: 'states' })
@@ -265,7 +265,7 @@ try {
     }
     throw new Error('Core did not start for the isolated MCP fixture')
   })()
-  assert.equal(health.schemaVersion, 31)
+  assert.equal(health.schemaVersion, 34)
   await exercise('2025-06-18')
   for (const protocol of ['2025-06-18', '2025-11-25']) {
     const token = randomBytes(32).toString('hex')

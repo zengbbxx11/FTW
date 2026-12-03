@@ -6,7 +6,7 @@ export const fieldColors = {
   gray: '灰色', teal: '青色', blue: '蓝色', green: '绿色', amber: '橙色', purple: '紫色', rose: '玫红',
 } as const
 export type FieldKind = keyof typeof fieldKinds
-export type FieldColor = keyof typeof fieldColors
+export type FieldColor = string
 export type FieldAccess = 'hidden' | 'read' | 'write'
 export type FieldValue =
   | { type: 'text'; value: string }

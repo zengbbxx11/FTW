@@ -11,6 +11,7 @@ mod templates;
 pub(crate) use inbox::NEEDS_REVIEW as INBOX_NEEDS_REVIEW;
 mod ledger;
 mod policy;
+mod purpose;
 mod reply_drafts;
 mod smtp;
 pub(crate) mod tasks;
@@ -283,6 +284,7 @@ impl MailService {
                 recipient,
                 subject,
                 body,
+                business_purpose,
             } => {
                 let input = DraftInput {
                     contact_id,
@@ -290,6 +292,7 @@ impl MailService {
                     recipient,
                     subject,
                     body,
+                    business_purpose,
                     attachments: Vec::new(),
                     replace_attachments: false,
                 };
@@ -631,6 +634,9 @@ impl MailService {
                 .await
             }
             Command::GetDraft { id } => self.get(&id).await,
+            Command::ReplyPurposeSuggestion { inbox_message_id } => self.reply_purpose_suggestion(&inbox_message_id).await,
+            Command::SetBusinessPurpose { job_id, expected_revision, purpose } =>
+                self.set_business_purpose(&job_id, expected_revision, purpose, crate::crm::Actor::DESKTOP).await,
             Command::SaveDraft { id, input } => self.save(id, input, Source::Manual).await,
             Command::CreateReplyDraft { input, asset_ids } => {
                 self.create_reply_draft(input, crate::crm::Actor::DESKTOP, Some(asset_ids))
@@ -899,6 +905,19 @@ impl MailService {
             None
         };
         input.recipient = email_address(&input.recipient)?;
+        if let Some(purpose) = input.business_purpose.as_deref() {
+            if !purpose.is_empty() && !policy::PURPOSES.contains(&purpose) {
+                return Err(Failure::Code("invalid_template_purpose"));
+            }
+            if updating && matches!(actor.source, Source::Agent) {
+                let (source, current): (Option<String>, Option<String>) = sqlx::query_as(
+                    "SELECT business_purpose_source,business_purpose FROM email_drafts WHERE id=?")
+                    .bind(&id).fetch_one(&mut *tx).await?;
+                if source.as_deref() == Some("manual") && current.as_deref() != Some(purpose) {
+                    return Err(Failure::Code("mail_purpose_human_confirmed"));
+                }
+            }
+        }
         check_message(input.subject.trim(), &input.body)?;
         validate_attachments(&input.attachments)?;
         if updating {
@@ -938,18 +957,24 @@ impl MailService {
         let affected = if updating {
             sqlx::query("UPDATE email_drafts SET contact_id=?,account_id=?,recipient=?,subject=?,body_text=?,attachments_json=CASE WHEN ? THEN ? ELSE attachments_json END,
                 asset_ids_json=CASE WHEN ? THEN ? ELSE asset_ids_json END,
+                business_purpose=CASE WHEN ? IS NULL THEN business_purpose ELSE nullif(?,'') END,
+                business_purpose_source=CASE WHEN ? IS NULL THEN business_purpose_source
+                  WHEN business_purpose_source='manual' AND ?='agent' THEN business_purpose_source ELSE ? END,
                 revision=revision+1,state='draft',updated_at=unixepoch() WHERE id=? AND state IN ('draft','pending_approval','approved')")
                 .bind(input.contact_id).bind(input.account_id).bind(input.recipient).bind(input.subject.trim()).bind(input.body)
-                .bind(replace).bind(encoded).bind(replace).bind(encoded_ids).bind(&id).execute(&mut *tx).await?.rows_affected()
+                .bind(replace).bind(encoded).bind(replace).bind(encoded_ids)
+                .bind(&input.business_purpose).bind(&input.business_purpose).bind(&input.business_purpose).bind(actor.source.as_str()).bind(actor.source.as_str())
+                .bind(&id).execute(&mut *tx).await?.rows_affected()
         } else {
             let context = context
                 .as_ref()
                 .map(serde_json::to_string)
                 .transpose()
                 .map_err(|_| Failure::Code("mail_reply_context_changed"))?;
-            sqlx::query("INSERT INTO email_drafts(id,contact_id,account_id,recipient,subject,body_text,attachments_json,source,asset_ids_json,reply_context_json) VALUES (?,?,?,?,?,?,?,?,?,?)")
+            sqlx::query("INSERT INTO email_drafts(id,contact_id,account_id,recipient,subject,body_text,attachments_json,source,asset_ids_json,reply_context_json,business_purpose,business_purpose_source) VALUES (?,?,?,?,?,?,?,?,?,?,nullif(?,''),?)")
                 .bind(&id).bind(input.contact_id).bind(input.account_id).bind(input.recipient).bind(input.subject.trim()).bind(input.body)
-                .bind(encoded).bind(actor.source.as_str()).bind(encoded_ids).bind(context).execute(&mut *tx).await?.rows_affected()
+                .bind(encoded).bind(actor.source.as_str()).bind(encoded_ids).bind(context).bind(&input.business_purpose)
+                .bind(input.business_purpose.as_ref().map(|_| actor.source.as_str())).execute(&mut *tx).await?.rows_affected()
         };
         if affected != 1 {
             return Err(Failure::Code("mail_read_only"));
@@ -1105,6 +1130,9 @@ fn draft_row(row: SqliteRow) -> mail::DraftRow {
     mail::DraftRow {
         approval_expired: row.get("approval_expired"),
         purpose: row.get("purpose"),
+        business_purpose: row.get("effective_business_purpose"),
+        business_purpose_revision: row.get("business_purpose_revision"),
+        business_purpose_source: row.get("effective_purpose_source"),
         job_id: row.get("job_id"),
         task_id: row.get("task_id"),
         agent_name: row.get("agent_name"),
