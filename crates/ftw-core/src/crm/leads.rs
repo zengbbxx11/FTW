@@ -146,6 +146,9 @@ pub async fn get(pool: &SqlitePool, id: &str) -> Result<Reply> {
         },
     )
     .await?;
+    let discovery_message_id = sqlx::query_scalar("SELECT message_id FROM inbox_discoveries d
+        WHERE lead_id=? AND EXISTS(SELECT 1 FROM lead_candidates l WHERE l.id=d.lead_id AND l.mail_discovery)
+        ORDER BY (state='pending') DESC,updated_at DESC,message_id LIMIT 1").bind(id).fetch_optional(&mut *tx).await?;
     tx.commit().await?;
     Ok(Reply::Lead {
         record: Box::new(Lead {
@@ -155,6 +158,7 @@ pub async fn get(pool: &SqlitePool, id: &str) -> Result<Reply> {
             input,
             review_status: row.get("review_status"),
             promoted_contact_id: row.get("promoted_contact_id"),
+            discovery_message_id,
             source: row.get("source"),
             created_at: row.get("created_at"),
         }),
@@ -251,7 +255,7 @@ fn check_version(row: &SqliteRow, expected: Option<&LeadVersion>) -> Result<()> 
     Ok(())
 }
 
-async fn write(
+pub(crate) async fn write(
     db: &mut SqliteConnection,
     id: String,
     inserting: bool,
@@ -322,6 +326,9 @@ pub async fn review(
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let row = find(&mut tx, &id).await?;
     check_version(&row, expected.as_ref())?;
+    if row.get::<bool,_>("mail_discovery") {
+        return Err(Error::Invalid("mail_discovery_human_review_required"));
+    }
     let state: &str = row.get("review_status");
     if state == "promoted" {
         return Err(Error::ReadOnly);
@@ -368,6 +375,11 @@ pub async fn promote(
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let row = find(&mut tx, &id).await?;
     check_version(&row, expected.as_ref())?;
+    let discovery: bool = sqlx::query_scalar("SELECT mail_discovery FROM lead_candidates WHERE id=?")
+        .bind(&id).fetch_one(&mut *tx).await?;
+    if discovery {
+        return Err(Error::Invalid("mail_discovery_human_review_required"));
+    }
     if let Some(contact_id) = row.get::<Option<String>, _>("promoted_contact_id") {
         tx.commit().await?;
         return Ok(Reply::Saved { id: contact_id });

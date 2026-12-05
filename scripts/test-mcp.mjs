@@ -55,7 +55,7 @@ async function exercise(protocol, token) {
     const tools = listing.result.tools
     assert.deepEqual(tools.map(tool => tool.name).sort(), [
       'add_contact_evidence', 'add_customer_activity', 'add_lead_evidence', 'attach_email_assets', 'check_customer_outreach', 'create_customer', 'create_email_draft', 'create_lead_candidate', 'fetch_inbox_message',
-      'get_customer', 'get_customer_company', 'get_customer_field_values', 'get_customer_state_catalog', 'get_customer_timeline', 'get_email_draft', 'get_email_thread',
+      'get_customer', 'get_customer_company', 'get_customer_field_values', 'get_customer_state_catalog', 'get_customer_timeline', 'get_email_draft', 'get_email_thread', 'submit_mail_discovery',
       'get_pending_approvals', 'list_contact_evidence', 'list_customer_fields', 'list_customer_views', 'list_customers', 'list_email_accounts', 'list_email_assets', 'list_email_drafts',
       'list_email_templates', 'list_inbox', 'list_lead_candidates', 'list_lead_evidence', 'query_customers', 'read_inbox_body', 'render_email_template', 'request_email_approval', 'send_approved_email', 'send_authorized_email', 'set_customer_field_values',
       'suggest_customer_detail', 'sync_mailbox', 'update_customer',
@@ -97,7 +97,7 @@ async function exercise(protocol, token) {
       return JSON.parse(response.result.content[0].text)
     }
     const context = await call('get_workbench_context')
-    assert.equal(context.schema_version, 35)
+    assert.equal(context.schema_version, 36)
     assert.equal(context.agent.id, 'local-mcp')
     assert.deepEqual(context.sender_accounts, [])
     const full = await call('get_workbench_definitions', { kind: 'states' })
@@ -274,6 +274,36 @@ async function exercise(protocol, token) {
     assert.deepEqual((await call('get_pending_approvals')).rows, [])
     assert.deepEqual((await call('list_inbox')).rows, [])
     assert.deepEqual(await call('get_mailbox_sync_status'), { kind: 'sync_status', rows: [] })
+    const fakeId = 'mail-discovery-fixture'
+    const fakeMail = 'discovery@example.test'
+    const mailDb = new DatabaseSync(path.join(profile, 'data', 'workbench.db'))
+    mailDb.exec("INSERT OR IGNORE INTO local_secrets VALUES ('mail-discovery-fixture',x'00')")
+    mailDb.exec("INSERT OR IGNORE INTO email_accounts(id,display_name,email_address,smtp_host,smtp_port,smtp_security,smtp_username,secret_ref,archived_at) VALUES ('mail-discovery-fixture','Fixture','sender@example.test','invalid.example.test',465,'tls','fixture','mail-discovery-fixture',unixepoch())")
+    mailDb.prepare("INSERT INTO inbox_messages(id,account_id,thread_id,message_id_header,raw_sha256,sender,subject,body_text,attachment_names,received_at,raw,kind,message_role,match_state) VALUES (?,?,?,?,?,?,'Discovery fixture','Please send details','[]',unixepoch(),x'00','message','correspondence','pending')")
+      .run(fakeId,fakeId,'inbox:'+fakeId,fakeId,fakeId,fakeMail)
+    try {
+      const queue = await call('list_inbox', { filter: 'discovery' })
+      assert.deepEqual(queue.rows.map(row => row.id), [fakeId])
+      const detail = await call('get_reply_link_candidates', { message_id: fakeId, discovery: true })
+      assert.equal(detail.record.target.epoch, queue.epoch)
+      const input = { request_id: 'discover-' + protocol, target: detail.record.target, classification: 'business_reply',
+        note: 'Requested details', candidate: { display_name: 'Discovery fixture', email: fakeMail } }
+      const suggestion = await call('submit_mail_discovery', input)
+      assert.ok(suggestion.lead_id)
+      assert.deepEqual(await call('submit_mail_discovery', input), suggestion)
+      const lead = (await call('get_lead_candidate', { lead_id: suggestion.lead_id })).record
+      assert.equal(lead.discovery_message_id, fakeId)
+      const promote = await send('tools/call', { name: 'review_lead_candidate', arguments: { request_id: 'promote-mail-'+protocol,
+        lead_id: suggestion.lead_id, decision: 'promote', expected: { revision: lead.record_revision, epoch: lead.data_epoch } } })
+      assert.ok(promote.error || promote.result?.isError)
+      assert.deepEqual((await call('list_inbox', { filter: 'discovery' })).rows, [])
+    } finally {
+      mailDb.prepare('DELETE FROM inbox_discovery_events WHERE message_id=?').run(fakeId)
+      mailDb.prepare('DELETE FROM inbox_discoveries WHERE message_id=?').run(fakeId)
+      mailDb.prepare('DELETE FROM inbox_messages WHERE id=?').run(fakeId)
+      mailDb.prepare("DELETE FROM lead_candidates WHERE email_normalized=? AND mail_discovery=1").run(fakeMail)
+      mailDb.close()
+    }
     const forbidden = await send('tools/call', { name: 'approve_email', arguments: { draft_id: 'fixture' } })
     assert.ok(forbidden.error || forbidden.result?.isError)
     console.log('FTW stdio tool discovery, invocation and approval isolation passed for ' + protocol)
@@ -298,7 +328,7 @@ try {
     }
     throw new Error('Core did not start for the isolated MCP fixture')
   })()
-  assert.equal(health.schemaVersion, 35)
+  assert.equal(health.schemaVersion, 36)
   await exercise('2025-06-18')
   for (const protocol of ['2025-06-18', '2025-11-25']) {
     const token = randomBytes(32).toString('hex')

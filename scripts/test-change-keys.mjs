@@ -37,3 +37,11 @@ test('refreshes mail on approval expiration and all profile views on restore', (
     assert.ok(refreshed.has(key), key)
   }
 })
+
+test('refreshes external mail and review after a committed mail change', () => {
+  const next = { ...before, domains: { ...before.domains, mail: 4 } }
+  const refreshed = changedQueryKeys(before, next)
+  for (const key of ['mail-discovery', 'external-sent', 'external-sent-detail', 'external-sent-status', 'inbox', 'contacts']) {
+    assert.ok(refreshed.has(key), key)
+  }
+})

@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Bot, CircleCheck, ClipboardList, Clock, RotateCc
 import { dateLabel, request } from '../crm/api'
 import { ConfirmButton, Empty, Field, Pagination } from '../crm/components'
 import { mailError, mailPurposes, states } from '../mail/api'
-import { DataError } from './DataTools'
+import { DataError } from './DataError'
 import { OpsStat, OpsTag } from './OpsUI'
 import { send, type AgentRun, type AgentRunFilter, type AgentRunRecord, type MailJobAction } from './api'
 import { FollowupCustomerPicker } from '../crm/Timeline'

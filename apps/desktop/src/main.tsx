@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -12,15 +12,14 @@ import { CustomerWorkspace } from './crm/CustomerWorkspace'
 import { LeadDetail, LeadEditor, LeadList } from './crm/Leads'
 import { Timeline } from './crm/Timeline'
 import type { Contact } from './crm/api'
-import { MailCenter, type Folder } from './mail/MailCenter'
+import type { Folder } from './mail/MailCenter'
 import type { CustomerMailFile } from './mail/api'
 import { SampleWorkspace } from './crm/Samples'
-import { DataTools, type DataTab } from './data/DataTools'
+import type { DataTab } from './data/DataTools'
 import { Dashboard, type DashboardLink } from './data/Dashboard'
 import { GlobalSearch } from './data/GlobalSearch'
-import { AgentRuns, type AgentRecordLink } from './data/AgentRuns'
+import type { AgentRecordLink } from './data/AgentRuns'
 import { MailAnalytics, type MailReportLink } from './data/MailAnalytics'
-import { SystemStatus } from './data/SystemStatus'
 import type { AuditTarget, SearchTarget } from './data/api'
 import { CoreChanges } from './data/CoreChanges'
 import { UsageGuide } from './data/UsageGuide'
@@ -31,6 +30,11 @@ import './data/workbench.css'
 import './data/operations.css'
 import './crm/insights.css'
 import './ui/floating-workspace.css'
+
+const MailCenter = lazy(() => import('./mail/MailCenter').then(module => ({ default: module.MailCenter })))
+const DataTools = lazy(() => import('./data/DataTools').then(module => ({ default: module.DataTools })))
+const AgentRuns = lazy(() => import('./data/AgentRuns').then(module => ({ default: module.AgentRuns })))
+const SystemStatus = lazy(() => import('./data/SystemStatus').then(module => ({ default: module.SystemStatus })))
 
 let lastWebviewFailure = 0
 function reportWebviewFailure(failure: 'script_error' | 'unhandled_rejection') {
@@ -169,6 +173,7 @@ function App() {
       <AutoSync />
       <ReplyNotice open={() => setPage({ kind: 'mail', folder: 'inbox' })} />
       <UpdateNotice open={() => setPage({ kind: 'system' })} />
+      <Suspense fallback={<p className="muted" role="status">正在打开工作区…</p>}>
       {page.kind === 'dashboard' && <Dashboard navigate={link => setPage(dashboardPages[link])} openActivity={openActivity} />}
       {page.kind === 'agent-runs' && <AgentRuns back={() => setPage({ kind: 'dashboard' })} open={openAgentRecord}
         changes={() => setPage({ kind: 'data', initialTab: 'agent-changes' })} />}
@@ -191,7 +196,7 @@ function App() {
         back={() => page.returnTo ? setPage(page.returnTo) : contacts()} openRelated={openContact} compose={compose} history={history} files={files} company={openCompany} />}
       {page.kind === 'new-contact' && <ContactEditor saved={openContact} cancel={contacts} />}
       {page.kind === 'leads' && <LeadList open={openLead} openContact={openContact} create={() => setPage({ kind: 'new-lead' })} />}
-      {page.kind === 'lead' && <LeadDetail key={page.id} id={page.id} back={leads} openContact={openContact} />}
+      {page.kind === 'lead' && <LeadDetail key={page.id} id={page.id} back={leads} openContact={openContact} openDiscovery={id => setPage({ kind: 'mail', folder: 'review', inboxMessage: id })} />}
       {page.kind === 'new-lead' && <LeadEditor saved={openLead} cancel={leads} />}
       {page.kind === 'activities' && <Timeline key={page.activityId ?? 'activities'} openContact={openContact} initialActivity={page.activityId} />}
       {page.kind === 'mail' && <MailCenter key={`${page.contact?.id ?? page.inboxMessage ?? page.draftId ?? page.inboxContact ?? page.draftContact ?? page.folder ?? (page.inboxOnly ? 'inbox' : 'mail')}:${page.navSequence ?? 0}`}
@@ -207,6 +212,7 @@ function App() {
         if (target === 'system') return setPage({ kind: 'system' })
         setPage({ kind: 'mail', folder: target })
       }} />}
+      </Suspense>
   </AppShell>
 }
 

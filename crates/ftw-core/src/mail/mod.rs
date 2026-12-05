@@ -114,6 +114,7 @@ impl MailService {
             .execute(&mut *tx).await?;
         sqlx::query("UPDATE inbox_messages SET download_outcome='approval_interrupted' WHERE download_outcome='running'")
             .execute(&mut *tx).await?;
+        sqlx::query("UPDATE imap_sent_settings SET outcome='interrupted' WHERE outcome='running'").execute(&mut *tx).await?;
         sqlx::query("UPDATE imap_sync_state SET outcome='interrupted' WHERE outcome='running'")
             .execute(&mut *tx)
             .await?;
@@ -672,11 +673,7 @@ impl MailService {
                     return self.unblock_address(normalized).await;
                 }
                 let mut tx = self.pool.begin().await?;
-                sqlx::query("INSERT OR IGNORE INTO suppression_list(normalized) VALUES (?)")
-                    .bind(&normalized)
-                    .execute(&mut *tx)
-                    .await?;
-                audit(&mut tx, Source::Manual, "suppression", &normalized, "block").await?;
+                block_address(&mut tx, &normalized).await?;
                 tx.commit().await?;
                 Ok(Reply::Saved { id: normalized })
             }
@@ -1243,6 +1240,12 @@ async fn check_recipient(db: &mut SqliteConnection, contact: &str, recipient: &s
         return Err(Failure::Code("recipient_not_on_contact"));
     }
     Ok(())
+}
+
+async fn block_address(db: &mut SqliteConnection, normalized: &str) -> Result<()> {
+    sqlx::query("INSERT OR IGNORE INTO suppression_list(normalized) VALUES (?)")
+        .bind(normalized).execute(&mut *db).await?;
+    audit(db, Source::Manual, "suppression", normalized, "block").await
 }
 
 async fn check_suppression(db: &mut SqliteConnection, recipient: &str) -> Result<()> {

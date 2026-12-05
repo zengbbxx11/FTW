@@ -86,7 +86,7 @@ async fn non_customer_handling_is_reversible_persistent_and_does_not_block_new_m
     pool.close().await;
 }
 
-async fn fixture() -> (tempfile::TempDir, SqlitePool, String) {
+pub(super) async fn fixture() -> (tempfile::TempDir, SqlitePool, String) {
     let dir = tempfile::tempdir().unwrap();
     let pool = crate::storage::open(dir.path(), dir.path()).await.unwrap();
     let response = crate::crm::dispatch(

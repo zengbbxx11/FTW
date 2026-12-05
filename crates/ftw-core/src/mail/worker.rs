@@ -186,6 +186,9 @@ async fn verify(db: &mut SqliteConnection, job: &Job) -> Result<(Snapshot, Accou
         if !job.valid {
             return Err(Failure::Code("approval_expired"));
         }
+        let purpose: Option<String> = sqlx::query_scalar("SELECT business_purpose FROM email_outbox_jobs WHERE id=?")
+            .bind(&job.id).fetch_one(&mut *db).await?;
+        authorized::check_external_outreach(db, &draft, purpose.as_deref()).await?;
         if job.queued_source == "agent" && policy::current(db).await?.mode == "disabled" {
             return Err(Failure::Code("agent_send_disabled"));
         }

@@ -1,6 +1,6 @@
 FTW · WorkBuddy 和 Codex 接入说明（Windows）
 
-适用于 FTW 1.2.10。Schema 35，当前提供 112 个 MCP 工具。
+适用于 FTW 1.2.13。Schema 36，当前提供 113 个 MCP 工具。
 
 1. 使用同一份工作台
 
@@ -8,7 +8,7 @@ FTW · WorkBuddy 和 Codex 接入说明（Windows）
 
 2. 本机直接连接
 
-在同一 Windows 用户下正常启动 WorkBuddy 即可使用 FTW，无需登记 Agent、输入令牌或设置环境变量。
+在 WorkBuddy 中配置 FTW 连接器后，同一 Windows 用户下的本地客户端无需登记 Agent、输入令牌或设置环境变量。
 
 本机 MCP 客户端共享“本机 Agent”身份，因此操作记录和自动发信授权也按该身份执行。工作台可以暂停或恢复本机接入；自动发信仍需用户在工作台保存允许的账户、用途和限额。
 
@@ -49,3 +49,6 @@ FTW · WorkBuddy 和 Codex 接入说明（Windows）
 • 需要反馈故障时，在「系统状态 → 导出诊断报告」保存 JSON。窗口无法打开时，双击便携目录的 FTW-Diagnostics.cmd。查看报告后，随出错时间、操作步骤一并反馈。
 
 来信管理：普通未知来信保留在收件箱，不等于客户回复。list_inbox 可按 review、unassociated、non_customer 筛选。按用户要求可用 classify_inbox_messages 标记／恢复明确邮件，先读取 handling_revision。自建共享视图可用 delete_customer_view 删除，客户数据不受影响。
+
+外部邮件客户发现
+用户可在「邮件中心 → 外部已发送」按需同步，默认回溯 90 天。Agent 用 list_inbox 的 discovery 筛选找来信，按需读取正文。用 get_reply_link_candidates 的 discovery 模式获取审核目标和关联依据，通过 submit_mail_discovery 提交分类、证据和客户资料。由桌面人工核对后建档或关联。相同收件地址已有可信外部发信且用途待核对时，先请用户确认用途再尝试首次开发。

@@ -48,10 +48,12 @@ impl MailService {
         .fetch_all(&mut *db)
         .await?;
         let (sent, active) = outreach_history(&mut db, &recipient, None).await?;
+        let (unreviewed, external, _) = super::inbox::external_history(&mut db, &recipient, "", "").await?;
         let outcome = match check_suppression(&mut db, &recipient).await {
             Err(Failure::Code(code)) => Some(code.to_owned()),
             Err(error) => return Err(error),
-            Ok(()) if sent || active => Some("outreach_already_recorded".to_owned()),
+            Ok(()) if sent || active || external => Some("outreach_already_recorded".to_owned()),
+            Ok(()) if unreviewed => Some("outreach_external_review_required".to_owned()),
             Ok(()) => match &self.ledger {
                 Some(ledger) if ledger.has_active(&recipient, true).await? => {
                     Some("outreach_already_recorded".to_owned())
@@ -199,10 +201,11 @@ pub(super) async fn check_outreach(
         return Err(Failure::Code("mail_reply_purpose_invalid"));
     }
     let (sent, active) = outreach_history(db, recipient, except_job).await?;
+    let linked_outreach = check_external_outreach(db,draft,Some(purpose)).await?;
     if active || (purpose == "first_outreach" && sent) {
         return Err(Failure::Code("outreach_already_recorded"));
     }
-    if !sent && purpose != "first_outreach" {
+    if !sent && !linked_outreach && purpose != "first_outreach" {
         let inbound: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM inbox_messages WHERE lower(sender)=? AND contact_id=? AND account_id=? AND message_role='correspondence' AND match_state IN ('thread','manual'))",
         ).bind(recipient).bind(&draft.contact_id).bind(&draft.account_id).fetch_one(&mut *db).await?;
@@ -213,6 +216,21 @@ pub(super) async fn check_outreach(
         }
     }
     Ok(())
+}
+
+pub(super) async fn check_external_outreach(db: &mut SqliteConnection, draft: &Snapshot, purpose: Option<&str>) -> Result<bool> {
+    let recipient = draft.recipient.to_ascii_lowercase();
+    let (unknown, external, linked) = super::inbox::external_history(db,&recipient,&draft.contact_id,&draft.account_id).await?;
+    if purpose == Some("first_outreach") && draft.reply.is_some() {
+        return Err(Failure::Code("mail_reply_purpose_invalid"));
+    }
+    if purpose == Some("first_outreach") && external {
+        return Err(Failure::Code("outreach_already_recorded"));
+    }
+    if (unknown || external) && draft.reply.is_none() && matches!(purpose, None | Some("first_outreach" | "legacy_unclassified")) {
+        return Err(Failure::Code("outreach_external_review_required"));
+    }
+    Ok(linked)
 }
 
 async fn outreach_history(

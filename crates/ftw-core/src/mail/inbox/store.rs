@@ -11,11 +11,11 @@ use std::collections::HashSet;
 const PREVIEW: usize = 24_000;
 const THREAD_PAGE: usize = 10;
 
-struct Parsed {
+pub(super) struct Parsed {
     sender: String,
     subject: String,
     header_id: String,
-    reply_ids: Vec<String>,
+    pub(super) reply_ids: Vec<String>,
     body: String,
     attachments: Vec<String>,
     kind: &'static str,
@@ -34,7 +34,7 @@ fn clip(text: &str, max: usize) -> String {
         .collect()
 }
 
-fn parse(raw: &[u8], oversized: bool) -> Parsed {
+pub(super) fn parse(raw: &[u8], oversized: bool) -> Parsed {
     let parser = MessageParser::new().max_parts(160);
     let Some(mail) = parser.parse(raw) else {
         return Parsed {
@@ -311,7 +311,7 @@ async fn associate(
     Ok((contact, fallback_thread, None))
 }
 
-async fn activity(db: &mut SqliteConnection, message: &str, contact: &str) -> Result<()> {
+pub(super) async fn activity(db: &mut SqliteConnection, message: &str, contact: &str) -> Result<()> {
     let update = sqlx::query("UPDATE activities SET contact_id=?,updated_at=unixepoch() WHERE related_message_id=? AND event_type='email_received'")
         .bind(contact).bind(message).execute(&mut *db).await?;
     if update.rows_affected() == 0 {
@@ -360,6 +360,9 @@ async fn link_contact(
     actor: crate::crm::Actor<'_>,
 ) -> Result<Reply> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let discovery: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM inbox_discoveries WHERE message_id=? AND state='pending')")
+        .bind(id).fetch_one(&mut *tx).await?;
+    if discovery { return Err(Failure::Code("mail_discovery_human_review_required")); }
     if let Some(revision) = expected_handling_revision {
         let current: i64 =
             sqlx::query_scalar("SELECT handling_revision FROM inbox_messages WHERE id=?")
@@ -405,6 +408,14 @@ async fn link_contact(
             return Err(Failure::Code("mail_link_human_review_required"));
         }
     }
+    apply_link(&mut tx, id, contact, actor, true).await?;
+    tx.commit().await?;
+    Ok(Reply::Saved { id: id.to_owned() })
+}
+
+pub(super) async fn apply_link(
+    tx: &mut SqliteConnection, id: &str, contact: &str, actor: crate::crm::Actor<'_>, record_activity: bool,
+) -> Result<()> {
     let updated = sqlx::query(
         "UPDATE inbox_messages SET thread_id=CASE WHEN contact_id IS ? THEN thread_id ELSE 'inbox:' || id END,
          reply_to_sent_id=CASE WHEN contact_id IS ? THEN reply_to_sent_id END,
@@ -415,18 +426,18 @@ async fn link_contact(
     }
     let correspondence: bool = sqlx::query_scalar("SELECT message_role NOT IN ('automatic','delivery_report','unparsed') FROM inbox_messages WHERE id=?")
         .bind(id).fetch_one(&mut *tx).await?;
-    if correspondence {
-        activity(&mut tx, id, contact).await?;
+    if correspondence && record_activity {
+        activity(&mut *tx, id, contact).await?;
     }
     sqlx::query("DELETE FROM inbox_link_suggestions WHERE message_id=?")
         .bind(id)
         .execute(&mut *tx)
         .await?;
     if matches!(actor.source, Source::Manual) {
-        audit(&mut tx, Source::Manual, "inbox_message", id, "link_contact").await?;
+        audit(&mut *tx, Source::Manual, "inbox_message", id, "link_contact").await?;
     } else {
         super::super::audit_as(
-            &mut tx,
+            &mut *tx,
             actor.source,
             actor.id,
             "inbox_message",
@@ -436,8 +447,7 @@ async fn link_contact(
         )
         .await?;
     }
-    tx.commit().await?;
-    Ok(Reply::Saved { id: id.to_owned() })
+    Ok(())
 }
 
 pub(super) async fn review_candidates(pool: &SqlitePool, id: &str) -> Result<Reply> {
@@ -452,6 +462,7 @@ pub(super) async fn review_candidates(pool: &SqlitePool, id: &str) -> Result<Rep
          FROM inbox_messages i JOIN contacts c ON c.id=i.contact_id OR c.id IN (
              SELECT contact_id FROM contact_methods m WHERE m.kind='email' AND m.normalized=lower(i.sender))
              OR c.id IN (SELECT contact_id FROM inbox_link_suggestions WHERE message_id=i.id)
+             OR c.id IN (SELECT suggested_contact_id FROM inbox_discoveries WHERE message_id=i.id)
          WHERE i.id=? AND c.archived_at IS NULL ORDER BY (suggested_by<>'[]') DESC,exact_sender DESC,c.display_name,c.id LIMIT 21",
     ).bind(id).map(|row: SqliteRow| ReviewCandidate {
         id: row.get("id"), name: row.get("display_name"), company: row.get("company_name"),
@@ -483,6 +494,9 @@ pub(in crate::mail) async fn classify(
             return Err(Failure::Code("mail_link_changed"));
         }
         // Classification is for unassociated mail. Correct an existing customer link separately.
+        let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM inbox_discoveries WHERE message_id=? AND state='pending')")
+            .bind(&target.id).fetch_one(&mut *tx).await?;
+        if pending { return Err(Failure::Code("mail_discovery_human_review_required")); }
         if non_customer && contact.is_some() && match_state != "contact" {
             return Err(Failure::Code("mail_already_linked"));
         }
@@ -564,12 +578,12 @@ pub(super) async fn suggest_link(
     Ok(Reply::Saved { id: id.to_owned() })
 }
 
-pub(crate) const NEEDS_REVIEW: &str = "(i.non_customer=0 AND i.message_role='correspondence' AND (i.contact_id IS NULL OR i.match_state='contact') AND (
+pub(crate) const NEEDS_REVIEW: &str = "(EXISTS(SELECT 1 FROM inbox_discoveries d WHERE d.message_id=i.id AND d.state='pending') OR (i.non_customer=0 AND i.message_role='correspondence' AND (i.contact_id IS NULL OR i.match_state='contact') AND (
     EXISTS(SELECT 1 FROM contacts c WHERE c.id=i.contact_id AND c.archived_at IS NULL)
     OR EXISTS(SELECT 1 FROM contact_methods m JOIN contacts c ON c.id=m.contact_id WHERE m.kind='email' AND m.normalized=lower(i.sender) AND c.archived_at IS NULL)
-    OR EXISTS(SELECT 1 FROM inbox_link_suggestions s JOIN contacts c ON c.id=s.contact_id WHERE s.message_id=i.id AND c.archived_at IS NULL)))";
+    OR EXISTS(SELECT 1 FROM inbox_link_suggestions s JOIN contacts c ON c.id=s.contact_id WHERE s.message_id=i.id AND c.archived_at IS NULL) AND NOT EXISTS(SELECT 1 FROM inbox_discoveries d WHERE d.message_id=i.id))))";
 
-const RECEIVE: &str = "SELECT i.id,i.account_id,i.contact_id,c.display_name contact_name,i.thread_id,i.sender,i.subject,i.received_at,i.kind,1 received,i.body_text,i.attachment_names,i.message_role,i.match_state,i.body_complete,i.download_outcome,i.non_customer,i.handling_revision
+pub(super) const RECEIVE: &str = "SELECT i.id,i.account_id,i.contact_id,c.display_name contact_name,i.thread_id,i.sender,i.subject,i.received_at,i.kind,1 received,i.body_text,i.attachment_names,i.message_role,i.match_state,i.body_complete,i.download_outcome,i.non_customer,i.handling_revision
     FROM inbox_messages i LEFT JOIN contacts c ON c.id=i.contact_id";
 
 pub(super) async fn list(
@@ -674,7 +688,7 @@ fn message(r: SqliteRow) -> Message {
     }
 }
 
-fn row(r: SqliteRow) -> InboxRow {
+pub(super) fn row(r: SqliteRow) -> InboxRow {
     InboxRow {
         id: r.get("id"),
         account_id: r.get("account_id"),

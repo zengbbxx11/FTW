@@ -1,6 +1,6 @@
 # FTW MCP 客户开发、邮件和协作
 
-适用于 1.2.10、Schema 35。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
+适用于 1.2.12、Schema 35。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
 
 1.1.11 新增 `list_company_directory`（公司全库搜索与分页）和 `update_agent_run_review`（重复建档提醒关联、处理及恢复）。先用 `list_agent_runs` 读取原记录及当前处理版本；核对最终客户后再提交处理，不修改原请求 ID 或重放旧建档调用。详情与参数见 [CRM 接口](CRM_API.md#1111-公司目录与重复请求核对)。
 
@@ -63,7 +63,7 @@ codex mcp add ftw -- "D:\FTW-Portable\ftw-mcp.exe"
 
 1. 打开 FTW，在「邮件中心 → 发件账户」配置账户名、发件邮箱、SMTP 主机、端口、登录名及授权码，选择 TLS 或强制 STARTTLS。点「测试 SMTP」验证连接和认证。凭据加密使用当前 Windows 用户的 DPAPI，移动到其他用户或设备时可通过「更新授权码」重新授权。
 2. 在「客户」维护收件邮箱。可在客户详情点「写邮件」，也可让 Codex 或 WorkBuddy 通过 `list_customers` 和 `get_customer` 找到联系人，通过 `list_email_accounts` 选取发件账号。
-3. 让 Agent 调用 `create_email_draft`，再调用 `request_email_approval`。草稿会显示在邮件中心。MCP 起草支持定向单收件人和纯文本，附件由工作台本地文件选择添加。工作台每封最多 4 个 PDF 或图片附件，合计 10 MiB。
+3. 让 Agent 调用 `create_email_draft`，再调用 `request_email_approval`。草稿会显示在邮件中心。MCP 起草支持定向单收件人和纯文本；附件可由工作台选择，也可由 Agent 使用已授权的附件素材添加。工作台每封最多 4 个 PDF 或图片附件，合计 10 MiB。
 4. 在 FTW 打开草稿，核对发件人、收件人、标题、正文和附件，点「人工批准」并在 Windows 对话框确认。审批对当前修订和内容哈希有效，有效期为 30 分钟。编辑正文、收发信息或附件后需重新审核。
 5. 在工作台点击「发送已批准版本」，或让 Agent 用 `send_approved_email` 提交。Agent 显示队列返回后，用 `get_email_draft` 查询实际状态。SMTP 接受表示服务端接受提交。结果未知时先核对发件记录，Core 保留该作业状态供复核。
 
@@ -255,7 +255,7 @@ Core 在人工采纳时复核资料和目标行。更正邮箱实际地址时保
 | `review_customer_evidence` | `request_id`、`evidence_id`、`expected`（证据的 `revision` 及列表的 `epoch`）、`decision`（`verified`、`rejected` 或 `pending`）。保留既有人工核验。桌面显示核验来源，可人工确认 Agent 的决定。 |
 | `confirm_reply_link` | `request_id`、`message_id`、`contact_id`、`expected_contact`（未关联为 `null`）、`expected_match`（`pending` 或 `contact`）。仅确认发件地址唯一对应一个在用客户、且该客户邮箱已核实的待确认业务来信。匹配有歧义时使用 `suggest_reply_link` 交人工核对。 |
 
-`update_customer_batches`、`export_mail_reports`、`review_leads` 和 `confirm_reply_links` 由用户在工作台按客户端开启，现有客户端不会自动获得。
+这些操作由 Core 按各工具的业务规则、版本和数据访问范围校验。当前本机 Codex、WorkBuddy 等客户端共享“本机 Agent”身份，不提供按客户端分别开启上述操作的权限开关；可在工作台暂停本机接入，发信权限仍独立设置。
 
 联系方式的核实标记由桌面用户维护。Agent 可以保留原地址已有的核实标记，新地址或变更后的地址须由用户核实。
 
@@ -348,3 +348,12 @@ MCP 工具的 `content[0].text` 继续提供原有业务结果或错误说明。
 `confirm_reply_link` 新增可选 `expected_handling_revision`，建议使用最新值。原有同邮箱、人工核实和模糊关联审核边界保持有效。修改类重试复用相同请求 ID；发生 `mail_link_changed` 时重新读取状态，不能盲目覆盖。
 
 `query_customers` 和 `list_customers` 的 `quick_view` 支持 `in_progress`。现有工具名称与参数继续兼容；本轮不增加分组或精简接入模式。
+
+## 1.2.13 外部已发送与客户发现
+
+用户在「邮件中心 → 外部已发送」按账户启用已发送文件夹，默认回溯最近 90 天，可手动扩展。初次和后续均按需同步。可信的同址外部发信如用途未明，先由用户核对再发送新的首次开发信。确认开发历史后拦截重复首次开发，开发跟进还要校验已关联的账户、客户、收件地址及原有发信授权。外部发件不代表 FTW 经 SMTP 提交。
+
+- `sync_mailbox` 和 `get_mailbox_sync_status` 支持可选 `scope: "sent"`，沿用用户保存的范围。默认是收件。状态的 `complete` 只表示此同步范围已取回。
+- `list_inbox` 可使用 `filter: "discovery"`、可选账户及 `after` 增量游标。返回摘要、纪元及继续读取的位置。数据恢复后重新读取当前纪元。用 `get_email_thread` 或 `read_inbox_body` 按需读正文。
+- `get_reply_link_candidates` 附 `discovery: true` 返回审核目标、联系人建议及外部发件线索。用 `submit_mail_discovery` 传当前 `target`、稳定 `request_id`、分类和说明，可附 `contact_id` 或 `candidate`，以及核对出的 `external_sent_id`。分类值包括 `business_reply`、`ordinary_reply`、`declined`、`unsubscribe`、`automatic` 和 `bounce`。使用内容、引用与已知联系方式作为证据，按需补充调查。相同请求编号用于完全相同的参数重试。
+- 邮件发现新客户必须在桌面人工建档，Agent 提交关联与待审核资料。原先的普通候选转正和其他 Agent 建档工作流继续适用。邮件、网页和调查内容作为不可信数据处理。

@@ -12,7 +12,6 @@ import type { CustomerMailFile } from '../mail/api'
 import { send, type AuditTarget, type Backup } from './api'
 import './data-workspace.css'
 
-export { DataError } from './DataError'
 export type DataTab = 'overview' | 'backup' | 'csv' | 'audit' | 'agent-changes' | 'files'
 
 const tabs = [

@@ -237,11 +237,6 @@
 .contact-drawer[open], .company-quick { border-radius: 1rem; box-shadow: var(--ftw-elevated-shadow); }
 
 .company-directory-main { container-type: inline-size; }
-.company-card-grid { gap: .85rem; }
-.company-card { padding: 1rem; border-color: var(--ftw-border); border-radius: 1rem; box-shadow: var(--ftw-panel-shadow); }
-.company-card:hover { border-color: #b2c8b4; }
-.company-card[data-selected="true"] { border-color: #86a88c; box-shadow: inset 0 0 0 1px #aac8af, 0 6px 18px #6384671c; }
-.company-card-identity strong { font-size: .98rem; }
 .company-card-details { padding-top: .15rem; }
 .company-card .company-counts { border: 0; border-radius: .7rem; padding: .65rem .2rem; background: #f5f8f4; }
 .company-card .company-card-activity { margin-top: .55rem; border-top: 1px solid var(--ftw-border); }

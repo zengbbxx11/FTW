@@ -6,7 +6,7 @@ import { ArrowDown, ArrowRight, ArrowUp, Bot, Check, ClipboardCheck, Clock, File
 import { activityTypes, dateLabel, sourceLabel } from '../crm/api'
 import { Empty } from '../crm/components'
 import { IconButton } from '../ui/WorkbenchUI'
-import { DataError } from './DataTools'
+import { DataError } from './DataError'
 import { send, type DashboardData } from './api'
 
 export type DashboardLink = 'customers' | 'sent' | 'waiting' | 'replied' | 'mail' | 'activities' | 'agent' | 'analytics' | 'new' | 'csv' | 'review' | 'approvals' | 'sync'

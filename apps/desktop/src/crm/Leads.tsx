@@ -135,7 +135,7 @@ export function LeadEditor({ record, saved, cancel }: { record?: Lead; saved: (i
   </form>
 }
 
-export function LeadDetail({ id, back, openContact, openEvidence }: { id: string; back: () => void; openContact: (id: string) => void; openEvidence?: () => void }) {
+export function LeadDetail({ id, back, openContact, openEvidence, openDiscovery }: { id: string; back: () => void; openContact: (id: string) => void; openEvidence?: () => void; openDiscovery?: (id: string) => void }) {
   const [editing, setEditing] = useState(false)
   const [duplicate, setDuplicate] = useState<{ matches: Duplicate[]; expected: LeadVersion }>()
   const cache = useQueryClient()
@@ -173,7 +173,7 @@ export function LeadDetail({ id, back, openContact, openEvidence }: { id: string
       <button className="text-button back-link" onClick={back}><ArrowLeft aria-hidden="true" />返回候选列表</button>
       <h1>客户尽调与证据</h1><p>核对来源和调查备注，再决定是否转入正式客户。</p></div>
       <div className="row-actions">
-        {record.review_status !== 'promoted' && <button className="button" disabled={pending} onClick={() => setEditing(true)}><Pencil aria-hidden="true" />编辑候选</button>}
+        {!record.discovery_message_id && record.review_status !== 'promoted' && <button className="button" disabled={pending} onClick={() => setEditing(true)}><Pencil aria-hidden="true" />编辑候选</button>}
       </div>
     </header>}
     {review.isError && <Problem error={review.error} />}
@@ -201,13 +201,16 @@ export function LeadDetail({ id, back, openContact, openEvidence }: { id: string
           </Duplicates>
           {!duplicates.length && !confirmedMatches && record.review_status === 'pending' && <p className="lead-match-clear"><CircleCheck aria-hidden="true" />当前查重规则未发现匹配。</p>}
           <div className="row-actions">
-            {record.review_status === 'pending' && <>
+            {!record.discovery_message_id && record.review_status === 'pending' && <>
               <ConfirmButton key={`review:${versionKey}`} label="拒绝这条候选客户？记录仍会保留。" disabled={pending} onConfirm={() => review.mutate({ rejected: true, expected })}>拒绝</ConfirmButton>
               <ConfirmButton key={`promote:${versionKey}`} primary label="转为正式客户？调查备注和置信度留在候选记录中。" disabled={pending} onConfirm={() => promote.mutate({ allow: false, expected })}>
                 <UserRoundPlus aria-hidden="true" />转为正式客户
               </ConfirmButton>
             </>}
-            {record.review_status === 'rejected' && <button className="button" disabled={pending} onClick={() => review.mutate({ rejected: false, expected })}>重新审核</button>}
+            {!record.discovery_message_id && record.review_status === 'rejected' && <button className="button" disabled={pending} onClick={() => review.mutate({ rejected: false, expected })}>重新审核</button>}
+            {record.discovery_message_id && <><p className="muted">此候选通过邮件发现，请到原来信人工核对。</p>
+              {openDiscovery ? <button className="button primary" onClick={() => openDiscovery(record.discovery_message_id!)}>打开邮件审核</button>
+                : openEvidence && <button className="button" onClick={openEvidence}>打开候选详情</button>}</>}
             {record.promoted_contact_id && <button className="button primary" onClick={() => openContact(record.promoted_contact_id!)}>打开正式客户</button>}
           </div>
         </section>

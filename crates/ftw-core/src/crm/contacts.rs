@@ -33,7 +33,7 @@ fn worklist_filter() -> String {
             OR EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample' AND o.archived_at IS NULL AND o.status<>'not_sent')
             OR (NOT EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample')
                 AND {} IN ('planned','in_progress','in_transit','evaluating','passed','complete','failed'))
-            OR outreach.last_reply_at IS NOT NULL
+            OR outreach.worklist_reply_at IS NOT NULL
         )))",
         priority_filter(),
         state_sql("sample_status")
@@ -580,6 +580,15 @@ pub async fn save(
                 return Err(Error::Invalid("contact_method_verification_required"));
             }
         }
+    }
+    if inserting && matches!(actor.source, ftw_ipc::crm::Source::Agent) {
+        let emails = input.methods.iter().zip(&normalized)
+            .filter(|(method, _)| method.kind == "email").map(|(_, email)| email).collect::<Vec<_>>();
+        let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM inbox_discoveries d
+            JOIN inbox_messages i ON i.id=d.message_id WHERE d.state='pending' AND d.proposal_json IS NOT NULL
+            AND lower(i.sender) IN (SELECT value FROM json_each(?)))")
+            .bind(serde_json::json!(emails).to_string()).fetch_one(&mut *connection).await?;
+        if pending { return Err(Error::Invalid("mail_discovery_human_review_required")); }
     }
     if !allow_duplicate {
         let emails: Vec<_> = input

@@ -3,11 +3,11 @@ pub(crate) mod changes;
 mod company;
 pub(crate) mod contacts;
 mod detail_changes;
-mod duplicates;
+pub(crate) mod duplicates;
 mod evidence;
 pub(crate) mod fields;
 pub(crate) mod history;
-mod leads;
+pub(crate) mod leads;
 mod merge;
 mod orders;
 pub(crate) mod quality;
@@ -15,7 +15,7 @@ mod query;
 pub(crate) mod relationship;
 mod samples;
 mod timeline;
-mod validation;
+pub(crate) mod validation;
 pub(crate) mod views;
 
 use ftw_ipc::{
@@ -263,20 +263,8 @@ async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Resul
             company,
             confirmed_relationship,
         } => {
-            if confirmed_relationship && !matches!(actor.source, Source::Manual) {
-                return Err(Error::ReadOnly);
-            }
             let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-            let result = contacts::save(&mut tx, None, *input, allow_duplicate, actor).await?;
-            if let Reply::Saved { id } = &result {
-                fields::apply(&mut tx, actor, id, 1, entries).await?;
-                if confirmed_relationship {
-                    relationship::write(&mut tx, actor, id, true).await?;
-                }
-                if company.is_some() {
-                    company::set_membership(&mut tx, actor, id, company, String::new()).await?;
-                }
-            }
+            let result = create_contact(&mut tx, *input, allow_duplicate, entries, company, confirmed_relationship, actor).await?;
             tx.commit().await?;
             Ok(result)
         }
@@ -497,4 +485,25 @@ mod tests {
         );
         pool.close().await;
     }
+}
+
+pub(crate) async fn create_contact(
+    tx: &mut SqliteConnection,
+    input: ftw_ipc::crm::ContactInput,
+    allow_duplicate: bool,
+    entries: Vec<ftw_ipc::fields::Entry>,
+    company: Option<ftw_ipc::views::CellTarget>,
+    confirmed_relationship: bool,
+    actor: Actor<'_>,
+) -> Result<Reply> {
+    if confirmed_relationship && !matches!(actor.source, Source::Manual) {
+        return Err(Error::ReadOnly);
+    }
+    let result = contacts::save(tx, None, input, allow_duplicate, actor).await?;
+    if let Reply::Saved { id } = &result {
+        fields::apply(tx, actor, id, 1, entries).await?;
+        if confirmed_relationship { relationship::write(tx, actor, id, true).await?; }
+        if company.is_some() { company::set_membership(tx, actor, id, company, String::new()).await?; }
+    }
+    Ok(result)
 }

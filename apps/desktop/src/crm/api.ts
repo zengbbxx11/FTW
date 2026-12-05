@@ -62,7 +62,7 @@ export type ContactInput = {
 }
 
 export const outreachLabels = {
-  not_started: '—', history_unclassified: '历史用途待确认', reply_link_pending: '有来信 · 待核对', pending: '待发送', sent_no_reply_seen: '已发 · 暂未发现回复',
+  not_started: '—', history_unclassified: '历史用途待确认', discovery_replied: '已确认来信', external_sent: '外部已发 · 回复待核对', reply_link_pending: '有来信 · 待核对', pending: '待发送', sent_no_reply_seen: '已发 · 暂未发现回复',
   sent_reply_pending_sync: 'SMTP 已接受 · 回复待同步', replied: '已回复', failed: '发送失败',
   delivery_unknown: '提交结果未知', bounced: '已退信', do_not_contact: '拒发名单',
 } as const
@@ -156,6 +156,7 @@ export type Lead = {
   input: LeadInput
   review_status: LeadStatus
   promoted_contact_id: string | null
+  discovery_message_id?: string
   source: string
   created_at: number
 }

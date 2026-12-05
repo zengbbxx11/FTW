@@ -4,7 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Clock, Database, Download, Mail, Send, TriangleAlert } from 'lucide-react'
 import { dateLabel } from '../crm/api'
 import { Empty } from '../crm/components'
-import { DataError } from './DataTools'
+import { DataError } from './DataError'
 import { OpsStat } from './OpsUI'
 import { send, type MailAnalytics as Report } from './api'
 

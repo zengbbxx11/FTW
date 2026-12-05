@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Inbox, TriangleAlert } from 'lucide-react'
 import type { Versions } from '../data/changeKeys'
-import { inboxCall } from './Inbox'
+import { inboxCall } from './inboxApi'
 import { useSyncFrequency } from './syncSettings'
 
 const pause = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms))
@@ -28,7 +28,6 @@ function useReplyBaseline() {
 export function AutoSync() {
   const [frequency] = useSyncFrequency()
   const [problem, setProblem] = useState(false)
-  const cache = useQueryClient()
   const { baseline } = useReplyBaseline()
   useEffect(() => {
     if (!frequency) { setProblem(false); return }
@@ -62,7 +61,6 @@ export function AutoSync() {
             if (code.includes('imap_busy') || code.includes('imap_recent_sync')) pending = true
             else failed = true
           }
-          await Promise.all(['imap-accounts', 'inbox', 'contacts', 'contact', 'dashboard'].map(key => cache.invalidateQueries({ queryKey: [key] })))
         }
       } catch { failed = true }
       if (!stopped) {
@@ -72,7 +70,7 @@ export function AutoSync() {
     }
     timer = window.setTimeout(() => void run(), 1000)
     return () => { stopped = true; window.clearTimeout(timer) }
-  }, [baseline.isSuccess, cache, frequency])
+  }, [baseline.isSuccess, frequency])
   return problem ? <p className="alert warning" role="status"><TriangleAlert aria-hidden="true" />自动收件未完成，请到邮件中心检查收件状态。</p> : null
 }
 

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, FileText, History, Mail, Search, UserRound } from 'lucide-react'
 import { dateLabel, outreachLabels, request, stages } from '../crm/api'
 import { Empty, Pagination } from '../crm/components'
-import { DataError } from './DataTools'
+import { DataError } from './DataError'
 import { send, type SearchCategory, type SearchHit, type SearchTarget } from './api'
 
 const categories = { all: '全部结果', customer: '客户', mail: '邮件', activity: '跟进记录', file: '文件' } as const

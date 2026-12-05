@@ -113,10 +113,7 @@ async fn list(pool: &SqlitePool, contact: &str, include_archived: bool) -> Resul
     }
     let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM crm_orders WHERE contact_id=? AND (? OR archived_at IS NULL) ORDER BY updated_at DESC,id")
         .bind(contact).bind(include_archived).fetch_all(&mut *db).await?;
-    let mut orders = Vec::with_capacity(ids.len());
-    for id in ids {
-        orders.push(load(&mut db, &id).await?);
-    }
+    let orders = load_many(&mut db, &ids).await?;
     let unassigned_sample_activities = sqlx::query_scalar("SELECT count(*) FROM activities a WHERE a.contact_id=? AND a.event_type='sample' AND NOT EXISTS(SELECT 1 FROM crm_order_activities l WHERE l.activity_id=a.id)")
         .bind(contact).fetch_one(&mut *db).await?;
     Ok(Reply::List {
@@ -126,18 +123,54 @@ async fn list(pool: &SqlitePool, contact: &str, include_archived: bool) -> Resul
 }
 
 async fn load(db: &mut SqliteConnection, id: &str) -> Result<Order> {
-    let r = sqlx::query("SELECT * FROM crm_orders WHERE id=?")
-        .bind(id)
-        .fetch_optional(&mut *db)
-        .await?
-        .ok_or(Error::NotFound)?;
-    let revision: i64 = r.get("revision");
-    let epoch: String = sqlx::query_scalar("SELECT epoch FROM app_change_epoch WHERE singleton=1")
-        .fetch_one(&mut *db)
-        .await?;
-    let items = sqlx::query("SELECT id,model,quantity,unit_price FROM crm_order_items WHERE order_id=? ORDER BY position,id")
-        .bind(id).map(|r: sqlx::sqlite::SqliteRow| Item { id: Some(r.get("id")), model: r.get("model"), quantity: r.get("quantity"), unit_price: r.get("unit_price") })
-        .fetch_all(&mut *db).await?;
+    load_many(db, &[id.to_owned()]).await?.pop().ok_or(Error::NotFound)
+}
+
+async fn load_many(db: &mut SqliteConnection, ids: &[String]) -> Result<Vec<Order>> {
+    if ids.is_empty() { return Ok(Vec::new()); }
+    let selected = serde_json::json!(ids).to_string();
+    let epoch: String = sqlx::query_scalar("SELECT epoch FROM app_change_epoch WHERE singleton=1").fetch_one(&mut *db).await?;
+    let records = sqlx::query("SELECT o.* FROM json_each(?) ids JOIN crm_orders o ON o.id=ids.value ORDER BY ids.key")
+        .bind(&selected).fetch_all(&mut *db).await?;
+    let mut items_by_order = BTreeMap::<String, Vec<Item>>::new();
+    let rows = sqlx::query("SELECT * FROM crm_order_items WHERE order_id IN (SELECT value FROM json_each(?)) ORDER BY order_id,position,id")
+        .bind(&selected).fetch_all(&mut *db).await?;
+    for row in rows {
+        items_by_order.entry(row.get("order_id")).or_default().push(Item {
+            id: Some(row.get("id")), model: row.get("model"), quantity: row.get("quantity"), unit_price: row.get("unit_price"),
+        });
+    }
+    let mut batches_by_order = BTreeMap::<String, Vec<_>>::new();
+    let rows = sqlx::query("SELECT * FROM crm_order_batches WHERE order_id IN (SELECT value FROM json_each(?)) ORDER BY order_id,created_at DESC,id")
+        .bind(&selected).fetch_all(&mut *db).await?;
+    for row in rows { batches_by_order.entry(row.get("order_id")).or_default().push(row); }
+    let mut allocations_by_batch = BTreeMap::<String, Vec<BatchItem>>::new();
+    let rows = sqlx::query("SELECT i.* FROM crm_order_batches b JOIN crm_order_batch_items i ON i.batch_id=b.id
+        WHERE b.order_id IN (SELECT value FROM json_each(?)) ORDER BY i.batch_id,i.item_id")
+        .bind(&selected).fetch_all(&mut *db).await?;
+    for row in rows {
+        allocations_by_batch.entry(row.get("batch_id")).or_default().push(BatchItem { item_id:row.get("item_id"), quantity:row.get("quantity") });
+    }
+    let mut activity_ids_by_order = BTreeMap::<String, Vec<String>>::new();
+    let mut documents_by_order = BTreeMap::<String, Vec<String>>::new();
+    let rows = sqlx::query("SELECT order_id,activity_id id,1 is_activity FROM crm_order_activities WHERE order_id IN (SELECT value FROM json_each(?1))
+        UNION ALL SELECT order_id,document_id,0 FROM crm_order_documents WHERE order_id IN (SELECT value FROM json_each(?1)) ORDER BY order_id,id")
+        .bind(&selected).fetch_all(&mut *db).await?;
+    for row in rows {
+        let links = if row.get::<bool,_>("is_activity") { &mut activity_ids_by_order } else { &mut documents_by_order };
+        links.entry(row.get("order_id")).or_default().push(row.get("id"));
+    }
+    let rows = sqlx::query("SELECT order_id,occurred_at,summary FROM (
+        SELECT l.order_id,a.occurred_at,a.summary,row_number() OVER(PARTITION BY l.order_id ORDER BY a.occurred_at DESC,a.id DESC) rank
+        FROM crm_order_activities l JOIN activities a ON a.id=l.activity_id WHERE l.order_id IN (SELECT value FROM json_each(?))
+    ) WHERE rank=1").bind(&selected).fetch_all(&mut *db).await?;
+    let mut latest_by_order: HashMap<String,(i64,String)> = rows.into_iter()
+        .map(|r|(r.get("order_id"),(r.get("occurred_at"),r.get("summary")))).collect();
+    let mut orders = Vec::with_capacity(records.len());
+    for r in records {
+        let id: String = r.get("id");
+        let revision = r.get("revision");
+        let items = items_by_order.remove(&id).unwrap_or_default();
     let calculated_total = total(&items)?;
     let legacy_import: bool = r.get("legacy_import");
     let stored_notes: String = r.get("notes");
@@ -156,7 +189,7 @@ async fn load(db: &mut SqliteConnection, id: &str) -> Result<Order> {
         stored_notes
     };
     let input = OrderInput {
-        id: Some(id.into()),
+        id: Some(id.clone()),
         expected_revision: Some(revision),
         expected_epoch: Some(epoch.clone()),
         contact_id: r.get("contact_id"),
@@ -178,28 +211,16 @@ async fn load(db: &mut SqliteConnection, id: &str) -> Result<Order> {
         .total_override
         .clone()
         .or_else(|| calculated_total.clone());
-    let batch_rows =
-        sqlx::query("SELECT * FROM crm_order_batches WHERE order_id=? ORDER BY created_at DESC,id")
-            .bind(id)
-            .fetch_all(&mut *db)
-            .await?;
-    let mut batches = Vec::with_capacity(batch_rows.len());
-    for b in batch_rows {
-        let batch_id: String = b.get("id");
-        let allocations = sqlx::query(
-            "SELECT item_id,quantity FROM crm_order_batch_items WHERE batch_id=? ORDER BY item_id",
-        )
-        .bind(&batch_id)
-        .map(|r: sqlx::sqlite::SqliteRow| BatchItem {
-            item_id: r.get("item_id"),
-            quantity: r.get("quantity"),
-        })
-        .fetch_all(&mut *db)
-        .await?;
+
+        let batch_rows = batches_by_order.remove(&id).unwrap_or_default();
+        let mut batches = Vec::with_capacity(batch_rows.len());
+        for b in batch_rows {
+            let batch_id: String = b.get("id");
+            let allocations = allocations_by_batch.remove(&batch_id).unwrap_or_default();
         batches.push(Batch {
             input: BatchInput {
                 id: Some(batch_id),
-                order_id: id.into(),
+                order_id: id.clone(),
                 expected_order_revision: revision,
                 expected_epoch: epoch.clone(),
                 reference: b.get("reference"),
@@ -223,26 +244,16 @@ async fn load(db: &mut SqliteConnection, id: &str) -> Result<Order> {
             updated_at: b.get("updated_at"),
         });
     }
-    let activity_ids = sqlx::query_scalar(
-        "SELECT activity_id FROM crm_order_activities WHERE order_id=? ORDER BY activity_id",
-    )
-    .bind(id)
-    .fetch_all(&mut *db)
-    .await?;
-    let document_ids = sqlx::query_scalar(
-        "SELECT document_id FROM crm_order_documents WHERE order_id=? ORDER BY document_id",
-    )
-    .bind(id)
-    .fetch_all(&mut *db)
-    .await?;
-    let latest: Option<(i64, String)> = sqlx::query_as("SELECT a.occurred_at,a.summary FROM crm_order_activities l JOIN activities a ON a.id=l.activity_id WHERE l.order_id=? ORDER BY a.occurred_at DESC,a.id DESC LIMIT 1")
-        .bind(id).fetch_optional(&mut *db).await?;
+
+        let activity_ids = activity_ids_by_order.remove(&id).unwrap_or_default();
+        let document_ids = documents_by_order.remove(&id).unwrap_or_default();
+        let latest = latest_by_order.remove(&id);
     let (latest_activity_at, latest_activity_summary) =
         latest.map_or((None, None), |(at, summary)| (Some(at), Some(summary)));
-    Ok(Order {
+    orders.push(Order {
         input,
         revision,
-        epoch,
+        epoch: epoch.clone(),
         archived_at: r.get("archived_at"),
         created_at: r.get("created_at"),
         updated_at: r.get("updated_at"),
@@ -255,6 +266,8 @@ async fn load(db: &mut SqliteConnection, id: &str) -> Result<Order> {
         document_ids,
         legacy_import,
     })
+    }
+    Ok(orders)
 }
 
 async fn check(

@@ -148,6 +148,9 @@ pub async fn merge(
         "UPDATE crm_orders SET contact_id=?,revision=revision+1,updated_at=unixepoch() WHERE contact_id=?",
         "UPDATE lead_evidence SET contact_id=? WHERE contact_id=?",
         "UPDATE inbox_messages SET contact_id=? WHERE contact_id=?",
+        "UPDATE inbox_discoveries SET contact_id=?,revision=revision+1 WHERE contact_id=?",
+        "UPDATE inbox_discoveries SET suggested_contact_id=?,revision=revision+1 WHERE suggested_contact_id=?",
+        "UPDATE external_sent_recipients SET contact_id=?,revision=revision+1 WHERE contact_id=?",
         "UPDATE email_messages SET contact_id=? WHERE contact_id=?",
         "UPDATE contacts SET merged_into=?,record_revision=record_revision+1 WHERE merged_into=?",
     ] {

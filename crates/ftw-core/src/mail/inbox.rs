@@ -2,7 +2,12 @@ pub(super) mod store;
 pub(crate) use store::NEEDS_REVIEW;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod discovery_tests;
 mod transport;
+mod discovery;
+mod sent;
+pub(super) use sent::external_history;
 
 use super::{audit, check_text, hostname, new_id, protect_password, Failure, MailService, Result};
 use ftw_ipc::{
@@ -26,6 +31,18 @@ struct Settings {
 impl MailService {
     pub async fn inbox(&self, command: Command) -> Response {
         let result = match command {
+            Command::ListSentFolders { account_id } => self.sent_folders(&account_id).await,
+            Command::ConfigureSent { account_id, folder, history_days } => self.configure_sent(&account_id, &folder, history_days).await,
+            Command::SyncSent { account_id } => self.start_sent_sync(account_id).await,
+            Command::SentStatus { account_id } => self.sent_status(account_id.as_deref()).await,
+            Command::ListExternalSent { account_id, offset } => sent::list(&self.pool, &account_id, offset).await,
+            Command::ExternalSentDetail { id } => sent::detail(&self.pool, &id).await,
+            Command::DownloadExternalSent { id } => self.download_external_sent(&id).await,
+            Command::ReadExternalSentBody { id, offset } => self.external_sent_body(&id,offset).await,
+            Command::ExportExternalSent { id, destination } => self.export_external_sent(&id,&destination).await,
+            Command::SetExternalPurpose { target, purpose, contact_id } => sent::set_purpose(&self.pool,target,purpose,contact_id).await,
+            Command::DiscoveryDetail { id } => discovery::detail(&self.pool,&id).await,
+            Command::ResolveDiscovery { target, resolution } => Box::pin(discovery::resolve(&self.pool,target,resolution)).await,
             Command::DownloadFull { id } => self.download_full(id).await,
             Command::ReadBody { id, offset } => self.read_inbox_body(&id, offset).await,
             Command::SaveAttachment {
@@ -55,10 +72,11 @@ impl MailService {
                 keyword,
                 filter,
             } => {
-                store::list(
-                    &self.pool, account_id, contact_id, unmatched, offset, keyword, filter,
-                )
-                .await
+                if matches!(filter, inbox::InboxFilter::Discovery) {
+                    discovery::queue(&self.pool, account_id.as_deref(),offset,None).await
+                } else {
+                    store::list(&self.pool, account_id, contact_id, unmatched, offset, keyword, filter).await
+                }
             }
             Command::ReviewCandidates { id } => store::review_candidates(&self.pool, &id).await,
             Command::Classify {
@@ -98,8 +116,16 @@ impl MailService {
         response(result)
     }
 
-    pub async fn agent_inbox(&self, command: AgentCommand) -> Response {
+    async fn agent_inbox(&self, command: AgentCommand, actor: &str) -> Response {
         let result = match command {
+            AgentCommand::DiscoveryDetail { id } => discovery::detail(&self.pool,&id).await,
+            AgentCommand::DiscoveryQueue { account_id, offset, after } => discovery::queue(&self.pool,account_id.as_deref(),offset,after).await,
+            AgentCommand::SubmitDiscovery { input } => {
+                let identity = crate::crm::Actor { source: Source::Agent, id: actor, agent_run_id: None };
+                Box::pin(discovery::submit(&self.pool,*input,identity)).await
+            }
+            AgentCommand::SyncSent { account_id } => self.start_sent_sync(account_id).await,
+            AgentCommand::SentStatus { account_id } => self.sent_status(account_id.as_deref()).await,
             AgentCommand::SyncStatus { account_id } => {
                 self.sync_status(account_id.as_deref()).await
             }
@@ -113,10 +139,11 @@ impl MailService {
                 keyword,
                 filter,
             } => {
-                store::list(
-                    &self.pool, account_id, contact_id, false, offset, keyword, filter,
-                )
-                .await
+                if matches!(filter, inbox::InboxFilter::Discovery) {
+                    discovery::queue(&self.pool, account_id.as_deref(),offset,None).await
+                } else {
+                    store::list(&self.pool, account_id, contact_id, false, offset, keyword, filter).await
+                }
             }
             AgentCommand::Thread { id, offset } => store::thread(&self.pool, &id, offset).await,
         };
@@ -124,20 +151,17 @@ impl MailService {
     }
 
     pub async fn inbox_session(&self, token: &str, command: AgentCommand) -> Response {
-        if let Err(error) = self.session_actor(token).await {
-            return response(Err(error));
+        match self.session_actor(token).await {
+            Ok(actor) => self.agent_inbox(command, &actor).await,
+            Err(error) => response(Err(error)),
         }
-        self.agent_inbox(command).await
     }
 
     pub async fn local_agent_inbox(&self, command: AgentCommand) -> Response {
-        if let Err(error) = self
-            .identity_actor(super::policy::AgentIdentity::Local)
-            .await
-        {
-            return response(Err(error));
+        match self.identity_actor(super::policy::AgentIdentity::Local).await {
+            Ok(actor) => self.agent_inbox(command, &actor).await,
+            Err(error) => response(Err(error)),
         }
-        self.agent_inbox(command).await
     }
 
     async fn configure_imap(
@@ -186,6 +210,10 @@ impl MailService {
                 .bind(&id)
                 .execute(&mut *tx)
                 .await?;
+            sqlx::query("DELETE FROM imap_sent_settings WHERE account_id=?")
+                .bind(&id).execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM external_sent_locations WHERE sent_id IN (SELECT id FROM external_sent_messages WHERE account_id=?)")
+                .bind(&id).execute(&mut *tx).await?;
             sqlx::query("DELETE FROM inbox_locations WHERE account_id=?")
                 .bind(&id)
                 .execute(&mut *tx)

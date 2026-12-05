@@ -3,49 +3,56 @@ use ftw_ipc::data::{CompanyDirectoryFacets, CompanyDirectoryFilters, CompanyDire
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
 // Profiles without contacts and legacy name/region groups remain separate.
-const GROUPS: &str = "WITH members AS (
+const GROUPS: &str = "WITH members AS MATERIALIZED (
  SELECT c.id,coalesce(p.name,c.company_name) name,c.country_region,m.company_id,
-   dates.effective_last,o.outreach_count,
    CASE WHEN m.company_id IS NOT NULL THEN 'p:'||m.company_id
      WHEN trim(c.country_region)='' THEN 'c:'||c.id
      ELSE 'g:'||lower(c.company_name)||char(31)||lower(c.country_region) END group_key
- FROM contacts c JOIN crm_contact_dates dates ON dates.id=c.id
- JOIN mail_contact_outreach o ON o.contact_id=c.id
- LEFT JOIN crm_company_memberships m ON m.contact_id=c.id
+ FROM contacts c LEFT JOIN crm_company_memberships m ON m.contact_id=c.id
  LEFT JOIN crm_company_profiles p ON p.id=m.company_id
  WHERE c.archived_at IS NULL AND c.merged_into IS NULL AND coalesce(p.name,c.company_name)<>''
 ), grouped AS (
  SELECT min(id) anchor_id,company_id profile_id,name,coalesce(group_concat(DISTINCT nullif(country_region,'')),'') regions,
-   count(*) contacts,count(*) FILTER(WHERE outreach_count>0) contacted,max(effective_last) last_contact_at,group_key
- FROM members GROUP BY group_key
+   count(*) contacts,group_key FROM members GROUP BY group_key
  UNION ALL
- SELECT '',p.id,p.name,'',0,0,NULL,'p:'||p.id FROM crm_company_profiles p
+ SELECT '',p.id,p.name,'',0,'p:'||p.id FROM crm_company_profiles p
  WHERE NOT EXISTS(SELECT 1 FROM members m WHERE m.company_id=p.id)
 ), company_data AS (
  SELECT g.*,coalesce(p.website,'') website,coalesce(p.aliases_json,'[]') aliases_json,
    coalesce(p.details_json,'{}') details_json
  FROM grouped g LEFT JOIN crm_company_profiles p ON p.id=g.profile_id
-), enriched AS (
+), order_counts AS (
+ SELECT m.group_key,
+   count(*) FILTER(WHERE o.kind='sample') sample_orders,
+   count(*) FILTER(WHERE o.kind='sample' AND (o.status IN ('planned','in_progress','in_transit','evaluating') OR EXISTS
+      (SELECT 1 FROM crm_order_batches b WHERE b.order_id=o.id AND b.status IN ('planned','in_transit')))) sample_active,
+   count(*) FILTER(WHERE o.kind='bulk') bulk_orders,
+   count(*) FILTER(WHERE o.kind='bulk' AND o.status IN ('inquiry','discussing','confirmed','production','quality','shipping')) bulk_active
+ FROM members m JOIN crm_orders o ON o.contact_id=m.id AND o.archived_at IS NULL GROUP BY m.group_key
+), base AS (
  SELECT c.*,coalesce(json_extract(details_json,'$.favorite'),0) favorite,
-   (SELECT count(*) FROM crm_orders o JOIN members m ON m.id=o.contact_id
-     WHERE m.group_key=c.group_key AND o.archived_at IS NULL AND o.kind='sample') sample_orders,
-   (SELECT count(*) FROM crm_orders o JOIN members m ON m.id=o.contact_id
-     WHERE m.group_key=c.group_key AND o.archived_at IS NULL AND o.kind='sample'
-       AND (o.status IN ('planned','in_progress','in_transit','evaluating') OR EXISTS
-         (SELECT 1 FROM crm_order_batches b WHERE b.order_id=o.id AND b.status IN ('planned','in_transit')))) sample_active,
-   (SELECT count(*) FROM crm_orders o JOIN members m ON m.id=o.contact_id
-     WHERE m.group_key=c.group_key AND o.archived_at IS NULL AND o.kind='bulk') bulk_orders,
-   (SELECT count(*) FROM crm_orders o JOIN members m ON m.id=o.contact_id
-     WHERE m.group_key=c.group_key AND o.archived_at IS NULL AND o.kind='bulk'
-       AND o.status IN ('inquiry','discussing','confirmed','production','quality','shipping')) bulk_active,
-   (SELECT substr(a.summary,1,180) FROM activities a JOIN members m ON m.id=a.contact_id
-     WHERE m.group_key=c.group_key ORDER BY a.occurred_at DESC,a.id DESC LIMIT 1) recent_activity,
-   (SELECT a.occurred_at FROM activities a JOIN members m ON m.id=a.contact_id
-     WHERE m.group_key=c.group_key ORDER BY a.occurred_at DESC,a.id DESC LIMIT 1) recent_activity_at
- FROM company_data c
+    coalesce(o.sample_orders,0) sample_orders,coalesce(o.sample_active,0) sample_active,
+    coalesce(o.bulk_orders,0) bulk_orders,coalesce(o.bulk_active,0) bulk_active
+ FROM company_data c LEFT JOIN order_counts o ON o.group_key=c.group_key
 ), matched AS (
- SELECT * FROM enriched WHERE ?1='' OR instr(lower(name||' '||regions||' '||website||' '||details_json),lower(?1))>0
-   OR EXISTS(SELECT 1 FROM json_each(aliases_json) WHERE instr(lower(value),lower(?1))>0)
+ SELECT * FROM base WHERE ?1='' OR instr(lower(name||' '||regions||' '||website||' '||details_json),lower(?1))>0
+    OR EXISTS(SELECT 1 FROM json_each(aliases_json) WHERE instr(lower(value),lower(?1))>0)
+)";
+
+const PAGE_DETAILS: &str = ", selected_members AS MATERIALIZED (
+ SELECT m.id,m.group_key FROM members m JOIN selected s ON s.group_key=m.group_key
+), contact_stats AS (
+ SELECT m.group_key,count(*) FILTER(WHERE o.outreach_count>0) contacted,max(d.effective_last) last_contact_at
+ FROM selected_members m JOIN crm_contact_dates d ON d.id=m.id
+ JOIN mail_contact_outreach o ON o.contact_id=m.id GROUP BY m.group_key
+), recent AS (
+ SELECT m.group_key,substr(a.summary,1,180) recent_activity,a.occurred_at recent_activity_at,
+   row_number() OVER(PARTITION BY m.group_key ORDER BY a.occurred_at DESC,a.id DESC) position
+ FROM selected_members m JOIN activities a ON a.contact_id=m.id
+), enriched AS (
+ SELECT c.*,coalesce(stats.contacted,0) contacted,stats.last_contact_at,a.recent_activity,a.recent_activity_at
+ FROM selected c LEFT JOIN contact_stats stats ON stats.group_key=c.group_key
+ LEFT JOIN recent a ON a.group_key=c.group_key AND a.position=1
 )";
 
 #[cfg(test)]
@@ -93,7 +100,7 @@ pub(crate) async fn list_with_filters(
     let mut tx = pool.begin().await.map_err(|_| "database_unavailable")?;
     let totals = sqlx::query(&format!("{GROUPS} SELECT count(*) all_count,
       count(*) FILTER(WHERE favorite<>0) favorite_count,count(*) FILTER(WHERE sample_active>0) sample_count,
-      count(*) FILTER(WHERE bulk_active>0) bulk_count FROM enriched"))
+      count(*) FILTER(WHERE bulk_active>0) bulk_count FROM base"))
         .bind(keyword).fetch_one(&mut *tx).await.map_err(|_| "database_unavailable")?;
     let stats = CompanyDirectoryStats {
         all: totals.get("all_count"),
@@ -116,8 +123,14 @@ pub(crate) async fn list_with_filters(
     .fetch_one(&mut *tx)
     .await
     .map_err(|_| "database_unavailable")?;
+    let window = match sort {
+        "recent" => format!("SELECT * FROM enriched ORDER BY {order} LIMIT 21 OFFSET ?5"),
+        _ => format!("SELECT * FROM enriched ORDER BY {order}"),
+    };
+    let page_before_details = if sort == "recent" { "" } else { " ORDER BY name COLLATE NOCASE,group_key LIMIT 21 OFFSET ?5" };
     let records = sqlx::query(&format!(
-        "{GROUPS} SELECT * FROM matched WHERE {filter} AND {conditions} ORDER BY {order} LIMIT 21 OFFSET ?5"
+        "{GROUPS}, selected AS MATERIALIZED (SELECT * FROM matched WHERE {filter} AND {conditions}{page_before_details})
+         {PAGE_DETAILS} {window}"
     ))
     .bind(keyword)
     .bind(filters.country.trim())
@@ -136,9 +149,9 @@ pub(crate) async fn list_with_filters(
     let facets = if filters.include_facets {
         let records = sqlx::query(&format!("{GROUPS} SELECT category,value FROM (
           SELECT 'country' category,coalesce(nullif(trim(json_extract(e.details_json,'$.country_region')),''),nullif(trim(m.country_region),'')) value
-            FROM enriched e LEFT JOIN members m ON m.group_key=e.group_key
-          UNION SELECT 'type',nullif(trim(json_extract(details_json,'$.company_type')),'') FROM enriched
-          UNION SELECT 'tag',nullif(trim(j.value),'') FROM enriched e,json_each(e.details_json,'$.tags') j
+            FROM company_data e LEFT JOIN members m ON m.group_key=e.group_key
+          UNION SELECT 'type',nullif(trim(json_extract(details_json,'$.company_type')),'') FROM company_data
+          UNION SELECT 'tag',nullif(trim(j.value),'') FROM company_data e,json_each(e.details_json,'$.tags') j
         ) WHERE value IS NOT NULL AND value<>'' ORDER BY category,value COLLATE NOCASE"))
           .bind("").fetch_all(&mut *tx).await.map_err(|_| "database_unavailable")?;
         let mut values = CompanyDirectoryFacets::default();
@@ -204,7 +217,7 @@ pub(crate) async fn item(
         (None, Some(id)) if !id.is_empty() => ("anchor_id", id),
         _ => return Err("invalid_company_selector"),
     };
-    let row = sqlx::query(&format!("{GROUPS} SELECT * FROM enriched WHERE {field}=?1"))
+    let row = sqlx::query(&format!("{GROUPS}, selected AS MATERIALIZED (SELECT * FROM base WHERE {field}=?1) {PAGE_DETAILS} SELECT * FROM enriched"))
         .bind(id)
         .fetch_optional(pool)
         .await

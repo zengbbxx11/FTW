@@ -41,13 +41,13 @@
 .company-results-heading > span > small { display: inline; }
 .company-result-controls { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; }
 .company-result-controls > .button { min-height: 2rem; }
-.company-card-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,16rem),1fr)); gap: .7rem; }
-.company-card { display: flex; flex-direction: column; min-width: 0; min-height: 15.5rem; padding: .9rem; border: 1px solid var(--ftw-border); border-radius: .7rem; background: var(--ftw-surface); box-shadow: var(--ftw-panel-shadow); cursor: pointer; }
-.company-card:hover { border-color: #a5cfc8; }
-.company-card[data-selected="true"] { border-color: var(--ftw-accent); box-shadow: inset 0 0 0 1px var(--ftw-accent), var(--ftw-panel-shadow); }
+.company-card-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,16rem),1fr)); gap: .85rem; }
+.company-card { display: flex; flex-direction: column; min-width: 0; min-height: 15.5rem; padding: 1rem; border: 1px solid var(--ftw-border); border-radius: 1rem; background: var(--ftw-surface); box-shadow: var(--ftw-panel-shadow); cursor: pointer; }
+.company-card:hover { border-color: #b2c8b4; }
+.company-card[data-selected="true"] { border-color: #86a88c; box-shadow: inset 0 0 0 1px #aac8af, 0 6px 18px #6384671c; }
 .company-card-identity { display: flex; align-items: start; gap: .65rem; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
 .company-card-identity > span:nth-child(2) { display: grid; min-width: 0; gap: .23rem; flex: 1; }
-.company-card-identity strong { overflow-wrap: anywhere; color: var(--ftw-ink); font-size: .96rem; line-height: 1.3; }
+.company-card-identity strong { overflow-wrap: anywhere; color: var(--ftw-ink); font-size: .98rem; line-height: 1.3; }
 .company-card-identity small { color: var(--ftw-muted); font-size: .73rem; line-height: 1.35; overflow-wrap: anywhere; }
 .company-avatar { display: grid; place-items: center; flex: none; width: 3rem; height: 3rem; border-radius: .7rem; background: #d9f2ef; color: #007e76; font-size: 1.4rem; font-weight: 700; }
 .company-avatar[data-tone="1"] { background: #e9e0fc; color: #6b42d6; }

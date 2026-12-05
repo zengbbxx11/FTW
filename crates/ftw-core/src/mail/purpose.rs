@@ -18,8 +18,11 @@ impl MailService {
             return Err(Failure::Code("invalid_template_purpose"));
         }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let row = sqlx::query("SELECT business_purpose_revision,business_purpose_source,business_purpose FROM email_outbox_jobs WHERE id=?")
+        let row = sqlx::query("SELECT business_purpose_revision,business_purpose_source,business_purpose,state FROM email_outbox_jobs WHERE id=?")
             .bind(job_id).fetch_optional(&mut *tx).await?.ok_or(Failure::Code("mail_not_found"))?;
+        if matches!(row.get::<&str,_>("state"), "queued" | "sending") {
+            return Err(Failure::Code("mail_revision_conflict"));
+        }
         let revision: i64 = row.get("business_purpose_revision");
         if revision != expected {
             return Err(Failure::Code("mail_revision_conflict"));

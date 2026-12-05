@@ -7,15 +7,18 @@ import { ConfirmButton, Empty, Field, Pagination } from '../crm/components'
 import { useSavedViews } from '../crm/SavedViews'
 import { AgentMail } from './AgentMail'
 import { Accounts } from './Accounts'
-import { InboxView, MailThread, type ReplyTarget } from './Inbox'
+import { InboxView, MailThread } from './Inbox'
+import type { ReplyTarget } from './inboxApi'
+import { ExternalSent } from './ExternalSent'
 import { chooseMailAssets, mailCall, mailError, mailPurposes, type Purpose, type Asset, type Draft, type DraftFolder, type DraftInput } from './api'
 import { AttachmentActions } from './AttachmentActions'
 import { MailSearch, MailStatus } from './MailWorkspace'
 import { DraftTemplatePicker, Templates } from './Templates'
 
-export type Folder = DraftFolder | 'inbox' | 'review' | 'records' | 'accounts' | 'imap' | 'agent' | 'suppression' | 'templates'
+export type Folder = DraftFolder | 'inbox' | 'review' | 'external-sent' | 'records' | 'accounts' | 'imap' | 'agent' | 'suppression' | 'templates'
 const folders: Record<Folder, { label: string; icon: LucideIcon }> = {
   inbox: { label: '收件箱', icon: Inbox },
+  'external-sent': { label: '外部已发送', icon: FolderOpen },
   accepted: { label: '已提交 SMTP', icon: Send },
   drafts: { label: '草稿与审批', icon: FilePenLine },
   queue: { label: '发送队列', icon: Clock },
@@ -31,7 +34,7 @@ const folders: Record<Folder, { label: string; icon: LucideIcon }> = {
   suppression: { label: '拒发名单', icon: Ban },
   templates: { label: '邮件模板', icon: FilePenLine },
 }
-const messageFolders: Folder[] = ['inbox', 'accepted', 'drafts', 'queue', 'failed', 'unknown', 'bounced', 'review', 'records']
+const messageFolders: Folder[] = ['inbox', 'external-sent', 'accepted', 'drafts', 'queue', 'failed', 'unknown', 'bounced', 'review', 'records']
 const settingsFolders: Folder[] = ['accounts', 'imap', 'agent', 'suppression', 'templates']
 const queueMetrics = [
   ['queue', '队列中', '等待或正在提交'], ['accepted', 'SMTP 已接受', '已由 SMTP 服务器接受'],
@@ -39,7 +42,7 @@ const queueMetrics = [
 ] as const
 
 function isOutbound(folder: Folder): folder is DraftFolder | 'records' {
-  return folder !== 'inbox' && folder !== 'review' && !settingsFolders.includes(folder)
+  return folder !== 'inbox' && folder !== 'review' && folder !== 'external-sent' && !settingsFolders.includes(folder)
 }
 
 function ErrorNotice({ error }: { error: unknown }) {
@@ -145,6 +148,7 @@ export function MailCenter({ initialContact, inboxContact, draftContact, initial
         : templatesArea ? <Templates />
         : folder === 'agent' ? <AgentMail manageSuppression={() => selectFolder('suppression')} showRecords={() => selectFolder('records')} />
         : folder === 'suppression' ? <SuppressionSettings />
+        : folder === 'external-sent' ? <ExternalSent />
         : outbound ? <>
           {queueArea && <div className="mail-queue-metrics" aria-label="发送结果概览">
             {summary.isError && <ErrorNotice error={summary.error} />}

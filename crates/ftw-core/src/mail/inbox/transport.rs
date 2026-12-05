@@ -10,7 +10,7 @@ use tokio_rustls::{
     TlsConnector,
 };
 
-type Session = async_imap::Session<TlsStream<TcpStream>>;
+pub(super) type Session = async_imap::Session<TlsStream<TcpStream>>;
 const MAX_BYTES: u32 = 2 * 1024 * 1024;
 const BATCH: usize = 25;
 
@@ -94,16 +94,15 @@ where
         .collect();
     ids.sort_unstable();
     let more = ids.len() > BATCH;
-    for uid in ids.into_iter().take(BATCH) {
+    ids.truncate(BATCH);
+    if ids.is_empty() { return Ok(false); }
+    let batch = ids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let metadata: Vec<_> = session.uid_fetch(batch, "(UID RFC822.SIZE INTERNALDATE)")
+        .await.map_err(|_| Failure::Code("imap_fetch_failed"))?
+        .try_collect().await.map_err(|_| Failure::Code("imap_fetch_failed"))?;
+    for uid in ids {
         let spec = uid.to_string();
-        let meta: Vec<_> = session
-            .uid_fetch(&spec, "(UID RFC822.SIZE INTERNALDATE)")
-            .await
-            .map_err(|_| Failure::Code("imap_fetch_failed"))?
-            .try_collect()
-            .await
-            .map_err(|_| Failure::Code("imap_fetch_failed"))?;
-        if let Some(item) = meta.iter().find(|item| item.uid == Some(uid)) {
+        if let Some(item) = metadata.iter().find(|item| item.uid == Some(uid)) {
             let received = item.internal_date().map(|date| date.timestamp());
             let size = item.size.ok_or(Failure::Code("imap_fetch_failed"))?;
             let oversized = size > MAX_BYTES;
@@ -153,10 +152,14 @@ where
 }
 
 pub(super) async fn full_message(settings: &Settings, validity: u32, uid: u32) -> Result<Vec<u8>> {
+    full_message_in_folder(settings, FOLDER, validity, uid).await
+}
+
+pub(super) async fn full_message_in_folder(settings: &Settings, folder: &str, validity: u32, uid: u32) -> Result<Vec<u8>> {
     let mut session = connect(settings).await?;
     let result = async {
         let selected = session
-            .examine(FOLDER)
+            .examine(folder)
             .await
             .map_err(|_| Failure::Code("imap_inbox_unavailable"))?;
         if selected.uid_validity != Some(validity) {

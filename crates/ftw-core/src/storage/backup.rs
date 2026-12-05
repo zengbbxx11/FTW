@@ -268,6 +268,11 @@ async fn referenced_objects(db: &mut SqliteConnection) -> Result<Vec<(String, i6
     if documents {
         query.push_str(" UNION SELECT sha256,size FROM customer_documents");
     }
+    let external: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='external_sent_messages' AND type='table')")
+        .fetch_one(&mut *db).await?;
+    if external {
+        query.push_str(" UNION SELECT object_hash,object_size FROM external_sent_messages WHERE object_hash IS NOT NULL");
+    }
     Ok(sqlx::query_as(&query).fetch_all(db).await?)
 }
 

@@ -16,11 +16,56 @@ pub enum InboxFilter {
     Review,
     Unassociated,
     NonCustomer,
+    Discovery,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    ListSentFolders {
+        account_id: String,
+    },
+    ConfigureSent {
+        account_id: String,
+        folder: String,
+        history_days: u16,
+    },
+    SyncSent {
+        account_id: String,
+    },
+    SentStatus {
+        account_id: Option<String>,
+    },
+    ListExternalSent {
+        account_id: String,
+        offset: u32,
+    },
+    ExternalSentDetail {
+        id: String,
+    },
+    DownloadExternalSent {
+        id: String,
+    },
+    ReadExternalSentBody {
+        id: String,
+        offset: u32,
+    },
+    ExportExternalSent {
+        id: String,
+        destination: String,
+    },
+    SetExternalPurpose {
+        target: ExternalTarget,
+        purpose: ExternalPurpose,
+        contact_id: Option<String>,
+    },
+    DiscoveryDetail {
+        id: String,
+    },
+    ResolveDiscovery {
+        target: DiscoveryTarget,
+        resolution: DiscoveryResolution,
+    },
     DownloadFull {
         id: String,
     },
@@ -91,6 +136,23 @@ pub enum Command {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AgentCommand {
+    DiscoveryDetail {
+        id: String,
+    },
+    DiscoveryQueue {
+        account_id: Option<String>,
+        offset: u32,
+        after: Option<i64>,
+    },
+    SyncSent {
+        account_id: String,
+    },
+    SentStatus {
+        account_id: Option<String>,
+    },
+    SubmitDiscovery {
+        input: Box<DiscoverySubmission>,
+    },
     SyncStatus {
         account_id: Option<String>,
     },
@@ -180,6 +242,36 @@ pub struct Message {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Result {
+    SentFolders {
+        rows: Vec<SentFolder>,
+    },
+    SentStatus {
+        rows: Vec<SentStatus>,
+    },
+    ExternalSentRows {
+        rows: Vec<ExternalSent>,
+        has_more: bool,
+    },
+    ExternalSent {
+        record: Box<ExternalSent>,
+    },
+    DiscoveryQueue {
+        rows: Vec<Row>,
+        next_offset: Option<u32>,
+        next_cursor: Option<i64>,
+        epoch: String,
+    },
+    DiscoveryRecord {
+        record: Box<DiscoveryRecord>,
+    },
+    DiscoverySaved {
+        id: String,
+        contact_id: Option<String>,
+        lead_id: Option<String>,
+    },
+    DiscoveryDuplicates {
+        matches: Vec<crate::crm::Duplicate>,
+    },
     ReplyUpdates {
         cursor: i64,
         count: i64,
@@ -224,4 +316,156 @@ pub struct SyncStatus {
     pub last_sync: Option<i64>,
     pub outcome: Option<String>,
     pub complete: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscoveryClassification {
+    BusinessReply,
+    OrdinaryReply,
+    Declined,
+    Unsubscribe,
+    Automatic,
+    Bounce,
+}
+
+impl DiscoveryClassification {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::BusinessReply => "business_reply",
+            Self::OrdinaryReply => "ordinary_reply",
+            Self::Declined => "declined",
+            Self::Unsubscribe => "unsubscribe",
+            Self::Automatic => "automatic",
+            Self::Bounce => "bounce",
+        }
+    }
+
+    pub fn is_contact(self) -> bool {
+        matches!(
+            self,
+            Self::BusinessReply | Self::OrdinaryReply | Self::Declined
+        )
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoveryTarget {
+    pub message_id: String,
+    pub epoch: String,
+    pub handling_revision: i64,
+    pub revision: i64,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoverySubmission {
+    pub request_id: String,
+    pub target: DiscoveryTarget,
+    pub classification: DiscoveryClassification,
+    pub note: String,
+    pub contact_id: Option<String>,
+    pub candidate: Option<crate::crm::LeadInput>,
+    pub external_sent_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(tag = "decision", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DiscoveryResolution {
+    Confirm {
+        classification: DiscoveryClassification,
+        note: String,
+        contact_id: Option<String>,
+        contact: Option<Box<crate::crm::ContactInput>>,
+        #[serde(default)]
+        fields: Vec<crate::fields::Entry>,
+        #[serde(default)]
+        confirmed_relationship: bool,
+        external_sent_id: Option<String>,
+    },
+    Reject {
+        note: String,
+    },
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct DiscoveryRecord {
+    pub target: DiscoveryTarget,
+    pub state: Option<String>,
+    pub classification: Option<String>,
+    pub note: String,
+    pub contact_id: Option<String>,
+    pub lead_id: Option<String>,
+    pub external_sent_id: Option<String>,
+    pub sent: Vec<ExternalSent>,
+    pub contacts: Vec<ReviewCandidate>,
+    pub proposed: Option<crate::crm::LeadInput>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SentFolder {
+    pub name: String,
+    pub recommended: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SentStatus {
+    pub account_id: String,
+    pub folder: String,
+    pub history_days: u16,
+    pub coverage_start: i64,
+    pub last_sync: Option<i64>,
+    pub outcome: Option<String>,
+    pub complete: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ExternalTarget {
+    pub id: String,
+    pub recipient: String,
+    pub revision: i64,
+    pub epoch: String,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExternalPurpose {
+    Unknown,
+    Outreach,
+    Business,
+}
+
+impl ExternalPurpose {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Outreach => "outreach",
+            Self::Business => "business",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ExternalSent {
+    pub id: String,
+    pub account_id: String,
+    pub sender: String,
+    pub subject: String,
+    pub sent_at: i64,
+    pub original_saved: bool,
+    pub trusted: bool,
+    pub conflict: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_match: Option<bool>,
+    pub local_message_id: Option<String>,
+    pub recipients: Vec<ExternalRecipient>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ExternalRecipient {
+    pub address: String,
+    pub purpose: String,
+    pub contact_id: Option<String>,
+    pub revision: i64,
 }

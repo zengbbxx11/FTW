@@ -1,6 +1,6 @@
 FTW · 可直接粘贴给 Codex 或 WorkBuddy 的任务模板
 
-适用于 FTW 1.2.10。使用同一 Windows 用户的本机 Agent，无需登记令牌。资料来源和证据按实际需要保留，不要求每次额外创建。
+适用于 FTW 1.2.13。使用同一 Windows 用户的本机 Agent，无需登记令牌。资料来源和证据按实际需要保留，不要求每次额外创建。
 
 每次选择一段。把方括号中的内容换成实际目标。先按 FTW-Agent-Quickstart.txt 连接 MCP。会话开始时可用 get_workbench_context 获取定义版本和发件规则，已有定义时把版本交给 get_workbench_definitions，按需更新。
 
@@ -21,7 +21,7 @@ FTW · 可直接粘贴给 Codex 或 WorkBuddy 的任务模板
   请查看 FTW 草稿 [草稿 ID] 的当前修订。若该修订已人工批准且未过期，用 send_approved_email 提交一次，并用 get_email_draft 核对状态。若已入队或已有结果，只返回状态。若结果未知，停止重发。请区分已排队、SMTP 已接受、失败和结果未知。
 
 【4｜在已授权范围内发送当前草稿】
-我已在 FTW 为这个客户端开启持续授权。请处理这份已核对的草稿 [草稿 ID]，发送用途为 [首次开发 / 开发跟进 / 样品沟通 / 其他业务]。只发送这一封。先用 get_email_draft 核对收件人、发件账户、当前修订和既有作业。首次开发用 check_customer_outreach 检查重复、拒发和同域线索；遇到阻拦或归属不明时暂停。使用正确的 purpose、当前 revision、稳定的 task_id 和 request_id 调用 send_authorized_email。权限不足或有既有作业时返回真实原因，不改换发件账户或用途。提交后用 get_email_draft 核对实际状态，返回草稿 ID、作业 ID 和结果。结果未知时不重发。
+我已在 FTW 为“本机 Agent”开启持续授权。请处理这份已核对的草稿 [草稿 ID]，发送用途为 [首次开发 / 开发跟进 / 样品沟通 / 其他业务]。只发送这一封。先用 get_email_draft 核对收件人、发件账户、当前修订和既有作业。首次开发用 check_customer_outreach 检查重复、拒发和同域线索；遇到阻拦或归属不明时暂停。使用正确的 purpose、当前 revision、稳定的 task_id 和 request_id 调用 send_authorized_email。权限不足或有既有作业时返回真实原因，不改换发件账户或用途。提交后用 get_email_draft 核对实际状态，返回草稿 ID、作业 ID 和结果。结果未知时不重发。
 
 对其他渠道已有业务往来的客户，先用 get_customer_development_overview 查看往来确认和已授权用途。报价或样品沟通按真实用途发送；确认状态不明时请我在 FTW 客户详情中核对，不要仅凭 Agent 填写的客户阶段或来源自行判断。用途不明的历史邮件不当作明确开发记录。
 
@@ -29,7 +29,7 @@ FTW · 可直接粘贴给 Codex 或 WorkBuddy 的任务模板
 请核查「[客户名或邮箱]」在「[发件账号]」上的最新回复。查询客户和账号，若我授权同步则调用 sync_mailbox，再用 get_mailbox_sync_status 核对同步结果及时间，然后用 list_inbox 和 get_email_thread 查会话。告诉我同步是否覆盖有关发信、最近一封来信日期、客户明确说了什么、哪些事实仍待确认。若邮件归属不明，列出待核对项。若我要求回写，只记确认过的独立沟通事实，邮件事件由 FTW 入库。本次先给我下一步建议，不发送。
 
 【6｜从发现客户到持续跟进】
-按我给出的市场和产品范围，通过当前客户端获准的搜索或资料工具收集潜在客户。用 search_workbench、list_lead_candidates、list_customers 和 check_customer_outreach 查 FTW 里的已有资料、重复与联系资格。把待核实的资料保存为候选，区分事实与推断。需要建立完整正式档案时用 create_customer_profile 同时提交联系方式、产品兴趣和已授权自定义字段。候选已由桌面复核保存且当前客户端有转正权限时，可用 review_lead_candidate。发现重复、缺少复核或遇到身份歧义时，把资料交给我核对。
+按我给出的市场和产品范围，通过当前客户端获准的搜索或资料工具收集潜在客户。用 search_workbench、list_lead_candidates、list_customers 和 check_customer_outreach 查 FTW 里的已有资料、重复与联系资格。把待核实的资料保存为候选，区分事实与推断。需要建立完整正式档案时用 create_customer_profile 同时提交联系方式、产品兴趣和已授权自定义字段。候选符合本次任务的核实要求时，可用 review_lead_candidate 按当前状态和版本转正；发现重复、信息不足或身份歧义时，把资料交给我核对。
 
 对我明确要求联系的客户，根据历史与产品需求起草个性化邮件。首次开发必须执行查重。只有我已明确要求发送且当前账户与用途已获授权，才使用 send_authorized_email。逐封模式走申请审批与有效审批流程。核对 get_email_draft 或 get_mail_task 的实际结果和作业编号，发送结果未知时停止并报告。
 
@@ -40,3 +40,6 @@ FTW · 可直接粘贴给 Codex 或 WorkBuddy 的任务模板
 
 【8｜维护样品单与批量订单】
 先用 list_customer_orders 查询客户的已有单据及寄送批次。根据我提供的事实，通过 manage_customer_order 建立或更新具体单据、型号和批次；金额和数量使用十进制字符串。每次编辑使用最新单据版本，并为写入使用稳定 request_id。单据可关联已有客户跟进和文件；不要自行补造数量、物流或批次。已有正式单据时，不直接修改客户级样品或批量订单进度。只有我确认历史资料属于同一单时，才调用 import_legacy_samples 整理历史记录。
+
+外部邮件客户发现
+用户可在「邮件中心 → 外部已发送」按需同步，默认回溯 90 天。Agent 用 list_inbox 的 discovery 筛选找来信，按需读取正文。用 get_reply_link_candidates 的 discovery 模式获取审核目标和关联依据，通过 submit_mail_discovery 提交分类、证据和客户资料。由桌面人工核对后建档或关联。相同收件地址已有可信外部发信且用途待核对时，先请用户确认用途再尝试首次开发。

@@ -787,6 +787,8 @@ pub struct Lead {
     pub input: LeadInput,
     pub review_status: String,
     pub promoted_contact_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery_message_id: Option<String>,
     pub source: String,
     pub created_at: i64,
 }

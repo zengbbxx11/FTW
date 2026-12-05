@@ -1,62 +1,16 @@
 import { Select } from '../ui/Select'
-import { invoke } from '@tauri-apps/api/core'
 import { AttachmentActions } from './AttachmentActions'
 import { useDeferredValue, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ClipboardCheck, Inbox, Link2, Mail, MailSearch as MailSearchIcon, Paperclip, RefreshCw, Reply, UserRound } from 'lucide-react'
+import { ArrowLeft, Inbox, Link2, Mail, MailSearch as MailSearchIcon, Paperclip, RefreshCw, Reply, UserRound } from 'lucide-react'
 import { dateLabel, request, type ContactQuery } from '../crm/api'
 import { Empty, Field, Pagination } from '../crm/components'
-import { ContactEditor } from '../crm/Contacts'
+import { ReviewMail } from './MailDiscovery'
 import { mailError } from './api'
 import { MailSearch } from './MailWorkspace'
 import { useSyncFrequency } from './syncSettings'
 
-export type ImapAccount = {
-  account_id: string; display_name: string; email_address: string; host: string | null
-  port: number | null; username: string | null; last_sync: number | null; outcome: string | null
-}
-type Row = {
-  id: string; account_id: string; contact_id: string | null; contact_name: string | null
-  thread_id: string; sender: string; subject: string; received_at: number; kind: string; received: boolean; message_role: string; match_state: string; body_complete: boolean; download_outcome: string | null
-  non_customer: boolean; handling_revision: number
-}
-type InboxFilter = 'all' | 'review' | 'unassociated' | 'non_customer'
-type ReviewCandidate = { id: string; name: string; company: string; country: string; exact_sender: boolean; suggested_by?: string[] }
-type Message = Row & { body: string; attachments: string[] }
-export type ReplyTarget = Pick<Row, 'id' | 'account_id' | 'sender' | 'subject'> & { contact_id: string }
-export type InboxReply =
-  | { kind: 'body'; text: string; next_offset: number | null }
-  | { kind: 'accounts'; rows: ImapAccount[] }
-  | { kind: 'rows'; rows: Row[]; has_more: boolean }
-  | { kind: 'review_candidates'; rows: ReviewCandidate[] }
-  | { kind: 'message'; record: Message }
-  | { kind: 'thread'; messages: Message[]; has_more: boolean }
-  | { kind: 'saved'; id: string }
-  | { kind: 'sync_started'; account_id: string }
-  | { kind: 'connection_verified' }
-  | { kind: 'reply_updates'; cursor: number; count: number }
-
-export type InboxCommand =
-  | { action: 'accounts' }
-  | { action: 'configure'; account_id: string; host: string; port: number; username: string; password: string }
-  | { action: 'test' | 'sync'; account_id: string }
-  | { action: 'list'; account_id: string | null; contact_id: string | null; unmatched: boolean; offset: number; keyword?: string; filter?: InboxFilter }
-  | { action: 'classify'; targets: { id: string; expected_revision: number }[]; non_customer: boolean }
-  | { action: 'review_candidates'; id: string }
-  | { action: 'review_link'; id: string; contact_id: string; expected_contact: string | null; expected_match: string; expected_handling_revision?: number }
-  | { action: 'get'; id: string }
-  | { action: 'thread'; id: string; offset: number }
-  | { action: 'download_full'; id: string }
-  | { action: 'read_body'; id: string; offset: number }
-  | { action: 'link'; id: string; contact_id: string; expected_handling_revision?: number }
-  | { action: 'reply_updates'; after: number | null }
-
-export async function inboxCall<K extends InboxReply['kind']>(command: InboxCommand, expected: K): Promise<Extract<InboxReply, { kind: K }>> {
-  const result = await invoke<InboxReply>('inbox_request', { command })
-  if (result.kind !== expected) throw new Error('收到意外的收件服务响应。')
-  return result as Extract<InboxReply, { kind: K }>
-}
-const call = inboxCall
+import { inboxCall as call, useImapAccounts, type ImapAccount, type InboxCommand, type InboxFilter, type InboxMessage as Message, type ReplyTarget } from './inboxApi'
 
 const syncLabels: Record<string, string> = {
   running: '同步中', ok: '已同步', more_available: '本批已同步，仍有较早或新增来信可继续取回',
@@ -65,14 +19,6 @@ const syncLabels: Record<string, string> = {
 
 function ErrorBox({ error }: { error: unknown }) {
   return <p role="alert" className="alert error">{mailError(error)}</p>
-}
-
-export function useImapAccounts() {
-  return useQuery({ queryKey: ['imap-accounts'], queryFn: () => call({ action: 'accounts' }, 'accounts') })
-}
-
-export function testImapAccount(accountId: string) {
-  return call({ action: 'test', account_id: accountId }, 'connection_verified')
 }
 
 export function ImapAccountSettings({ account }: { account: ImapAccount }) {
@@ -221,101 +167,17 @@ export function InboxView({ contactId, initialMessageId, initiallyReviewing, ope
       {current && <div className="mail-handling-actions row-actions">
         {(current.non_customer || !current.contact_id || current.match_state === 'contact') && <button type="button" className="button" disabled={classify.isPending}
           onClick={() => classify.mutate({ targets: [{ id: current.id, expected_revision: current.handling_revision }], non_customer: !current.non_customer })}>{current.non_customer ? '恢复为普通来信' : '标记非客户邮件'}</button>}
-        {!unmatched && !current.non_customer && (!current.contact_id || current.match_state === 'contact') && <button type="button" className="button" onClick={() => { setFilter('review'); setManualReviewId(current.id); }}>核对 / 新建客户</button>}
+        {!unmatched && !current.non_customer && !contactId && <button type="button" className="button" onClick={() => { setFilter('review'); setManualReviewId(current.id); }}>核对 / 新建客户</button>}
       </div>}
       {current ? unmatched && !fullReview ? <ReviewMail key={current.id} row={current} openThread={() => setFullReview(true)} saved={name => {
         select()
-        setNotice('已关联客户 ' + name)
+        setNotice(name)
         if (page.length === 1 && offset) setOffset(previous => previous - 20)
       }} /> : <MailThread key={current.id} id={current.id} close={unmatched ? () => setFullReview(false) : undefined} openContact={openContact} onReply={onReply} />
         : direct && linked.isError ? <ErrorBox error={linked.error} />
           : <div className="mail-reader-empty"><Inbox aria-hidden="true" /><p>{direct ? '正在读取关联邮件…' : '选择来信查看正文与会话'}</p></div>}
     </div>
   </div>
-}
-
-function ReviewMail({ row, openThread, saved }: { row: Row; openThread: () => void; saved: (name: string) => void }) {
-  const cache = useQueryClient()
-  const [filter, setFilter] = useState('')
-  const [selection, setSelection] = useState<ReviewCandidate | null>(null)
-  const [creating, setCreating] = useState(false)
-  const keyword = useDeferredValue(filter.trim())
-  const preview = useQuery({ queryKey: ['inbox-record', row.id], queryFn: () => call({ action: 'get', id: row.id }, 'message') })
-  const matches = useQuery({ queryKey: ['contacts', 'inbox-review', row.id], queryFn: () => call({ action: 'review_candidates', id: row.id }, 'review_candidates') })
-  const criteria: ContactQuery = {
-    keyword, quick_view: '', country: '', stage: '', level: '', customer_type: '', source: '',
-    archive: 'active', sort: 'name', offset: 0,
-  }
-  const search = useQuery({ queryKey: ['contacts', criteria], enabled: Boolean(keyword),
-    queryFn: () => request({ action: 'list_contacts', query: criteria }, 'contacts') })
-  const link = useMutation({
-    mutationFn: (candidate: ReviewCandidate) => call({
-      action: 'review_link', id: row.id, contact_id: candidate.id,
-      expected_contact: row.contact_id, expected_match: row.match_state,
-      expected_handling_revision: row.handling_revision,
-    }, 'saved'),
-    onSuccess: (_, candidate) => {
-      saved(candidate.name)
-      return Promise.all(['inbox', 'inbox-record', 'inbox-thread', 'activities', 'contacts', 'contact', 'dashboard']
-        .map(key => cache.invalidateQueries({ queryKey: [key] })))
-    },
-    onError: () => Promise.all(['inbox', 'inbox-record', 'contacts'].map(key => cache.invalidateQueries({ queryKey: [key] }))),
-  })
-  const candidates: ReviewCandidate[] = keyword ? (search.data?.rows ?? []).map(customer => ({
-    id: customer.id, name: customer.display_name, company: customer.company_name, country: customer.country_region,
-    exact_sender: matches.data?.rows.some(item => item.id === customer.id && item.exact_sender) ?? false,
-    suggested_by: matches.data?.rows.find(item => item.id === customer.id)?.suggested_by,
-  })) : matches.data?.rows ?? []
-  const exactMatches = matches.data?.rows.filter(candidate => candidate.exact_sender).length
-  if (creating) return <ContactEditor key={row.id} initialInput={{ methods: row.sender ? [{ kind: 'email', value: row.sender, label: '来信发件人', is_primary: true, is_verified: false }] : [] }}
-    cancel={() => setCreating(false)} saved={id => {
-      setCreating(false)
-      const candidate = { id, name: '新建客户', company: '', country: '', exact_sender: true }
-      setSelection(candidate)
-      link.mutate(candidate)
-    }} />
-  return <section className="panel review-detail reply-review-detail" aria-label="邮件核验">
-    <div className="section-heading"><div><span className="mail-status" data-status="unmatched"><ClipboardCheck aria-hidden="true" />待确认</span>
-      <h3>{row.subject || '（无主题）'}</h3></div><button className="button" onClick={openThread}><Mail aria-hidden="true" />打开完整会话</button></div>
-    <dl className="review-properties">
-      <div><dt>发件人</dt><dd>{row.sender || '—'}</dd></div>
-      <div><dt>收到时间</dt><dd>{dateLabel(row.received_at)}</dd></div>
-      {row.message_role !== 'correspondence' && <div><dt>邮件类型</dt><dd>{row.message_role === 'automatic' ? '自动来信' : row.message_role === 'delivery_report' ? '投递报告' : '待核对'}</dd></div>}
-      {row.contact_name && <div><dt>当前关联</dt><dd>{row.contact_name}</dd></div>}
-    </dl>
-    {preview.isError && <ErrorBox error={preview.error} />}
-    {preview.isPending && <p className="muted">正在读取正文预览…</p>}
-    {preview.data && <div className="review-preview">
-      <p className="mail-body">{preview.data.record.body || '没有可显示的纯文本正文。'}</p>
-      {!preview.data.record.body_complete && <small>正文不完整，可在完整会话中下载原邮件。</small>}
-    </div>}
-    <div className="reply-match-guidance"><h4>匹配依据</h4>
-      {matches.data && <p>{exactMatches === 1 ? '有一位客户登记了相同的发件邮箱。请核对正文与业务背景。'
-        : exactMatches ? `${exactMatches === 21 ? '至少 ' : ''}${exactMatches} 位客户登记了相同的发件邮箱，请确认属于哪一位。`
-        : row.contact_name ? '此邮件已有初步归属。可以核对当前客户或搜索其他客户。'
-        : '没有相同的发件邮箱。可按姓名、公司或邮箱查找客户。'}</p>}
-      {row.message_role !== 'correspondence' && <p>自动来信和投递报告独立记录。</p>}
-    </div>
-    <Field label="查找其他客户"><input type="search" placeholder="姓名、公司或邮箱" value={filter}
-      onChange={event => { setFilter(event.target.value); setSelection(null) }} /></Field>
-    <button type="button" className="button" disabled={link.isPending} onClick={() => setCreating(true)}><UserRound aria-hidden="true" />从发件人新建客户</button>
-    {(matches.isError || search.isError) && <ErrorBox error={search.error ?? matches.error} />}
-    {((keyword && search.isPending) || (!keyword && matches.isPending)) && <small>正在查找客户…</small>}
-    {candidates.length > 0 && <fieldset className="review-candidates" disabled={link.isPending}>
-      <legend>{keyword ? '搜索结果' : '相关客户'}</legend>
-      {candidates.map(candidate => <label key={candidate.id}><input type="radio" name="mail-review-candidate" aria-label={`关联 ${candidate.name}`}
-        checked={selection?.id === candidate.id} onChange={() => setSelection(candidate)} />
-        <span><strong>{candidate.name}</strong><small>{[candidate.company, candidate.country].filter(Boolean).join(' · ')}</small></span>
-        {candidate.exact_sender ? <span className="review-badge">邮箱相同</span>
-          : candidate.id === row.contact_id ? <span className="review-badge">当前归属</span> : null}
-        {!!candidate.suggested_by?.length && <span className="review-badge">建议人 {candidate.suggested_by.join('、')}</span>}
-      </label>)}
-    </fieldset>}
-    {!candidates.length && (keyword ? search.data : matches.data) && <p className="muted">{keyword ? '未找到符合条件的客户。' : '没有可靠的客户匹配。'}可继续搜索已有客户、从发件人新建客户，或标记为非客户邮件。</p>}
-    <div className="form-footer"><button type="button" className="button primary" disabled={!selection || link.isPending}
-      onClick={() => selection && link.mutate(selection)}><Link2 aria-hidden="true" />{link.isPending ? '正在关联…' : '关联所选客户'}</button></div>
-    {link.isError && <ErrorBox error={link.error} />}
-  </section>
 }
 
 export function MailThread({ id, threadId, close, openContact, onReply }: {

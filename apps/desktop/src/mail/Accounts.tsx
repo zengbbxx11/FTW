@@ -4,7 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, CircleAlert, CircleCheck, Clock, Mail, Pencil, Plus, RefreshCw, Save, Server, ShieldCheck, Trash2, X } from 'lucide-react'
 import { dateLabel } from '../crm/api'
 import { ConfirmButton, Empty, Field } from '../crm/components'
-import { ImapAccountSettings, useImapAccounts, type ImapAccount } from './Inbox'
+import { ImapAccountSettings } from './Inbox'
+import { useImapAccounts, type ImapAccount } from './inboxApi'
 import { mailCall, mailError, type Account, type MailCommand } from './api'
 
 type AccountFormData = Omit<Extract<MailCommand, { action: 'update_account' }>['input'], 'id'>

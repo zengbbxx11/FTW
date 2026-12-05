@@ -132,6 +132,9 @@ impl MailService {
         }
         check_recipient(&mut tx, &draft.contact_id, &draft.recipient).await?;
         check_suppression(&mut tx, &draft.recipient).await?;
+        let purpose: Option<String> = sqlx::query_scalar("SELECT business_purpose FROM email_drafts WHERE id=?")
+            .bind(id).fetch_one(&mut *tx).await?;
+        super::authorized::check_external_outreach(&mut tx,&draft,purpose.as_deref()).await?;
         let job_id = new_id();
         let message_id = format!("<{job_id}@ftw.local>");
         sqlx::query("INSERT INTO email_outbox_jobs(id,draft_id,approval_id,revision,message_id_header,state,queued_source,business_purpose,business_purpose_source)

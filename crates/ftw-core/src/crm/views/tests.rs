@@ -330,7 +330,7 @@ async fn worklist_migration_preserves_user_views_and_default_choices() {
         }
         pool.close().await;
         let pool = crate::storage::open(&data, dir.path()).await.unwrap();
-        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 35);
+        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 36);
         let Reply::Views { views } = list(&pool, AGENT, false).await.unwrap() else {
             panic!("views")
         };
@@ -551,7 +551,7 @@ async fn ai_customer_source_migration_preserves_customers_and_aliases() {
     pool.close().await;
 
     let pool = crate::storage::open(&data, dir.path()).await.unwrap();
-    assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 35);
+    assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 36);
     let after: Vec<(String, String)> =
         sqlx::query_as("SELECT id,customer_source FROM contacts ORDER BY id")
             .fetch_all(&pool)
