@@ -323,7 +323,7 @@ function DraftForm({ contact, existing, reply, saved, close }: {
     } catch (error) { setFileError(mailError(error)) }
     finally { setReadingFiles(false) }
   }
-  return <form onSubmit={event => { event.preventDefault(); save.mutate() }}>
+  return <form className="mail-compose-form" onSubmit={event => { event.preventDefault(); save.mutate() }}>
     <fieldset className="panel" disabled={save.isPending}>
       <div className="section-heading"><h2>{existing ? '编辑邮件草稿' : reply ? '回复邮件' : '写邮件'} · {contact.input.display_name}</h2>
         <div className="row-actions"><button type="button" className="button" aria-expanded={choosingTemplate} onClick={() => setChoosingTemplate(value => !value)}>

@@ -30,6 +30,7 @@ import './styles.css'
 import './data/workbench.css'
 import './data/operations.css'
 import './crm/insights.css'
+import './ui/floating-workspace.css'
 
 let lastWebviewFailure = 0
 function reportWebviewFailure(failure: 'script_error' | 'unhandled_rejection') {

@@ -49,13 +49,20 @@ export function CompanyOrders({ anchor, open, kind }: { anchor: string; open: (i
   const [offset, setOffset] = useState(0)
   const query = useQuery({ queryKey: ['orders', 'company', anchor, offset, kind],
     queryFn: () => orderCall({ action: 'company_directory', anchor_id: anchor, offset, kind }, 'directory') })
-  return <section className="panel customer-orders"><h2>{kind === 'sample' ? '公司相关样品单' : kind === 'bulk' ? '公司相关批量订单' : '公司相关样品单与订单'}</h2>
+  return <section className="panel customer-orders company-order-directory"><h2>{kind === 'sample' ? '公司相关样品单' : kind === 'bulk' ? '公司相关批量订单' : '公司相关样品单与订单'}</h2>
     <p className="muted">按当前公司联系人关系汇总；订单仍归属于各自的联系人。</p>
     {query.isError && <Problem error={query.error} />}
     {query.data?.rows.length === 0 && <Empty>当前公司没有单据。</Empty>}
-    <div className="order-list">{query.data?.rows.map(row => <article className="order-card" key={row.id}>
-      <strong>{row.title}</strong><p>{row.contact_name} · {row.kind === 'sample' ? '样品单' : '批量订单'} · {orderStates[row.kind][row.status] ?? row.status} · {row.batch_count} 批 · {dateLabel(row.updated_at)}</p>
-      <button type="button" className="text-button" onClick={() => open(row.contact_id)}>查看联系人单据</button>
+    <div className="order-list">{query.data?.rows.map(row => <article className="order-card company-order-card" key={row.id}>
+      <span className="company-order-icon"><CustomerIcon name="box" /></span>
+      <div className="company-order-content">
+        <div className="company-order-title"><strong>{row.title}</strong><span className="company-order-kind">{row.kind === 'sample' ? '样品单' : '批量订单'}</span>
+          <span className={row.kind === 'sample' ? 'customer-status' : 'company-order-kind'} data-status={row.kind === 'sample' ? 'sample' : undefined}
+            data-value={row.kind === 'sample' ? row.status : undefined}>{orderStates[row.kind][row.status] ?? row.status}</span></div>
+        <div className="company-order-meta"><span><CustomerIcon name="contact" />{row.contact_name}</span>
+          <span><CustomerIcon name="box" />{row.batch_count} 个批次</span><span><CustomerIcon name="clock" />更新于 {dateLabel(row.updated_at)}</span></div>
+      </div>
+      <button type="button" className="button" onClick={() => open(row.contact_id)}>查看单据<CustomerIcon name="arrow" /></button>
     </article>)}</div>
     {query.data && <Pagination offset={offset} more={query.data.has_more} change={setOffset} />}
   </section>

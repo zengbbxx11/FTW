@@ -19,6 +19,7 @@ const operations: Record<string, { label: string; link?: AgentRecordLink }> = {
   create_lead: { label: '登记候选客户', link: 'lead' }, add_activity: { label: '添加跟进记录', link: 'activity' },
   update_lead_candidate: { label: '补充候选客户资料', link: 'lead' },
   save_company_profile: { label: '保存公司档案' },
+  save_company_record: { label: '保存公司档案' },
   set_company_membership: { label: '更改公司归属', link: 'contact' },
   associate_company_contact: { label: '关联公司联系人', link: 'contact' },
   create_company_contact: { label: '新增公司联系人', link: 'contact' },

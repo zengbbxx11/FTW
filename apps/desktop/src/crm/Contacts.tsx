@@ -108,7 +108,8 @@ export function ContactList({ compose, history, files, company, create, importCs
       else dialog.showModal()
     }
     function keyboard(event: KeyboardEvent) {
-      if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey) && !document.querySelector('dialog:modal')) {
+      if (!event.isComposing && event.key.toLowerCase() === 'f' && event.ctrlKey && !event.altKey && !event.shiftKey
+        && search.current?.getClientRects().length && !document.querySelector('dialog:modal')) {
         event.preventDefault()
         search.current?.focus()
       }
@@ -207,6 +208,20 @@ export function ContactList({ compose, history, files, company, create, importCs
     </header>
     {views.isError && <Problem error={views.error} />}
     {fields.isError && <Problem error={fields.error} />}
+    {overview.data && <div className="customer-overview" aria-label="客户分类统计">
+      {([
+        ['worklist', '客户工作清单', 'users'], ['priority', '重点客户', 'star'], ['sample', '样品客户', 'box'],
+        ['in_progress', '跟进中', 'growth'],
+      ] as const).map(([key, label, symbol]) => {
+        const count = key === 'worklist' ? (worklistCount.isError ? undefined : worklistCount.data?.total) : overview.data![key]
+        const countStatus = key === 'worklist' && count === undefined ? (worklistCount.isError ? '数量读取失败' : '数量读取中') : undefined
+        return <button type="button" className="customer-metric" key={key} data-metric={key} aria-pressed={metricScope(query) === key}
+          title={key === 'sample' ? '统计有进行中样品单或寄送批次的客户；没有单据时使用原样品进度。' : undefined} onClick={() => selectMetric(key,label)}>
+          <span className="customer-metric-icon"><CustomerIcon name={symbol} /></span>
+          <div><strong aria-label={countStatus} title={countStatus}>{count === undefined ? '—' : count.toLocaleString('zh-CN')}</strong><span>{label}</span></div>
+        </button>
+      })}
+    </div>}
     <SavedViewBar views={records} active={active} config={config} available={available} catalog={catalog} manageFields={manageColumnFields} savingLayout={layout.busy}
       selectedId={shownTemporaryLabel ? null : active?.id} temporaryLabel={shownTemporaryLabel}
       baseRevision={local?.id === active?.id ? local?.revision ?? null : preset && active && metricScope(active.config.query ?? {}) !== metricScope(config.query ?? {}) && !shownTemporaryLabel ? active.revision : null}
@@ -216,8 +231,9 @@ export function ContactList({ compose, history, files, company, create, importCs
         <span className="search-symbol"><CustomerIcon name="search" /></span>
         <input type="search" aria-label="搜索客户" ref={search} placeholder="搜索姓名、公司、邮箱或产品" value={query.keyword}
           onChange={event => update({keyword:event.target.value})} />
-        <kbd aria-hidden="true">Ctrl K</kbd>
+        <kbd aria-hidden="true">Ctrl F</kbd>
       </div>
+      <div className="customer-toolbar-group" role="group" aria-label="筛选与排序">
       <ToolPopover label="筛选客户" trigger={<button className="button" type="button" data-filtered={isFiltered({ ...query, keyword: '' }) || Boolean(query.filter)}>
         <CustomerIcon name="filter" />筛选<CustomerIcon name="expand" />
       </button>}>
@@ -255,6 +271,8 @@ export function ContactList({ compose, history, files, company, create, importCs
       <button className="button" onClick={() => setShowAdvanced(value=>!value)} aria-expanded={showAdvanced} data-filtered={Boolean(query.filter)}>
         <CustomerIcon name="sliders" />高级筛选
       </button>
+      </div>
+      <div className="customer-toolbar-group customer-display-actions" role="group" aria-label="显示与布局">
       {!board && <ColumnSettings available={available} saved={columns} change={items=>layout.change({columns:items})}
         density={config.density ?? 'standard'} setDensity={density => layout.change({density})}
         manageFields={manageColumnFields} />}
@@ -270,6 +288,7 @@ export function ContactList({ compose, history, files, company, create, importCs
         <option value="stage">客户阶段</option>
         {(fields.data?.fields ?? []).filter(field => field.kind === 'single_select').map(field => <option key={field.id} value={field.id}>{field.name}</option>)}
       </Select></Field>}
+      </div>
     </div>
     {layout.error != null && <div className="alert warning"><Problem error={layout.error} /><p>列布局未保存，未覆盖其他人的修改。</p><button type="button" className="button" onClick={layout.discard}>重新读取已保存布局</button></div>}
     {columnNotice && <p className="review-notice" role="status">{columnNotice}<button type="button" className="text-button" onClick={() => setColumnNotice('')}>关闭</button></p>}
@@ -283,20 +302,6 @@ export function ContactList({ compose, history, files, company, create, importCs
     {showAdvanced && <Suspense fallback={<Empty>正在加载组合筛选…</Empty>}><AdvancedFilters key={active?.id}
       columns={available} catalog={catalog} filter={query.filter} close={()=>setShowAdvanced(false)}
       query={requestQuery} apply={filter=>{update({filter});setShowAdvanced(false)}} /></Suspense>}
-    {overview.data && <div className="customer-overview" aria-label="客户分类统计">
-      {([
-        ['worklist', '客户工作清单', 'users'], ['priority', '重点客户', 'star'], ['sample', '样品客户', 'box'],
-        ['in_progress', '跟进中', 'growth'],
-      ] as const).map(([key, label, symbol]) => {
-        const count = key === 'worklist' ? (worklistCount.isError ? undefined : worklistCount.data?.total) : overview.data![key]
-        const countStatus = key === 'worklist' && count === undefined ? (worklistCount.isError ? '数量读取失败' : '数量读取中') : undefined
-        return <button type="button" className="customer-metric" key={key} data-metric={key} aria-pressed={metricScope(query) === key}
-          title={key === 'sample' ? '统计有进行中样品单或寄送批次的客户；没有单据时使用原样品进度。' : undefined} onClick={() => selectMetric(key,label)}>
-          <span className="customer-metric-icon"><CustomerIcon name={symbol} /></span>
-          <div><strong aria-label={countStatus} title={countStatus}>{count === undefined ? '—' : count.toLocaleString('zh-CN')}</strong><span>{label}</span></div>
-        </button>
-      })}
-    </div>}
     </div>
     <section className="customer-data" aria-label={board ? '客户看板' : '客户表格'}>
     {board ? <ContactBoard query={requestQuery} group={config.group_field ?? 'stage'} available={available} open={open} /> : <>

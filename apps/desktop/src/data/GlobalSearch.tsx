@@ -46,7 +46,15 @@ export function GlobalSearch({ keyword, setKeyword, focus, open }: {
       <button type="submit" className="button primary" disabled={!keyword && !input.trim()}><Search aria-hidden="true" />搜索</button>
     </form>
     {query.isError && <DataError error={query.error} />}
-    {!keyword && <section className="panel"><Empty>输入关键词后，按 Enter 搜索。</Empty></section>}
+    {!keyword && <section className="panel global-search-start">
+      <span className="global-search-start-icon"><Search aria-hidden="true" /></span>
+      <h2>从这里查找工作记录</h2>
+      <p>输入关键词并按 Enter，在同一个地方查找客户和相关业务信息。</p>
+      <div className="global-search-types" aria-label="可搜索的内容">
+        <span><UserRound aria-hidden="true" />客户</span><span><Mail aria-hidden="true" />邮件</span>
+        <span><History aria-hidden="true" />跟进记录</span><span><FileText aria-hidden="true" />文件</span>
+      </div>
+    </section>}
     {keyword && query.isPending && <section className="panel"><Empty>正在搜索工作台…</Empty></section>}
     {query.data && <>
       <div className="row-actions global-search-tabs" role="group" aria-label="搜索结果类别">

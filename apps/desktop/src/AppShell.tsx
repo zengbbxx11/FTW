@@ -1,11 +1,12 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import * as Popover from '@radix-ui/react-popover'
-import { ChevronDown, Monitor, PanelLeftClose, PanelLeftOpen, type LucideIcon } from 'lucide-react'
+import { Accessibility, ChevronDown, Monitor, PanelLeftClose, PanelLeftOpen, Search, type LucideIcon } from 'lucide-react'
 import { HelpTip, IconButton, TooltipProvider } from './ui/WorkbenchUI'
 
 type NavigationChild = { id: string; label: string; icon: LucideIcon; active: boolean }
 export type NavigationItem = { kind: string; label: string; active: boolean; icon: LucideIcon; children?: NavigationChild[] }
 const sidebarPreference = 'ftw.navigation.collapsed'
+const motionPreference = 'ftw.ui.reduced-motion'
 const compactWidth = window.matchMedia('(max-width: 1100px)')
 
 function subscribeToWidth(onChange: () => void) {
@@ -23,11 +24,42 @@ export function AppShell({ navigation, navigate, page, children }: {
   navigation: NavigationItem[]; navigate: (kind: string, child?: string) => void; page: string; children: ReactNode
 }) {
   const [collapsed, setCollapsed] = useState(readSidebarPreference)
+  const [reducedMotion, setReducedMotion] = useState(() => localStorage.getItem(motionPreference) === 'true')
+  const navRef = useRef<HTMLElement>(null)
+  const indicatorRef = useRef<HTMLSpanElement>(null)
   const narrow = useSyncExternalStore(subscribeToWidth, () => compactWidth.matches)
   const isCompact = collapsed ?? narrow
+  const activeItem = navigation.find(item => item.active)
+  const activeChild = activeItem?.children?.find(item => item.active)
   const activeGroup = navigation.find(item => item.active && item.children)?.kind
   const [expanded, setExpanded] = useState<string | null>(activeGroup ?? null)
   useEffect(() => { if (activeGroup) setExpanded(activeGroup) }, [activeGroup])
+  useEffect(() => {
+    document.documentElement.dataset.ftwMotion = reducedMotion ? 'reduced' : 'system'
+    localStorage.setItem(motionPreference, String(reducedMotion))
+  }, [reducedMotion])
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    const indicator = indicatorRef.current
+    if (!nav || !indicator) return
+    const selected = Array.from(nav.querySelectorAll<HTMLElement>('[aria-current="page"], [data-active="true"]'))
+      .filter(element => element.getClientRects().length > 0)
+      .sort((a, b) => Number(b.hasAttribute('aria-current')) - Number(a.hasAttribute('aria-current')))[0]
+    if (!selected) { indicator.style.opacity = '0'; return }
+    const update = () => {
+      const parent = nav.getBoundingClientRect()
+      const target = selected.getBoundingClientRect()
+      indicator.style.width = `${target.width}px`
+      indicator.style.height = `${target.height}px`
+      indicator.style.transform = `translate3d(${target.left - parent.left + nav.scrollLeft}px, ${target.top - parent.top + nav.scrollTop}px, 0)`
+      indicator.style.opacity = '1'
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(nav)
+    observer.observe(selected)
+    return () => observer.disconnect()
+  }, [navigation, page, isCompact, expanded])
   function toggle() {
     localStorage.setItem(sidebarPreference, String(!isCompact))
     setCollapsed(!isCompact)
@@ -39,7 +71,9 @@ export function AppShell({ navigation, navigate, page, children }: {
         <div className="brand"><div className="brand-mark" aria-hidden="true">F</div>
           <div className="brand-name">FTW <span>外贸智能工作台</span></div>
         </div>
-        <nav className="app-nav" id="workbench-navigation" aria-label="工作台导航">
+        <nav className="app-nav" id="workbench-navigation" aria-label="工作台导航" ref={navRef}>
+          <span className="app-nav-indicator" ref={indicatorRef} aria-hidden="true" />
+          <span className="sidebar-section-title" aria-hidden="true">工作空间</span>
           {navigation.map(({ kind, label, active, icon: Icon, children: items }) => {
             if (isCompact && items?.length) return <Popover.Root key={kind}>
               <Popover.Trigger asChild><button type="button" className="app-nav-compact-group" data-active={active} aria-label={`${label}子菜单`}>
@@ -86,7 +120,24 @@ export function AppShell({ navigation, navigate, page, children }: {
           </IconButton>
         </div>
       </aside>
-      <main className="workspace" id="workbench" data-page={page} tabIndex={-1}>{children}</main>
+      <div className="workspace-frame">
+        <header className="workspace-topbar">
+          <div className="workspace-location" aria-label="当前位置">
+            <span>工作空间</span><span aria-hidden="true">/</span><strong>{activeItem?.label ?? '工作台'}</strong>
+            {activeChild && <><span aria-hidden="true">/</span><span>{activeChild.label}</span></>}
+          </div>
+          <div className="workspace-top-actions">
+            <button type="button" className="workspace-search" onClick={() => navigate('search')} aria-label="打开全局搜索">
+              <Search aria-hidden="true" /><span>搜索客户、邮件与文件</span><kbd>Ctrl K</kbd>
+            </button>
+            <HelpTip label="减少动效（系统设置也会生效）">
+              <button type="button" className="motion-toggle" aria-label="减少动效" aria-pressed={reducedMotion}
+                onClick={() => setReducedMotion(value => !value)}><Accessibility aria-hidden="true" /><span>减少动效</span></button>
+            </HelpTip>
+          </div>
+        </header>
+        <main className="workspace" id="workbench" data-page={page} tabIndex={-1}>{children}</main>
+      </div>
     </div>
   </TooltipProvider>
 }

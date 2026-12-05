@@ -2,9 +2,9 @@
 
 FTW 是一款运行在 Windows 上的本地外贸工作台，用于管理客户、跟进沟通和邮件开发。你可以自己在桌面操作，也可以让 WorkBuddy、Codex 等支持 MCP 的 Agent 协助处理同一份业务资料。
 
-当前源码版本为 **1.2.10**，支持 Windows 10／11 x64。已发布的便携版可在 [GitHub Releases](https://github.com/zengbbxx11/FTW/releases) 下载；当前实现和验证范围见[项目状态](docs/PROJECT_STATUS.md)。
+当前源码版本为 **1.2.12**，支持 Windows 10／11 x64。已发布的便携版可在 [GitHub Releases](https://github.com/zengbbxx11/FTW/releases) 下载；当前实现和验证范围见[项目状态](docs/PROJECT_STATUS.md)。
 
-![FTW 客户管理界面](docs/ui-review/v1.1.11/maximized.png)
+![FTW 客户管理界面](docs/ui-review/v1.2.12/customers.png)
 
 *客户管理界面，图中使用隔离的示例数据。*
 
@@ -28,6 +28,8 @@ FTW 是一款运行在 Windows 上的本地外贸工作台，用于管理客户�
 工作台侧边栏的「使用指南」包含邮箱、客户、Agent 接入和备份的简明步骤。
 
 侧边栏的客户管理、邮件中心及数据与审计可以展开常用入口；折叠侧栏时，点击对应图标可打开子菜单。在「客户管理 → 公司管理」可按地区、企业类型、业务情况或标签筛选公司，并在右侧快速查看关联业务。
+
+顶部搜索或 `Ctrl+K` 可搜索整个工作台；客户列表中的 `Ctrl+F` 搜索当前视图。顶部「减少动效」可关闭界面动画，也会遵循 Windows 的减少动态效果设置。
 
 点击公司卡片的名称、标签、简介或空白区域可切换右侧详情；卡片内的联系人、样品单、订单和最近动态仍可直接打开对应记录。
 

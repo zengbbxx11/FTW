@@ -35,7 +35,8 @@ const eventIcons = { note: FileText, chat: MessageSquare, sample: Package, email
 const agentEntities: Record<string, string> = { contact: '客户', lead: '候选客户', activity: '跟进记录', email_draft: '邮件草稿',
   email_outbox_job: '邮件队列', customer_field: '客户字段', contact_field_values: '自定义属性' }
 const agentOperations: Record<string, string> = { create: '新建', update: '更新', patch: '补充', queue: '入队',
-  enqueue: '入队', edit: '编辑', request_approval: '提交审核' }
+  enqueue: '入队', edit: '编辑', request_approval: '提交审核', save_company_record: '保存公司档案',
+  set_company_membership: '调整公司归属', create_company_contact: '新增公司联系人' }
 
 export function Dashboard({ navigate, openActivity }: { navigate: (link: DashboardLink) => void; openActivity: (id: string) => void }) {
   const [layout, setLayout] = useState(readLayout)
@@ -110,8 +111,8 @@ export function Dashboard({ navigate, openActivity }: { navigate: (link: Dashboa
   const defaultArrangement = visible.length === defaults.order.length && visible.every((widget, index) => widget === defaults.order[index])
   const renderWidget = (widget: Widget) => <div key={widget} className="dashboard-widget" data-widget={widget}>{panel(widget)}</div>
   return <div className="dashboard-workspace" data-density={current.compact ? 'compact' : 'standard'}>
-    <header className="page-heading">
-      <div><h1>{editing ? '自定义工作台布局' : '工作台'}</h1><p>{editing ? '调整卡片的显示、顺序和默认邮件趋势范围' : '客户开发、邮件待办与近期业务动态'}</p></div>
+    <header className="page-heading dashboard-heading">
+      <div><span className="dashboard-eyebrow">你的本地工作空间</span><h1>{editing ? '自定义工作台布局' : '工作台'}</h1><p>{editing ? '调整卡片的显示、顺序和默认邮件趋势范围' : '客户开发、邮件待办与近期业务动态'}</p></div>
       <div className="row-actions">{editing ? <>
         <button type="button" className="button" onClick={() => { setEditing(null); setStorageError(false) }}><X aria-hidden="true" />取消</button>
         <button type="button" className="button" onClick={() => setEditing(defaults)}><RotateCcw aria-hidden="true" />恢复默认布局</button>
