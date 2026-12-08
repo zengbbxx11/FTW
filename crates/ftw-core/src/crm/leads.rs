@@ -47,15 +47,18 @@ async fn list_rows(
     validation::choice(
         status,
         "review_status",
-        &["", "pending", "rejected", "promoted"],
+        &["", "pending", "rejected", "promoted", "closed"],
     )?;
     let mut query = QueryBuilder::new(
-        "SELECT id,display_name,company_name,country_region,email,review_status,source,website_url,business_summary,
+        "SELECT id,display_name,company_name,country_region,email,
+            CASE WHEN mail_discovery_closed THEN 'closed' ELSE review_status END review_status,source,website_url,business_summary,
             (SELECT COUNT(*) FROM lead_evidence e WHERE e.lead_id=lead_candidates.id) evidence_count
          FROM lead_candidates WHERE 1=1",
     );
-    if !status.is_empty() {
-        query.push(" AND review_status=").push_bind(status);
+    if status == "closed" {
+        query.push(" AND mail_discovery_closed=1");
+    } else if !status.is_empty() {
+        query.push(" AND mail_discovery_closed=0 AND review_status=").push_bind(status);
     }
     if !source.is_empty() {
         query.push(" AND source=").push_bind(source);
@@ -156,7 +159,7 @@ pub async fn get(pool: &SqlitePool, id: &str) -> Result<Reply> {
             record_revision: row.get("record_revision"),
             data_epoch: row.get("data_epoch"),
             input,
-            review_status: row.get("review_status"),
+            review_status: if row.get("mail_discovery_closed") { "closed".to_owned() } else { row.get("review_status") },
             promoted_contact_id: row.get("promoted_contact_id"),
             discovery_message_id,
             source: row.get("source"),

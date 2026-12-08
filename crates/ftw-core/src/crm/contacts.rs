@@ -8,12 +8,20 @@ use sqlx::{sqlite::SqliteRow, QueryBuilder, Row, SqliteConnection, SqlitePool};
 use std::collections::HashMap;
 
 const GENERAL_SYNC_COLUMNS: &str =
-    "(SELECT s.outcome FROM email_messages e LEFT JOIN imap_sync_state s
-    ON s.account_id=e.account_id AND s.folder='INBOX' WHERE e.contact_id=c.id
-    ORDER BY e.submitted_at DESC,e.id DESC LIMIT 1) general_sync_outcome,
-    (SELECT s.last_sync FROM email_messages e LEFT JOIN imap_sync_state s
-    ON s.account_id=e.account_id AND s.folder='INBOX' WHERE e.contact_id=c.id
-    ORDER BY e.submitted_at DESC,e.id DESC LIMIT 1) general_sync_at";
+    "(SELECT s.outcome FROM (
+        SELECT account_id,submitted_at sent_at,id FROM email_messages WHERE contact_id=c.id
+        UNION ALL SELECT e.account_id,coalesce(e.header_sent_at,e.sent_at),e.id
+          FROM external_sent_recipients x JOIN external_sent_messages e ON e.id=x.sent_id
+          WHERE x.contact_id=c.id AND x.purpose IN ('outreach','business') AND e.trusted AND e.local_message_id IS NULL AND NOT x.is_duplicate AND (x.conflict_reviewed OR e.header_id='' OR NOT EXISTS(SELECT 1 FROM external_sent_messages other WHERE other.account_id=e.account_id AND other.header_id=e.header_id AND other.id<>e.id))
+    ) latest LEFT JOIN imap_sync_state s ON s.account_id=latest.account_id AND s.folder='INBOX'
+    ORDER BY latest.sent_at DESC,latest.id DESC LIMIT 1) general_sync_outcome,
+    (SELECT s.last_sync FROM (
+        SELECT account_id,submitted_at sent_at,id FROM email_messages WHERE contact_id=c.id
+        UNION ALL SELECT e.account_id,coalesce(e.header_sent_at,e.sent_at),e.id
+          FROM external_sent_recipients x JOIN external_sent_messages e ON e.id=x.sent_id
+          WHERE x.contact_id=c.id AND x.purpose IN ('outreach','business') AND e.trusted AND e.local_message_id IS NULL AND NOT x.is_duplicate AND (x.conflict_reviewed OR e.header_id='' OR NOT EXISTS(SELECT 1 FROM external_sent_messages other WHERE other.account_id=e.account_id AND other.header_id=e.header_id AND other.id<>e.id))
+    ) latest LEFT JOIN imap_sync_state s ON s.account_id=latest.account_id AND s.folder='INBOX'
+    ORDER BY latest.sent_at DESC,latest.id DESC LIMIT 1) general_sync_at";
 
 fn priority_filter() -> String {
     format!("{}='A'", state_sql("customer_level"))

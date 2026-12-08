@@ -30,11 +30,12 @@ struct Incoming {
     message_role: String,
     handling_revision: i64,
     contact_id: Option<String>,
+    match_state: String,
     non_customer: bool,
 }
 
 async fn incoming(db: &mut SqliteConnection, id: &str) -> Result<Incoming> {
-    sqlx::query_as("SELECT account_id,received_at,lower(sender) sender,message_role,handling_revision,contact_id,non_customer FROM inbox_messages WHERE id=?")
+    sqlx::query_as("SELECT account_id,received_at,lower(sender) sender,message_role,handling_revision,contact_id,match_state,non_customer FROM inbox_messages WHERE id=?")
         .bind(id).fetch_optional(db).await?.ok_or(Failure::Code("mail_not_found"))
 }
 
@@ -197,13 +198,17 @@ pub(super) async fn submit(
             suggested = Some(exact[0].id.clone());
         }
         if exact.is_empty() && lead_id.is_none() {
-            lead_id = sqlx::query_scalar("SELECT id FROM lead_candidates WHERE email_normalized=? AND review_status='pending' ORDER BY mail_discovery DESC,updated_at DESC,id LIMIT 1")
+            lead_id = sqlx::query_scalar("SELECT id FROM lead_candidates WHERE email_normalized=? AND review_status='pending' AND mail_discovery_closed=0 ORDER BY mail_discovery DESC,updated_at DESC,id LIMIT 1")
                 .bind(&normalized).fetch_optional(&mut *db).await?;
             if lead_id.is_none() {
                 let id = super::new_id();
-                crm::leads::write(&mut db, id.clone(), true, candidate.clone(), false, actor)
-                    .await
-                    .map_err(crm_error)?;
+                // Exact active contacts and pending candidates were checked above. A previously
+                // rejected candidate must not prevent a new message from being reviewed.
+                let saved = crm::leads::write(&mut db, id.clone(), true, candidate.clone(), true, actor)
+                    .await.map_err(crm_error)?;
+                if !matches!(saved, CrmReply::LeadUpdated { id: ref saved_id, .. } if saved_id == &id) {
+                    return Err(Failure::Code("mail_discovery_invalid"));
+                }
                 let marked = sqlx::query("UPDATE lead_candidates SET mail_discovery=1 WHERE id=?")
                     .bind(&id)
                     .execute(&mut *db)
@@ -274,6 +279,36 @@ pub(super) async fn resolve(
     let id = target.message_id;
     let actor = Actor::DESKTOP;
     let mut lead_id = current.as_ref().and_then(|item| item.lead_id.clone());
+    if matches!(resolution, DiscoveryResolution::Reopen) {
+        let prior = current.ok_or(Failure::Code("mail_discovery_invalid"))?;
+        if !matches!(prior.state.as_str(), "confirmed" | "rejected") || mail.non_customer {
+            return Err(Failure::Code("mail_discovery_read_only"));
+        }
+        sqlx::query("UPDATE inbox_discoveries SET state='pending',reviewed_by=NULL,revision=revision+1,updated_at=unixepoch() WHERE message_id=?")
+            .bind(&id).execute(&mut *db).await?;
+        if let Some(lead) = lead_id.clone() {
+            let replacement: Option<String> = sqlx::query_scalar("SELECT other.id FROM lead_candidates old JOIN lead_candidates other
+                ON old.email_normalized<>'' AND other.email_normalized=old.email_normalized AND other.id<>old.id
+                WHERE old.id=? AND old.mail_discovery=1 AND other.review_status='pending' AND other.mail_discovery_closed=0
+                ORDER BY other.mail_discovery DESC,other.updated_at DESC,other.id LIMIT 1")
+                .bind(&lead).fetch_optional(&mut *db).await?;
+            if let Some(replacement) = replacement {
+                sqlx::query("UPDATE inbox_discoveries SET lead_id=? WHERE message_id=?")
+                    .bind(&replacement).bind(&id).execute(&mut *db).await?;
+                lead_id = Some(replacement);
+            } else {
+                let n = sqlx::query("UPDATE lead_candidates SET review_status='pending',mail_discovery_closed=0,record_revision=record_revision+1,updated_at=unixepoch()
+                    WHERE id=? AND mail_discovery=1 AND promoted_contact_id IS NULL AND (mail_discovery_closed=1 OR review_status='rejected')")
+                    .bind(&lead).execute(&mut *db).await?.rows_affected();
+                if n > 0 {
+                    super::audit(&mut db, Source::Manual, "lead", &lead, "reopen").await?;
+                }
+            }
+        }
+        record_event(&mut db, &id, actor, "reopen_mail_discovery", None).await?;
+        db.commit().await?;
+        return Ok(Reply::DiscoverySaved { id, contact_id: prior.contact_id, lead_id });
+    }
     if current
         .as_ref()
         .is_some_and(|item| !matches!(item.state.as_str(), "pending" | "screened"))
@@ -349,7 +384,7 @@ pub(super) async fn resolve(
                     _ => return Err(Failure::Code("mail_discovery_invalid")),
                 }
             } else {
-                contact_id.or(mail.contact_id)
+                contact_id.or_else(|| (mail.match_state != "contact").then_some(mail.contact_id).flatten())
             };
             if let Some(contact) = &linked {
                 active_contact(&mut db, contact).await?;
@@ -360,7 +395,7 @@ pub(super) async fn resolve(
                     .filter(|_| classification.is_contact())
                 {
                     sqlx::query("UPDATE external_sent_recipients SET contact_id=?,revision=revision+1
-                        WHERE sent_id=? AND recipient=? AND contact_id IS NULL
+                        WHERE sent_id=? AND recipient=? AND contact_id IS NULL AND NOT is_duplicate
                         AND EXISTS(SELECT 1 FROM contact_methods WHERE contact_id=? AND normalized=? AND kind='email')")
                         .bind(contact).bind(sent).bind(&mail.sender).bind(contact).bind(&mail.sender).execute(&mut *db).await?;
                 }
@@ -381,19 +416,22 @@ pub(super) async fn resolve(
                 external_sent_id,
             )
         }
+        DiscoveryResolution::Reopen => unreachable!(),
     };
     sqlx::query("INSERT INTO inbox_discoveries(message_id,classification,state,note,contact_id,external_sent_id,reviewed_by)
         VALUES (?,?,?,?,?,?,?) ON CONFLICT(message_id) DO UPDATE SET classification=excluded.classification,
         state=excluded.state,note=excluded.note,contact_id=excluded.contact_id,external_sent_id=excluded.external_sent_id,
         reviewed_by=excluded.reviewed_by,revision=inbox_discoveries.revision+1,updated_at=unixepoch()")
-        .bind(&id).bind(classification).bind(state).bind(note).bind(&linked).bind(evidence).bind(actor.id).execute(&mut *db).await?;
+        .bind(&id).bind(&classification).bind(state).bind(note).bind(&linked).bind(evidence).bind(actor.id).execute(&mut *db).await?;
     if let Some(lead) = &lead_id {
-        if let Some(contact) = linked.as_deref().filter(|_| state == "confirmed") {
+        if let Some(contact) = linked.as_deref().filter(|_| state == "confirmed" && matches!(classification.as_str(), "business_reply" | "ordinary_reply" | "declined")) {
             let n = sqlx::query("UPDATE lead_candidates SET review_status='promoted',promoted_contact_id=?,record_revision=record_revision+1,updated_at=unixepoch()
                 WHERE id=? AND mail_discovery=1 AND review_status='pending' AND NOT EXISTS(SELECT 1 FROM lead_candidates WHERE promoted_contact_id=?)")
                 .bind(contact).bind(lead).bind(contact).execute(&mut *db).await?.rows_affected();
             if n > 0 {
                 super::audit(&mut db, Source::Manual, "lead", lead, "promote").await?;
+            } else {
+                close_lead(&mut db, lead).await?;
             }
         } else if state == "rejected" {
             let n = sqlx::query("UPDATE lead_candidates SET review_status='rejected',record_revision=record_revision+1,updated_at=unixepoch()
@@ -403,6 +441,8 @@ pub(super) async fn resolve(
             if n > 0 {
                 super::audit(&mut db, Source::Manual, "lead", lead, "reject").await?;
             }
+        } else if state == "confirmed" {
+            close_lead(&mut db, lead).await?;
         }
     }
     if state == "rejected" {
@@ -426,6 +466,17 @@ pub(super) async fn resolve(
         contact_id: linked,
         lead_id,
     })
+}
+
+async fn close_lead(db: &mut SqliteConnection, lead: &str) -> Result<()> {
+    let n = sqlx::query("UPDATE lead_candidates SET mail_discovery_closed=1,record_revision=record_revision+1,updated_at=unixepoch()
+        WHERE id=? AND mail_discovery=1 AND review_status='pending' AND mail_discovery_closed=0
+        AND NOT EXISTS(SELECT 1 FROM inbox_discoveries WHERE lead_id=? AND state='pending')")
+        .bind(lead).bind(lead).execute(&mut *db).await?.rows_affected();
+    if n > 0 {
+        super::audit(db, Source::Manual, "lead", lead, "close_mail_discovery").await?;
+    }
+    Ok(())
 }
 
 async fn active_contact(db: &mut SqliteConnection, id: &str) -> Result<()> {
@@ -452,16 +503,31 @@ pub(super) async fn queue(
     account: Option<&str>,
     offset: u32,
     after: Option<i64>,
+    contact: Option<&str>,
+    keyword: Option<&str>,
+    include_linked: bool,
 ) -> Result<Reply> {
+    if let Some(keyword) = keyword { super::super::check_text(keyword, 320)?; }
+    // Existing small offsets still work. Returned opaque offsets encode a rowid cursor,
+    // so processing earlier rows cannot shift subsequent pages.
+    const CURSOR_FLAG: u32 = 1 << 31;
+    let cursor = after.or_else(|| (offset & CURSOR_FLAG != 0).then_some(i64::from(offset & !CURSOR_FLAG)));
+    let legacy_offset = if cursor.is_some() { 0 } else { offset };
     let mut db = pool.begin().await?;
     let query = format!("SELECT i.rowid discovery_cursor,{} WHERE i.message_role='correspondence' AND i.non_customer=0
        AND (?1 IS NULL OR i.account_id=?1) AND i.rowid>coalesce(?2,0)
        AND NOT EXISTS(SELECT 1 FROM inbox_discoveries d WHERE d.message_id=i.id)
-       ORDER BY i.rowid LIMIT 21 OFFSET ?3", store::RECEIVE.trim_start_matches("SELECT "));
+       AND (?4 IS NULL OR i.contact_id=?4)
+       AND (?5 IS NULL OR instr(lower(i.subject || ' ' || i.sender),lower(?5))>0)
+       AND (?6 OR i.match_state NOT IN ('thread','manual'))
+       ORDER BY i.rowid LIMIT 21 OFFSET ?3", store::RECEIVE_ROW.trim_start_matches("SELECT "));
     let mut rows = sqlx::query(&query)
         .bind(account)
-        .bind(after)
-        .bind(i64::from(offset))
+        .bind(cursor)
+        .bind(i64::from(legacy_offset))
+        .bind(contact)
+        .bind(keyword.filter(|value| !value.trim().is_empty()))
+        .bind(include_linked)
         .map(|r| (r.get::<i64, _>("discovery_cursor"), store::row(r)))
         .fetch_all(&mut *db)
         .await?;
@@ -469,7 +535,8 @@ pub(super) async fn queue(
     rows.truncate(20);
     let next_cursor = rows.last().map(|(id, _)| *id);
     let rows = rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>();
-    let next_offset = has_more.then_some(offset + rows.len() as u32);
+    let next_offset = next_cursor.and_then(|value| u32::try_from(value).ok())
+        .filter(|value| *value < CURSOR_FLAG).filter(|_| has_more).map(|value| value | CURSOR_FLAG);
     let stamp = epoch(&mut db).await?;
     db.commit().await?;
     Ok(Reply::DiscoveryQueue {

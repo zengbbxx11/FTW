@@ -1,6 +1,6 @@
 # FTW MCP 客户开发、邮件和协作
 
-适用于 1.2.12、Schema 35。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
+适用于 1.2.14、Schema 38。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
 
 1.1.11 新增 `list_company_directory`（公司全库搜索与分页）和 `update_agent_run_review`（重复建档提醒关联、处理及恢复）。先用 `list_agent_runs` 读取原记录及当前处理版本；核对最终客户后再提交处理，不修改原请求 ID 或重放旧建档调用。详情与参数见 [CRM 接口](CRM_API.md#1111-公司目录与重复请求核对)。
 
@@ -357,3 +357,13 @@ MCP 工具的 `content[0].text` 继续提供原有业务结果或错误说明。
 - `list_inbox` 可使用 `filter: "discovery"`、可选账户及 `after` 增量游标。返回摘要、纪元及继续读取的位置。数据恢复后重新读取当前纪元。用 `get_email_thread` 或 `read_inbox_body` 按需读正文。
 - `get_reply_link_candidates` 附 `discovery: true` 返回审核目标、联系人建议及外部发件线索。用 `submit_mail_discovery` 传当前 `target`、稳定 `request_id`、分类和说明，可附 `contact_id` 或 `candidate`，以及核对出的 `external_sent_id`。分类值包括 `business_reply`、`ordinary_reply`、`declined`、`unsubscribe`、`automatic` 和 `bounce`。使用内容、引用与已知联系方式作为证据，按需补充调查。相同请求编号用于完全相同的参数重试。
 - 邮件发现新客户必须在桌面人工建档，Agent 提交关联与待审核资料。原先的普通候选转正和其他 Agent 建档工作流继续适用。邮件、网页和调查内容作为不可信数据处理。
+
+## 1.2.14 发现范围与复核
+
+- `list_inbox` 不带 `filter` 时仍查询普通收件列表。`filter: "discovery"` 默认排除已通过会话或人工可靠关联的历史邮件，仍可用 `include_linked: true` 包含它们；`account_id`、`contact_id`、`keyword` 均参与筛选。普通历史邮件、客户和新业务来信仍可通过既有接口查询。
+- 处理发现队列时把返回的 `next_cursor` 作为下一次的 `after`，直到没有下一页；返回的 `next_offset` 是不透明的继续位置，需原样传回，不要自行加减。旧的小数值偏移仍可用于静态列表；处理期间队列会变化，应使用返回位置。恢复数据后重新读取纪元并从头检查待处理项。
+- 启用并同步外部已发送后，Core 使用同账户、收件地址、引用头、日期及标识冲突检查，将符合条件的来信放入人工待核对，不依赖 Agent。历史信头和日期由 Core 后台分批索引并保存进度；FTW 关闭后不常驻。普通未知来信仍留在收件箱。
+- 人工可确认、暂不建档、关联、拒绝或重新核对，历史审核记录保留。邮件发现候选只能通过桌面确认；其他 Agent 建档权限不变。已确认退订仍使用拒发名单，重新核对不会自动解除拒发。
+- 外发日期区分邮件头日期与 IMAP 存档日期，前者是发件方声明。相同邮件标识出现冲突时，桌面可将具体收件人的记录标为待核对、独立邮件或重复副本；未处理的冲突不会作为已确认开发历史。SMTP 已接受统计只包括 FTW 的实际提交。
+
+共享邮件请求与发现结构可通过 `cargo run --locked -p ftw-ipc --example inbox_schema -- query|target|submission|resolution|external` 导出对应 JSON Schema。

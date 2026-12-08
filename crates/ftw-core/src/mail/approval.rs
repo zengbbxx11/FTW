@@ -1062,6 +1062,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn new_external_history_is_rechecked_before_both_send_modes() {
+        for automatic in [false, true] {
+            let (directory, service, contact) = setup().await;
+            let service = service.with_send_ledger(directory.path()).await;
+            let draft = new_draft(&service, contact).await;
+            if automatic {
+                let Reply::AgentMailSettings { mut policy, .. } = service.policy_settings().await.unwrap() else { panic!() };
+                policy.mode = "automatic".into();
+                policy.accounts = vec!["acct".into()];
+                policy.purposes = vec!["first_outreach".into()];
+                service.change_policy(policy, Some(vec![ftw_ipc::agent::LOCAL_AGENT_ID.into()])).await.unwrap();
+                let result = service.local_agent_session(AgentCommand::SendAuthorized {
+                    token: ftw_ipc::mail::Secret(String::new()), id: draft.clone(), revision: 1,
+                    purpose: "first_outreach".into(), task_id: "fixture".into(), request_id: "guard".into(),
+                }).await;
+                assert!(matches!(result, Response::Mail { .. }), "{result:?}");
+            } else {
+                let (revision, digest) = submit_review(&service, &draft).await;
+                service.record_approval(&draft, revision, &digest, None).await.unwrap();
+                service.enqueue(&draft, super::super::agent_actor()).await.unwrap();
+            }
+            sqlx::raw_sql("INSERT INTO external_sent_messages(id,account_id,header_id,header_hash,sender,subject,sent_at,raw_header,trusted)
+                VALUES('external','acct','external@test','hash','sender@example.test','Fixture',1700000000,X'00',1);
+                INSERT INTO external_sent_recipients(sent_id,recipient) VALUES('external','receiver@example.test');")
+                .execute(&service.pool).await.unwrap();
+            service.send_next_with(|_| panic!("external evidence must be checked before SMTP")).await.unwrap();
+            let outcome: String = sqlx::query_scalar("SELECT outcome FROM email_outbox_jobs WHERE draft_id=?")
+                .bind(&draft).fetch_one(&service.pool).await.unwrap();
+            assert_eq!(outcome, "outreach_external_review_required");
+            service.pool.close().await;
+        }
+    }
+
+    #[tokio::test]
     async fn unresolved_templates_are_blocked_before_review_and_smtp() {
         let (_directory, service, contact) = setup().await;
         let id = new_draft(&service, contact).await;

@@ -850,7 +850,7 @@ mod tests {
             .execute(&pool).await.unwrap();
         pool.close().await;
         let pool = crate::storage::open(&data, dir.path()).await.unwrap();
-        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 36);
+        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 38);
         let Reply::CompanyRecord { profile, details } = get_profile(&pool, "legacy").await.unwrap()
         else {
             panic!("profile")

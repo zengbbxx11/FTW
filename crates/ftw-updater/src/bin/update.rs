@@ -66,11 +66,27 @@ fn run() -> ftw_updater::Result<()> {
         }
         _ => return Err("unsupported update command".into()),
     };
-    ftw_updater::apply(&target, source, legacy_transition)?;
-    message(
-        "FTW 已更新并重新打开。原有数据和邮箱配置已保留。",
-        MB_OK | MB_ICONINFORMATION,
-    );
+    let mut restart_requested = true;
+    let mut quiet = false;
+    for arg in args {
+        match arg.to_str() {
+            Some("--no-restart") if !legacy_transition => restart_requested = false,
+            Some("--quiet") if !legacy_transition => quiet = true,
+            _ => return Err("unsupported update option".into()),
+        }
+    }
+    let restart = ftw_updater::apply(&target, source, legacy_transition, restart_requested)?;
+    let text = match restart {
+        ftw_updater::RestartStatus::Ready => "FTW 已更新并打开。原有数据和邮箱配置已保留。",
+        ftw_updater::RestartStatus::Unconfirmed => "FTW 已更新，但尚未确认工作台窗口打开。请检查窗口，必要时手动打开 FTW。原有数据和邮箱配置已保留。",
+        ftw_updater::RestartStatus::Failed => "FTW 已更新，但工作台未能自动打开。请手动打开 FTW。原有数据和邮箱配置已保留。",
+        ftw_updater::RestartStatus::Skipped => "FTW 已更新。请使用日常 Windows 用户账户打开工作台。原有数据和邮箱配置已保留。",
+    };
+    if quiet {
+        println!("{text}");
+    } else {
+        message(text, MB_OK | MB_ICONINFORMATION);
+    }
     Ok(())
 }
 
@@ -78,7 +94,11 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            message(&format!("更新未完成，原工作台数据未被覆盖。\n请确认 FTW 和 WorkBuddy 已关闭后重试。\n\n{error}"), MB_OK | MB_ICONERROR);
+            if env::args_os().any(|arg| arg == "--quiet") {
+                eprintln!("更新未完成，原工作台数据未被覆盖：{error}");
+            } else {
+                message(&format!("更新未完成，原工作台数据未被覆盖。\n请确认 FTW 和 WorkBuddy 已关闭后重试。\n\n{error}"), MB_OK | MB_ICONERROR);
+            }
             ExitCode::FAILURE
         }
     }

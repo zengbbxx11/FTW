@@ -8,7 +8,7 @@ use std::{
         fs::OpenOptionsExt,
     },
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -145,7 +145,20 @@ fn replace(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn apply(target: &Path, source: &Path, legacy_transition: bool) -> Result<()> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestartStatus {
+    Ready,
+    Unconfirmed,
+    Failed,
+    Skipped,
+}
+
+pub fn apply(
+    target: &Path,
+    source: &Path,
+    legacy_transition: bool,
+    restart: bool,
+) -> Result<RestartStatus> {
     let target = fs::canonicalize(target)?;
     let source = fs::canonicalize(source)?;
     if matching_path(&target, &source) || !target.join("portable.flag").is_file() {
@@ -240,8 +253,103 @@ pub fn apply(target: &Path, source: &Path, legacy_transition: bool) -> Result<()
         installed.push((name, *existed));
     }
     drop(lock);
-    Command::new(target.join("workbench.exe"))
-        .current_dir(&target)
-        .spawn()?;
-    Ok(())
+    Ok(if restart {
+        restart_workbench(&target)
+    } else {
+        RestartStatus::Skipped
+    })
+}
+
+fn restart_workbench(target: &Path) -> RestartStatus {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_nanos() as u64);
+    let token = format!("{:08x}{nonce:016x}", std::process::id());
+    let marker = target.join(format!(".ftw-ready-{token}"));
+    let can_confirm = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&marker)
+        .is_ok();
+    let mut command = Command::new(target.join("workbench.exe"));
+    command.current_dir(target);
+    if can_confirm {
+        command.env("FTW_UPDATE_READY", &token);
+    }
+    let status = match command.spawn() {
+        Ok(mut child) if can_confirm => {
+            wait_for_window(&mut child, &marker, Duration::from_secs(15))
+        }
+        Ok(_) => RestartStatus::Unconfirmed,
+        Err(_) => RestartStatus::Failed,
+    };
+    if can_confirm {
+        let _ = fs::remove_file(marker);
+    }
+    status
+}
+
+fn wait_for_window(child: &mut Child, marker: &Path, limit: Duration) -> RestartStatus {
+    let deadline = Instant::now() + limit;
+    loop {
+        if fs::read(marker).is_ok_and(|bytes| bytes == b"ready") {
+            return RestartStatus::Ready;
+        }
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return RestartStatus::Failed,
+            Ok(None) => {}
+        }
+        if Instant::now() >= deadline {
+            return RestartStatus::Unconfirmed;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_child_fixture() {
+        match std::env::var("FTW_UPDATER_TEST_CHILD").as_deref() {
+            Ok("ready") => fs::write(
+                std::env::var_os("FTW_UPDATER_TEST_MARKER").unwrap(),
+                b"ready",
+            )
+            .unwrap(),
+            Ok("wait") => thread::sleep(Duration::from_secs(3)),
+            _ => {}
+        }
+    }
+
+    fn child(mode: &str, marker: &Path) -> Child {
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "install::tests::restart_child_fixture"])
+            .env("FTW_UPDATER_TEST_CHILD", mode)
+            .env("FTW_UPDATER_TEST_MARKER", marker)
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn restart_requires_window_acknowledgement() {
+        let marker = std::env::temp_dir().join(format!("ftw-ready-test-{}", std::process::id()));
+        fs::write(&marker, b"").unwrap();
+        let mut ready = child("ready", &marker);
+        assert_eq!(
+            wait_for_window(&mut ready, &marker, Duration::from_secs(10)),
+            RestartStatus::Ready
+        );
+        let _ = ready.wait();
+        fs::write(&marker, b"").unwrap();
+        let mut waiting = child("wait", &marker);
+        assert_eq!(
+            wait_for_window(&mut waiting, &marker, Duration::from_millis(100)),
+            RestartStatus::Unconfirmed
+        );
+        let _ = waiting.kill();
+        let _ = waiting.wait();
+        let _ = fs::remove_file(marker);
+    }
 }

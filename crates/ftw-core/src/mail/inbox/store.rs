@@ -253,6 +253,7 @@ pub(super) async fn save(
             .bind(&mail.subject).bind(mail.body).bind(serde_json::json!(mail.attachments).to_string()).bind(at).bind(raw).bind(mail.kind)
             .bind(mail.role).bind(match_state).bind(!oversized).bind(reply_to_sent)
             .execute(&mut *tx).await?;
+        references(&mut tx, &id, &mail.reply_ids).await?;
         if let (Some((outbox, _, _)), Some(report)) = (delivery, mail.delivery) {
             sqlx::query("INSERT INTO mail_delivery_events(inbox_id,outbox_id,action,status) VALUES (?,?,?,?)")
                 .bind(&id).bind(outbox).bind(report.action).bind(report.status).execute(&mut *tx).await?;
@@ -266,6 +267,21 @@ pub(super) async fn save(
         ON CONFLICT(account_id,folder,uid_validity,uid) DO NOTHING")
         .bind(account).bind(FOLDER).bind(i64::from(validity)).bind(i64::from(uid)).bind(id).execute(&mut *tx).await?;
     tx.commit().await?;
+    Ok(())
+}
+
+pub(super) async fn references(
+    db: &mut SqliteConnection,
+    id: &str,
+    references: &[String],
+) -> Result<()> {
+    for reference in references.iter().filter(|reference| !reference.is_empty()) {
+        sqlx::query("INSERT OR IGNORE INTO inbox_reference_ids(message_id,header_id) VALUES (?,?)")
+            .bind(id)
+            .bind(reference)
+            .execute(&mut *db)
+            .await?;
+    }
     Ok(())
 }
 
@@ -579,11 +595,19 @@ pub(super) async fn suggest_link(
 }
 
 pub(crate) const NEEDS_REVIEW: &str = "(EXISTS(SELECT 1 FROM inbox_discoveries d WHERE d.message_id=i.id AND d.state='pending') OR (i.non_customer=0 AND i.message_role='correspondence' AND (i.contact_id IS NULL OR i.match_state='contact') AND (
-    EXISTS(SELECT 1 FROM contacts c WHERE c.id=i.contact_id AND c.archived_at IS NULL)
-    OR EXISTS(SELECT 1 FROM contact_methods m JOIN contacts c ON c.id=m.contact_id WHERE m.kind='email' AND m.normalized=lower(i.sender) AND c.archived_at IS NULL)
-    OR EXISTS(SELECT 1 FROM inbox_link_suggestions s JOIN contacts c ON c.id=s.contact_id WHERE s.message_id=i.id AND c.archived_at IS NULL) AND NOT EXISTS(SELECT 1 FROM inbox_discoveries d WHERE d.message_id=i.id))))";
+    (NOT EXISTS(SELECT 1 FROM inbox_discoveries d WHERE d.message_id=i.id) AND (
+      EXISTS(SELECT 1 FROM contacts c WHERE c.id=i.contact_id AND c.archived_at IS NULL)
+      OR EXISTS(SELECT 1 FROM contact_methods m JOIN contacts c ON c.id=m.contact_id WHERE m.kind='email' AND m.normalized=lower(i.sender) AND c.archived_at IS NULL)
+      OR EXISTS(SELECT 1 FROM inbox_link_suggestions s JOIN contacts c ON c.id=s.contact_id WHERE s.message_id=i.id AND c.archived_at IS NULL)))
+    OR (NOT EXISTS(SELECT 1 FROM inbox_discoveries d WHERE d.message_id=i.id AND d.state IN ('confirmed','rejected')) AND EXISTS(
+      SELECT 1 FROM inbox_reference_ids r JOIN external_sent_messages e ON e.account_id=i.account_id AND e.header_id=r.header_id
+      JOIN external_sent_reference_recipients x ON x.sent_id=e.id AND x.recipient=lower(i.sender)
+      WHERE r.message_id=i.id AND e.header_id<>'' AND e.trusted AND x.reference_unambiguous AND e.local_message_id IS NULL AND coalesce(e.header_sent_at,e.sent_at)<=i.received_at))
+    )))";
 
-pub(super) const RECEIVE: &str = "SELECT i.id,i.account_id,i.contact_id,c.display_name contact_name,i.thread_id,i.sender,i.subject,i.received_at,i.kind,1 received,i.body_text,i.attachment_names,i.message_role,i.match_state,i.body_complete,i.download_outcome,i.non_customer,i.handling_revision
+pub(super) const RECEIVE: &str = "SELECT i.id,i.account_id,i.contact_id,c.display_name contact_name,i.thread_id,i.sender,i.subject,i.received_at,i.kind,1 received,i.body_text,i.attachment_names,i.message_role,i.match_state,i.body_complete,i.download_outcome,i.non_customer,i.handling_revision,EXISTS(SELECT 1 FROM inbox_discoveries d WHERE d.message_id=i.id AND d.state='pending') discovery_pending
+    FROM inbox_messages i LEFT JOIN contacts c ON c.id=i.contact_id";
+pub(super) const RECEIVE_ROW: &str = "SELECT i.id,i.account_id,i.contact_id,c.display_name contact_name,i.thread_id,i.sender,i.subject,i.received_at,i.kind,1 received,i.message_role,i.match_state,i.body_complete,i.download_outcome,i.non_customer,i.handling_revision,EXISTS(SELECT 1 FROM inbox_discoveries d WHERE d.message_id=i.id AND d.state='pending') discovery_pending
     FROM inbox_messages i LEFT JOIN contacts c ON c.id=i.contact_id";
 
 pub(super) async fn list(
@@ -595,7 +619,7 @@ pub(super) async fn list(
     keyword: Option<String>,
     filter: ftw_ipc::inbox::InboxFilter,
 ) -> Result<Reply> {
-    let mut query = QueryBuilder::new(RECEIVE);
+    let mut query = QueryBuilder::new(RECEIVE_ROW);
     query.push(" WHERE 1=1");
     if let Some(account) = account {
         query.push(" AND i.account_id=").push_bind(account);
@@ -657,7 +681,7 @@ pub(super) async fn thread(pool: &SqlitePool, id: &str, offset: u32) -> Result<R
     let query = format!(
         "{RECEIVE} WHERE i.thread_id=?
          UNION ALL SELECT e.id,e.account_id,e.contact_id,c.display_name,COALESCE(e.conversation_id,'sent:' || e.id),
-            e.from_address,e.subject,e.submitted_at,'smtp_accepted',0,e.body_text,'[]','outgoing','thread',1,NULL,0,1
+            e.from_address,e.subject,e.submitted_at,'smtp_accepted',0,e.body_text,'[]','outgoing','thread',1,NULL,0,1,0
          FROM email_messages e JOIN contacts c ON c.id=e.contact_id
            WHERE COALESCE(e.conversation_id,'sent:' || e.id)=?
          ORDER BY 8,1 LIMIT ? OFFSET ?",
@@ -706,6 +730,7 @@ pub(super) fn row(r: SqliteRow) -> InboxRow {
         download_outcome: r.get("download_outcome"),
         non_customer: r.get("non_customer"),
         handling_revision: r.get("handling_revision"),
+        discovery_pending: r.get("discovery_pending"),
     }
 }
 

@@ -340,7 +340,7 @@
   .order-item-editor { grid-template-columns: 1fr 1fr; }
 }
 .contact-drawer { z-index: 2; border-color: var(--ftw-border); color: var(--ftw-ink); background: var(--ftw-bg); }
-.contact-drawer-header { padding: .5rem .75rem; background: var(--ftw-surface); border-color: var(--ftw-border); }
+.contact-drawer-header { padding: .5rem .75rem; background: var(--ftw-surface); }
 .contact-drawer-header .button { min-height: 1.75rem; font-size: 1.25rem; line-height: 1; }
 .contact-drawer-body { padding: .75rem; }
 .contact-drawer .panel { padding: .72rem; margin-bottom: .6rem; }
@@ -394,7 +394,6 @@ html .customer-status[data-stage], html .stage-tag[data-stage], html .customer-s
 @media (min-width: 1280px) {
   .contact-workbench:has(.contact-drawer[open]:not(:modal)) {
     display: grid;
-    grid-template-columns: minmax(0,1fr) var(--ftw-drawer-width);
     gap: var(--ftw-gutter);
     align-items: start;
   }

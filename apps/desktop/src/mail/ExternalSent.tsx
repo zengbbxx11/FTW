@@ -103,7 +103,8 @@ function SentDetail({ initial }: { initial: SentRecord }) {
     if (destination) return inboxCall({ action: 'export_external_sent', id: initial.id, destination }, 'saved')
   } })
   return <section className="reply-match-guidance">
-    <h3>{record.subject}</h3><p>{record.sender} · {dateLabel(record.sent_at)} · {record.original_saved ? '本地原件已保存' : '本地已保留邮件信头'}</p>
+    <h3>{record.subject}</h3><p>{record.sender || '发件人无法识别'} · {dateLabel(record.sent_at)}（{record.sent_at_source === 'header' ? '邮件头日期' : '邮箱存档日期'}） · {record.original_saved ? '本地原件已保存' : '本地已保留邮件信头'}</p>
+    {!record.trusted && <p className="muted">信头不完整或发件人未核实，此记录仅供人工核对。</p>}
     {record.conflict && <p className="alert warning">同一邮件标识有多个信头版本，请结合原文核实。</p>}
     {!record.trusted && <p className="muted">当前信头不足以验证发件身份，可作为人工参考。</p>}
     <div className="row-actions">
@@ -116,21 +117,24 @@ function SentDetail({ initial }: { initial: SentRecord }) {
     {exportMail.data && <p role="status">已另存原始邮件。</p>}
     {text !== null && <p className="mail-body">{text || '没有可显示的纯文本正文。'}</p>}
     {next !== null && <button type="button" className="button" disabled={body.isPending} onClick={() => body.mutate(next)}>继续读取原文</button>}
-    {record.recipients.map(item => <Purpose key={item.address + ':' + item.revision} id={record.id} item={item} />)}
+    {record.recipients.map(item => <Purpose key={item.address + ':' + item.revision} id={record.id} item={item} conflict={record.conflict} />)}
   </section>
 }
 
-function Purpose({ id, item }: { id: string; item: SentRecord['recipients'][number] }) {
+function Purpose({ id, item, conflict }: { id: string; item: SentRecord['recipients'][number]; conflict: boolean }) {
   const cache = useQueryClient()
   const [purpose, setPurpose] = useState(item.purpose)
   const [contact, setContact] = useState(item.contact_id ?? '')
+  const initialResolution = item.is_duplicate ? 'duplicate' : item.conflict_reviewed ? 'unique' : 'unresolved'
+  const [resolution, setResolution] = useState<'unresolved' | 'unique' | 'duplicate'>(initialResolution)
   const [lookup, setLookup] = useState(false)
   const versions = useQuery({ queryKey: ['core-changes'], queryFn: () => invoke<Versions>('core_changes') })
   const query: ContactQuery = { keyword: item.address, quick_view: '', country: '', stage: '', level: '', customer_type: '', source: '', archive: 'active', sort: 'name', offset: 0 }
   const customers = useQuery({ queryKey: ['contacts', query], enabled: lookup,
     queryFn: () => request({ action: 'list_contacts', query }, 'contacts') })
   const save = useMutation({ mutationFn: () => inboxCall({ action: 'set_external_purpose',
-    target: { id, recipient: item.address, epoch: versions.data!.epoch, revision: item.revision }, purpose, contact_id: contact || null }, 'saved'),
+    target: { id, recipient: item.address, epoch: versions.data!.epoch, revision: item.revision }, purpose, contact_id: contact || null,
+    conflict_resolution: conflict ? resolution : undefined }, 'saved'),
     onSuccess: () => Promise.all(['external-sent-detail', 'external-sent', 'mail-discovery'].map(key => cache.invalidateQueries({ queryKey: [key] }))) })
   return <div className="inline-form">
     <strong>{item.address}</strong>
@@ -138,13 +142,16 @@ function Purpose({ id, item }: { id: string; item: SentRecord['recipients'][numb
       <Field label="已发邮件用途"><Select value={purpose} onChange={event => setPurpose(event.target.value as ExternalPurpose)}>
         <option value="unknown">用途待核对</option><option value="outreach">开发邮件</option><option value="business">普通业务邮件</option>
       </Select></Field>
+      {conflict && <Field label="邮件标识冲突"><Select value={resolution} onChange={event => setResolution(event.target.value as typeof resolution)}>
+        <option value="unresolved">仍待核对</option><option value="unique">确认是独立邮件</option><option value="duplicate">确认是重复副本</option>
+      </Select></Field>}
       {lookup && <Field label="关联客户"><Select value={contact} onChange={event => setContact(event.target.value)}>
         <option value="">暂不关联</option>{customers.data?.rows.map(row => <option key={row.id} value={row.id}>{row.display_name} {row.company_name}</option>)}
       </Select></Field>}
     </div>
     <div className="form-footer">
       {!lookup && <button type="button" className="button" onClick={() => setLookup(true)}>{contact ? '更改客户关联' : '查找此邮箱的客户'}</button>}
-      <button type="button" className="button primary" disabled={!versions.data || save.isPending || (purpose === item.purpose && contact === (item.contact_id ?? ''))}
+      <button type="button" className="button primary" disabled={!versions.data || save.isPending || (purpose === item.purpose && contact === (item.contact_id ?? '') && resolution === initialResolution)}
         onClick={() => save.mutate()}>确认用途</button>
     </div>
     {(save.isError || customers.isError) && <Failure error={save.error ?? customers.error} />}

@@ -19,6 +19,19 @@ pub enum InboxFilter {
     Discovery,
 }
 
+/// Shared list parameters used by MCP; empty values retain the original inbox defaults.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct InboxQuery {
+    pub contact_id: Option<String>,
+    pub account_id: Option<String>,
+    pub keyword: Option<String>,
+    pub offset: u32,
+    pub filter: InboxFilter,
+    pub after: Option<i64>,
+    pub include_linked: bool,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
@@ -58,6 +71,8 @@ pub enum Command {
         target: ExternalTarget,
         purpose: ExternalPurpose,
         contact_id: Option<String>,
+        #[serde(default)]
+        conflict_resolution: Option<String>,
     },
     DiscoveryDetail {
         id: String,
@@ -143,6 +158,12 @@ pub enum AgentCommand {
         account_id: Option<String>,
         offset: u32,
         after: Option<i64>,
+        #[serde(default)]
+        contact_id: Option<String>,
+        #[serde(default)]
+        keyword: Option<String>,
+        #[serde(default)]
+        include_linked: bool,
     },
     SyncSent {
         account_id: String,
@@ -218,7 +239,11 @@ pub struct Row {
     pub non_customer: bool,
     #[serde(default)]
     pub handling_revision: i64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub discovery_pending: bool,
 }
+
+fn is_false(value: &bool) -> bool { !*value }
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ReviewCandidate {
@@ -370,7 +395,7 @@ pub struct DiscoverySubmission {
     pub external_sent_id: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "decision", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DiscoveryResolution {
     Confirm {
@@ -387,6 +412,7 @@ pub enum DiscoveryResolution {
     Reject {
         note: String,
     },
+    Reopen,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -446,13 +472,17 @@ impl ExternalPurpose {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct ExternalSent {
     pub id: String,
     pub account_id: String,
     pub sender: String,
     pub subject: String,
     pub sent_at: i64,
+    #[serde(default)]
+    pub internal_date: i64,
+    #[serde(default)]
+    pub sent_at_source: String,
     pub original_saved: bool,
     pub trusted: bool,
     pub conflict: bool,
@@ -462,10 +492,14 @@ pub struct ExternalSent {
     pub recipients: Vec<ExternalRecipient>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct ExternalRecipient {
     pub address: String,
     pub purpose: String,
     pub contact_id: Option<String>,
     pub revision: i64,
+    #[serde(default)]
+    pub conflict_reviewed: bool,
+    #[serde(default)]
+    pub is_duplicate: bool,
 }

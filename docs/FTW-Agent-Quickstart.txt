@@ -1,6 +1,6 @@
 FTW · WorkBuddy 和 Codex 接入说明（Windows）
 
-适用于 FTW 1.2.13。Schema 36，当前提供 113 个 MCP 工具。
+适用于 FTW 1.2.15。Schema 38，当前提供 113 个 MCP 工具。
 
 1. 使用同一份工作台
 
@@ -52,3 +52,5 @@ FTW · WorkBuddy 和 Codex 接入说明（Windows）
 
 外部邮件客户发现
 用户可在「邮件中心 → 外部已发送」按需同步，默认回溯 90 天。Agent 用 list_inbox 的 discovery 筛选找来信，按需读取正文。用 get_reply_link_candidates 的 discovery 模式获取审核目标和关联依据，通过 submit_mail_discovery 提交分类、证据和客户资料。由桌面人工核对后建档或关联。相同收件地址已有可信外部发信且用途待核对时，先请用户确认用途再尝试首次开发。
+
+发现队列默认排除已可靠关联的历史邮件；确需检查时传 include_linked: true，普通 list_inbox 不受影响。逐页处理时，把返回的 next_cursor 作为下一次 after；next_offset 如使用，必须原样传回。Core 可在 Agent 离线时将符合外发引用线索的来信放入人工待核对；FTW 需运行并同步相应邮箱。

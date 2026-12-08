@@ -628,40 +628,7 @@ impl MailService {
                 request_id,
                 targets,
                 non_customer,
-            } => {
-                let operation = "classify_inbox_messages";
-                if let Err(existing) = crate::agent::claim_for(
-                    &self.pool,
-                    operation,
-                    &request_id,
-                    &(&targets, non_customer),
-                    Some(&id),
-                )
-                .await
-                {
-                    return existing;
-                }
-                let reply = super::inbox::response(
-                    super::inbox::store::classify(
-                        &self.pool,
-                        Actor {
-                            agent_run_id: Some(&request_id),
-                            ..actor
-                        },
-                        targets,
-                        non_customer,
-                    )
-                    .await,
-                );
-                return crate::agent::finish_for(
-                    &self.pool,
-                    operation,
-                    &request_id,
-                    reply,
-                    Some(&id),
-                )
-                .await;
-            }
+            } => return self.classify_inbox_for_agent(actor, request_id, targets, non_customer).await,
             Collaboration::ArchiveView {
                 id,
                 expected_revision,

@@ -59,13 +59,15 @@ function ReviewForm({ row, record, saved }: Props & { record: DiscoveryRecord })
   }
   const mutation = useMutation({
     mutationFn: resolve,
-    onSuccess: result => done(result.kind === 'discovery_saved' && result.contact_id ? '已确认客户关联。' : '已保存邮件审核结果。'),
+    onSuccess: (result, resolution) => done(resolution.decision === 'reopen' ? '已重新打开邮件核对。' : result.kind === 'discovery_saved' && result.contact_id ? '已确认客户关联。' : '已保存邮件审核结果。'),
   })
   const proposal = record.proposed
   const canCreate = ['business_reply', 'ordinary_reply', 'declined'].includes(classification) && row.message_role === 'correspondence' && !!row.sender
   const final = record.state === 'confirmed' || record.state === 'rejected'
   if (final) return <div className="reply-match-guidance"><strong>{record.state === 'confirmed' ? '已确认' : '已拒绝'}</strong>
-    {record.classification && <p>{labels[record.classification]}</p>}{record.note && <p className="mail-body">{record.note}</p>}</div>
+    {record.classification && <p>{labels[record.classification]}</p>}{record.note && <p className="mail-body">{record.note}</p>}
+    <button type="button" className="button" disabled={mutation.isPending || stale} onClick={() => mutation.mutate({ decision: 'reopen' })}>重新核对</button>
+    {mutation.isError && <p className="alert error" role="alert">{mailError(mutation.error)}</p>}</div>
   if (stale) return <div className="alert warning" role="status">邮件或建议已变化。请重新打开邮件并核对最新资料。</div>
   const evidence = { classification, note, external_sent_id: proof || null }
   if (creating) return <ContactEditor key={row.id} initialInput={{

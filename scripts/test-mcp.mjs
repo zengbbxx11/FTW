@@ -97,7 +97,7 @@ async function exercise(protocol, token) {
       return JSON.parse(response.result.content[0].text)
     }
     const context = await call('get_workbench_context')
-    assert.equal(context.schema_version, 36)
+    assert.equal(context.schema_version, 38)
     assert.equal(context.agent.id, 'local-mcp')
     assert.deepEqual(context.sender_accounts, [])
     const full = await call('get_workbench_definitions', { kind: 'states' })
@@ -275,15 +275,21 @@ async function exercise(protocol, token) {
     assert.deepEqual((await call('list_inbox')).rows, [])
     assert.deepEqual(await call('get_mailbox_sync_status'), { kind: 'sync_status', rows: [] })
     const fakeId = 'mail-discovery-fixture'
+    const linkedId = 'mail-linked-fixture'
     const fakeMail = 'discovery@example.test'
     const mailDb = new DatabaseSync(path.join(profile, 'data', 'workbench.db'))
     mailDb.exec("INSERT OR IGNORE INTO local_secrets VALUES ('mail-discovery-fixture',x'00')")
     mailDb.exec("INSERT OR IGNORE INTO email_accounts(id,display_name,email_address,smtp_host,smtp_port,smtp_security,smtp_username,secret_ref,archived_at) VALUES ('mail-discovery-fixture','Fixture','sender@example.test','invalid.example.test',465,'tls','fixture','mail-discovery-fixture',unixepoch())")
     mailDb.prepare("INSERT INTO inbox_messages(id,account_id,thread_id,message_id_header,raw_sha256,sender,subject,body_text,attachment_names,received_at,raw,kind,message_role,match_state) VALUES (?,?,?,?,?,?,'Discovery fixture','Please send details','[]',unixepoch(),x'00','message','correspondence','pending')")
       .run(fakeId,fakeId,'inbox:'+fakeId,fakeId,fakeId,fakeMail)
+    mailDb.prepare("INSERT INTO inbox_messages(id,account_id,contact_id,thread_id,message_id_header,raw_sha256,sender,subject,body_text,attachment_names,received_at,raw,kind,message_role,match_state) VALUES (?,?,?,?,?,?,?,'Linked historical fixture','','[]',unixepoch(),x'00','message','correspondence','manual')")
+      .run(linkedId,fakeId,saved.id,'inbox:'+linkedId,linkedId,linkedId,'linked@example.test')
     try {
       const queue = await call('list_inbox', { filter: 'discovery' })
       assert.deepEqual(queue.rows.map(row => row.id), [fakeId])
+      assert.deepEqual((await call('list_inbox', { filter: 'discovery', keyword: 'absent@example.test' })).rows, [])
+      assert.deepEqual((await call('list_inbox', { filter: 'discovery', contact_id: saved.id })).rows, [])
+      assert.deepEqual((await call('list_inbox', { filter: 'discovery', contact_id: saved.id, include_linked: true })).rows.map(row => row.id), [linkedId])
       const detail = await call('get_reply_link_candidates', { message_id: fakeId, discovery: true })
       assert.equal(detail.record.target.epoch, queue.epoch)
       const input = { request_id: 'discover-' + protocol, target: detail.record.target, classification: 'business_reply',
@@ -301,6 +307,7 @@ async function exercise(protocol, token) {
       mailDb.prepare('DELETE FROM inbox_discovery_events WHERE message_id=?').run(fakeId)
       mailDb.prepare('DELETE FROM inbox_discoveries WHERE message_id=?').run(fakeId)
       mailDb.prepare('DELETE FROM inbox_messages WHERE id=?').run(fakeId)
+      mailDb.prepare('DELETE FROM inbox_messages WHERE id=?').run(linkedId)
       mailDb.prepare("DELETE FROM lead_candidates WHERE email_normalized=? AND mail_discovery=1").run(fakeMail)
       mailDb.close()
     }
@@ -328,7 +335,7 @@ try {
     }
     throw new Error('Core did not start for the isolated MCP fixture')
   })()
-  assert.equal(health.schemaVersion, 36)
+  assert.equal(health.schemaVersion, 38)
   await exercise('2025-06-18')
   for (const protocol of ['2025-06-18', '2025-11-25']) {
     const token = randomBytes(32).toString('hex')

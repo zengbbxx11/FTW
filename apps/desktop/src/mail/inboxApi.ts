@@ -10,7 +10,7 @@ export type ImapAccount = {
 export type InboxRow = {
   id: string; account_id: string; contact_id: string | null; contact_name: string | null
   thread_id: string; sender: string; subject: string; received_at: number; kind: string; received: boolean; message_role: string; match_state: string; body_complete: boolean; download_outcome: string | null
-  non_customer: boolean; handling_revision: number
+  non_customer: boolean; handling_revision: number; discovery_pending?: boolean
 }
 export type InboxFilter = 'all' | 'review' | 'unassociated' | 'non_customer'
 export type ReviewCandidate = { id: string; name: string; company: string; country: string; exact_sender: boolean; suggested_by?: string[] }
@@ -54,7 +54,7 @@ export type InboxCommand =
   | { action: 'sent_status'; account_id: string | null }
   | { action: 'list_external_sent'; account_id: string; offset: number }
   | { action: 'external_sent_detail' | 'download_external_sent' | 'discovery_detail'; id: string }
-  | { action: 'set_external_purpose'; target: { id: string; recipient: string; epoch: string; revision: number }; purpose: ExternalPurpose; contact_id: string | null }
+  | { action: 'set_external_purpose'; target: { id: string; recipient: string; epoch: string; revision: number }; purpose: ExternalPurpose; contact_id: string | null; conflict_resolution?: 'unresolved' | 'unique' | 'duplicate' }
   | { action: 'resolve_discovery'; target: DiscoveryTarget; resolution: DiscoveryResolution }
   | { action: 'read_external_sent_body'; id: string; offset: number }
   | { action: 'export_external_sent'; id: string; destination: string }
@@ -76,15 +76,16 @@ export function testImapAccount(accountId: string) {
 export type SentStatus = { account_id: string; folder: string; history_days: number; coverage_start: number; last_sync: number | null; outcome: string | null; complete: boolean }
 export type ExternalPurpose = 'unknown' | 'outreach' | 'business'
 export type ExternalSent = {
-  id: string; account_id: string; sender: string; subject: string; sent_at: number; original_saved: boolean
+  id: string; account_id: string; sender: string; subject: string; sent_at: number; internal_date: number; sent_at_source: string; original_saved: boolean
   trusted: boolean; conflict: boolean; local_message_id: string | null; reference_match?: boolean
-  recipients: { address: string; purpose: ExternalPurpose; contact_id: string | null; revision: number }[]
+  recipients: { address: string; purpose: ExternalPurpose; contact_id: string | null; revision: number; conflict_reviewed: boolean; is_duplicate: boolean }[]
 }
 export type Classification = 'business_reply' | 'ordinary_reply' | 'declined' | 'unsubscribe' | 'automatic' | 'bounce'
 export type DiscoveryTarget = { message_id: string; epoch: string; handling_revision: number; revision: number }
 export type DiscoveryResolution =
   | { decision: 'confirm'; classification: Classification; note: string; contact_id: string | null; contact?: ContactInput; fields?: FieldEntry[]; confirmed_relationship?: boolean; external_sent_id: string | null }
   | { decision: 'reject'; note: string }
+  | { decision: 'reopen' }
 export type DiscoveryRecord = {
   target: DiscoveryTarget; state: string | null; classification: Classification | null; note: string
   contact_id: string | null; lead_id: string | null; external_sent_id: string | null

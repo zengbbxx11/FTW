@@ -1,7 +1,7 @@
 mod install;
 mod release;
 
-pub use install::{apply, detect_workbenches, running_adapters};
+pub use install::{apply, detect_workbenches, running_adapters, RestartStatus};
 pub use release::{backup_key, initialize_key, restore_key, sign_release};
 
 use base64::{engine::general_purpose::STANDARD, Engine};

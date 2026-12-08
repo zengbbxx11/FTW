@@ -15,7 +15,7 @@ use ftw_ipc::{
     inbox::{self, AgentCommand, Command, Result as Reply},
     Response,
 };
-use sqlx::{FromRow, Row};
+use sqlx::{FromRow, Row, SqlitePool};
 use std::time::Duration;
 
 const FOLDER: &str = "INBOX";
@@ -29,6 +29,58 @@ struct Settings {
 }
 
 impl MailService {
+    pub(super) async fn classify_inbox_for_agent(
+        &self,
+        actor: crate::crm::Actor<'_>,
+        request_id: String,
+        targets: Vec<inbox::HandlingTarget>,
+        non_customer: bool,
+    ) -> Response {
+        let operation = "classify_inbox_messages";
+        if let Err(existing) = crate::agent::claim_for(
+            &self.pool, operation, &request_id, &(&targets, non_customer), Some(actor.id),
+        ).await {
+            return existing;
+        }
+        let reply = response(store::classify(
+            &self.pool,
+            crate::crm::Actor { agent_run_id: Some(&request_id), ..actor },
+            targets,
+            non_customer,
+        ).await);
+        crate::agent::finish_for(&self.pool, operation, &request_id, reply, Some(actor.id)).await
+    }
+
+    pub(crate) fn start_reference_backfill(&self) -> tokio::task::JoinHandle<()> {
+        let service = self.clone();
+        tokio::spawn(async move {
+            let mut references_done = false;
+            let mut dates_done = false;
+            loop {
+                if !references_done {
+                    match reference_backfill_batch(&service.pool).await {
+                        Ok(more) => references_done = !more,
+                        Err(error) => {
+                            service.diagnostic_event("mail_reference_backfill", error.code(), None);
+                            break;
+                        }
+                    }
+                }
+                if !dates_done {
+                    match external_date_backfill_batch(&service.pool).await {
+                        Ok(more) => dates_done = !more,
+                        Err(error) => {
+                            service.diagnostic_event("mail_date_backfill", error.code(), None);
+                            break;
+                        }
+                    }
+                }
+                if references_done && dates_done { break; }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+    }
+
     pub async fn inbox(&self, command: Command) -> Response {
         let result = match command {
             Command::ListSentFolders { account_id } => self.sent_folders(&account_id).await,
@@ -40,7 +92,7 @@ impl MailService {
             Command::DownloadExternalSent { id } => self.download_external_sent(&id).await,
             Command::ReadExternalSentBody { id, offset } => self.external_sent_body(&id,offset).await,
             Command::ExportExternalSent { id, destination } => self.export_external_sent(&id,&destination).await,
-            Command::SetExternalPurpose { target, purpose, contact_id } => sent::set_purpose(&self.pool,target,purpose,contact_id).await,
+            Command::SetExternalPurpose { target, purpose, contact_id, conflict_resolution } => sent::set_purpose(&self.pool,target,purpose,contact_id,conflict_resolution.as_deref()).await,
             Command::DiscoveryDetail { id } => discovery::detail(&self.pool,&id).await,
             Command::ResolveDiscovery { target, resolution } => Box::pin(discovery::resolve(&self.pool,target,resolution)).await,
             Command::DownloadFull { id } => self.download_full(id).await,
@@ -73,7 +125,7 @@ impl MailService {
                 filter,
             } => {
                 if matches!(filter, inbox::InboxFilter::Discovery) {
-                    discovery::queue(&self.pool, account_id.as_deref(),offset,None).await
+                    discovery::queue(&self.pool, account_id.as_deref(),offset,None,contact_id.as_deref(),keyword.as_deref(),false).await
                 } else {
                     store::list(&self.pool, account_id, contact_id, unmatched, offset, keyword, filter).await
                 }
@@ -119,7 +171,7 @@ impl MailService {
     async fn agent_inbox(&self, command: AgentCommand, actor: &str) -> Response {
         let result = match command {
             AgentCommand::DiscoveryDetail { id } => discovery::detail(&self.pool,&id).await,
-            AgentCommand::DiscoveryQueue { account_id, offset, after } => discovery::queue(&self.pool,account_id.as_deref(),offset,after).await,
+            AgentCommand::DiscoveryQueue { account_id, offset, after, contact_id, keyword, include_linked } => discovery::queue(&self.pool,account_id.as_deref(),offset,after,contact_id.as_deref(),keyword.as_deref(),include_linked).await,
             AgentCommand::SubmitDiscovery { input } => {
                 let identity = crate::crm::Actor { source: Source::Agent, id: actor, agent_run_id: None };
                 Box::pin(discovery::submit(&self.pool,*input,identity)).await
@@ -140,7 +192,7 @@ impl MailService {
                 filter,
             } => {
                 if matches!(filter, inbox::InboxFilter::Discovery) {
-                    discovery::queue(&self.pool, account_id.as_deref(),offset,None).await
+                    discovery::queue(&self.pool, account_id.as_deref(),offset,None,contact_id.as_deref(),keyword.as_deref(),false).await
                 } else {
                     store::list(&self.pool, account_id, contact_id, false, offset, keyword, filter).await
                 }
@@ -450,6 +502,53 @@ impl MailService {
         });
         Ok(Reply::SyncStarted { account_id })
     }
+}
+
+async fn reference_backfill_batch(pool: &SqlitePool) -> Result<bool> {
+    let last: i64 = sqlx::query_scalar("SELECT last_rowid FROM inbox_reference_backfill WHERE singleton=1")
+        .fetch_one(pool).await?;
+    let rows: Vec<(i64, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT rowid,id,raw FROM inbox_messages WHERE rowid>? ORDER BY rowid LIMIT 16",
+    ).bind(last).fetch_all(pool).await?;
+    let Some(next) = rows.last().map(|row| row.0) else { return Ok(false) };
+    let parsed: Vec<_> = rows.into_iter().map(|(_, id, raw)| (id, store::parse(&raw, true).reply_ids)).collect();
+    let mut db = pool.begin_with("BEGIN IMMEDIATE").await?;
+    for (id, refs) in &parsed {
+        store::references(&mut db, id, refs).await?;
+    }
+    sqlx::query("UPDATE inbox_reference_backfill SET last_rowid=? WHERE singleton=1")
+        .bind(next).execute(&mut *db).await?;
+    let query = format!("SELECT EXISTS(SELECT 1 FROM inbox_messages i WHERE i.rowid>? AND i.rowid<=? AND {})", store::NEEDS_REVIEW);
+    if sqlx::query_scalar::<_, bool>(&query).bind(last).bind(next).fetch_one(&mut *db).await? {
+        sqlx::query("UPDATE app_change_counters SET revision=revision+1 WHERE domain='mail'")
+            .execute(&mut *db).await?;
+    }
+    db.commit().await?;
+    Ok(true)
+}
+
+async fn external_date_backfill_batch(pool: &SqlitePool) -> Result<bool> {
+    let last: i64 = sqlx::query_scalar("SELECT last_rowid FROM external_date_backfill WHERE singleton=1")
+        .fetch_one(pool).await?;
+    let rows: Vec<(i64, String, Vec<u8>)> = sqlx::query_as(
+        "SELECT rowid,id,raw_header FROM external_sent_messages WHERE rowid>? ORDER BY rowid LIMIT 16",
+    ).bind(last).fetch_all(pool).await?;
+    let Some(next) = rows.last().map(|row| row.0) else { return Ok(false) };
+    let parsed: Vec<_> = rows.into_iter().filter_map(|(_, id, raw)| sent::header_date(&raw).map(|date| (id,date))).collect();
+    let mut db = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut changed = false;
+    for (id, date) in parsed {
+        changed |= sqlx::query("UPDATE external_sent_messages SET header_sent_at=? WHERE id=? AND header_sent_at IS NULL")
+            .bind(date).bind(id).execute(&mut *db).await?.rows_affected() > 0;
+    }
+    sqlx::query("UPDATE external_date_backfill SET last_rowid=? WHERE singleton=1")
+        .bind(next).execute(&mut *db).await?;
+    if changed {
+        sqlx::query("UPDATE app_change_counters SET revision=revision+1 WHERE domain='mail'")
+            .execute(&mut *db).await?;
+    }
+    db.commit().await?;
+    Ok(true)
 }
 
 pub(super) fn response(result: Result<Reply>) -> Response {

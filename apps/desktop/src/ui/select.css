@@ -1,4 +1,4 @@
-.ftw-select-control { display: inline-flex; min-width: 0; max-width: 100%; vertical-align: middle; }
+.ftw-select-control { position: relative; display: inline-flex; min-width: 0; max-width: 100%; vertical-align: middle; }
 .field > .ftw-select-control, .field > .ftw-select-control > .ftw-select-trigger { width: 100%; }
 #root .ftw-select-trigger, .ftw-popup .ftw-select-trigger {
   display: inline-flex; align-items: center; justify-content: space-between; gap: .7rem; min-width: 0;

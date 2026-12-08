@@ -32,6 +32,7 @@ const QUERY_LIMIT: Duration = Duration::from_secs(12);
 
 struct CoreAccess {
     gate: Mutex<()>,
+    conflict_until: Mutex<Option<Instant>>,
     diagnostics: Log,
     updating: AtomicBool,
 }
@@ -499,8 +500,14 @@ async fn call_core(access: &CoreAccess, operation: &Operation) -> Result<Respons
     if access.updating.load(Ordering::SeqCst) {
         return Err(Issue::new("update_in_progress", "FTW is preparing an update"));
     }
+    if access.conflict_until.lock().await.is_some_and(|until| until > Instant::now()) {
+        return Err(Issue::new("core_running_unreachable", "Another Core holds this data directory but its pipe is unavailable"));
+    }
     let result = call_profile_core(operation).await;
     if let Err(error) = &result {
+        if error.code == "core_running_unreachable" {
+            *access.conflict_until.lock().await = Some(Instant::now() + Duration::from_secs(5));
+        }
         access
             .diagnostics
             .event(operation.diagnostic_group(), &error.code);
@@ -540,14 +547,16 @@ async fn connect(
     let deadline = Instant::now() + STARTUP_LIMIT;
     let mut started = false;
     let mut child: Option<Child> = None;
+    let mut another_core = false;
 
     loop {
         let time_left = deadline.saturating_duration_since(Instant::now());
         if time_left.is_zero() {
-            return Err(Issue::new(
-                "core_timeout",
-                "Core startup exceeded 15 seconds",
-            ));
+            return Err(if another_core {
+                Issue::new("core_running_unreachable", "Another Core holds this data directory but its pipe is unavailable")
+            } else {
+                Issue::new("core_timeout", "Core startup exceeded 15 seconds")
+            });
         }
 
         match timeout(time_left.min(QUERY_LIMIT), endpoint.request(operation)).await {
@@ -587,6 +596,7 @@ async fn connect(
 
                 // Another launcher acquired the data lock. Keep waiting for its pipe.
                 child = None;
+                another_core = true;
             }
         }
 
@@ -638,6 +648,7 @@ fn main() -> ExitCode {
     let app = tauri::Builder::default()
         .manage(CoreAccess {
             gate: Mutex::new(()),
+            conflict_until: Mutex::new(None),
             diagnostics: diagnostics.clone(),
             updating: AtomicBool::new(false),
         })
@@ -674,11 +685,15 @@ fn main() -> ExitCode {
             }
             if let Err(error) = window.build() {
                 window_log.event("startup", "window_creation_failed");
+                if let Some(code) = error_hex(&error.to_string()) {
+                    window_log.event("startup", &format!("webview_error_hex_{code}"));
+                }
                 show_startup_error(&format!("无法打开 FTW 窗口。\n{error}"));
                 app.handle().exit(1);
             }
             if app.get_webview_window("main").is_some() {
                 window_log.event("startup", "window_ready");
+                signal_update_ready(&executable);
             }
             Ok(())
         })
@@ -691,6 +706,22 @@ fn main() -> ExitCode {
     }
     diagnostics.event("process", "stopped");
     ExitCode::SUCCESS
+}
+
+fn signal_update_ready(executable: &Path) {
+    use std::io::Write;
+    let Ok(token) = env::var("FTW_UPDATE_READY") else { return };
+    if token.len() != 24 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) { return; }
+    let Some(root) = executable.parent() else { return };
+    if let Ok(mut file) = std::fs::OpenOptions::new().write(true).truncate(true).open(root.join(format!(".ftw-ready-{token}"))) {
+        let _ = file.write_all(b"ready");
+    }
+}
+
+fn error_hex(detail: &str) -> Option<String> {
+    let start = detail.find("0x")? + 2;
+    let hex = detail.get(start..start + 8)?;
+    hex.bytes().all(|byte| byte.is_ascii_hexdigit()).then(|| hex.to_ascii_lowercase())
 }
 
 fn show_startup_error(message: &str) {

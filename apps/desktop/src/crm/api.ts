@@ -19,7 +19,7 @@ export const editableActivityTypes = ['note', 'call', 'meeting', 'chat', 'sample
 
 export const methodKinds = { email: '邮箱', phone: '电话', whatsapp: 'WhatsApp', wechat: '微信', other: '其他' } as const
 export type MethodKind = keyof typeof methodKinds
-export const leadStatuses = { pending: '待审核', rejected: '已拒绝', promoted: '已转正' } as const
+export const leadStatuses = { pending: '待审核', rejected: '已拒绝', promoted: '已转正', closed: '已结束' } as const
 export type LeadStatus = keyof typeof leadStatuses
 
 export type Method = {
@@ -376,6 +376,7 @@ const messages: Record<string, string> = {
   invalid_request: 'Core 版本不支持该操作。请关闭旧版 FTW 和 Core 后重试。',
   database_unavailable: '数据库暂时不可用，请查看 Core 日志。',
   core_timeout: 'Core 响应超时，请重新检查列表中的记录再决定是否重试。',
+  core_running_unreachable: '数据目录已被其他 Core 占用，但当前工作台无法连接。请检查其他 Windows 用户或连接器，等待其安全退出后重试。',
   core_missing: '找不到同目录下的 ftw-core.exe。',
   profile_unavailable: '无法打开数据目录。',
   core_start_failed: 'Core 启动失败，请查看错误详情。',

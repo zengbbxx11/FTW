@@ -23,6 +23,7 @@ const modeLabels = { portable: '便携模式', local_app_data: 'Windows 用户�
 const errorLabels: Record<string, string> = {
   profile_unavailable: '无法打开数据目录', pipe_unavailable: '无法连接 Core', core_missing: '找不到 Core 程序',
   core_start_failed: 'Core 启动失败', core_timeout: 'Core 响应超时', core_unhealthy: 'Core 无法读取数据库',
+  core_running_unreachable: '数据目录已被其他 Core 占用，当前工作台无法连接；请检查其他 Windows 用户或连接器。',
   mcp_missing: '找不到 ftw-mcp.exe', mcp_probe_timeout: '本地 MCP 检测超时', mcp_probe_failed: 'MCP 工具交互或查询失败',
   invalid_diagnostics_extension: '请将诊断报告保存为 .json 文件。',
   diagnostics_export_failed: '无法保存诊断报告。请重试并选择可写目录。',

@@ -18,6 +18,9 @@ use rmcp::{
     },
     tool, tool_handler, tool_router, ServerHandler, ServiceExt,
 };
+mod mail_inputs;
+use mail_inputs::{AttachmentPage, AuthorizedDraft, BusinessPurposeInput, DraftAssets, DraftQuery, InboxBodyInput, MailJobUpdate, MailTaskPage, OutreachCheck, ReplySuggestion};
+use ftw_ipc::inbox::InboxQuery;
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -206,44 +209,10 @@ struct DraftEdit {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct BusinessPurposeInput {
-    job_id: String,
-    expected_revision: i64,
-    purpose: Option<String>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 struct ActivityEdit {
     activity_id: String,
     expected_revision: i64,
     input: ActivityInput,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct MailTaskPage {
-    task_id: String,
-    agent_id: Option<String>,
-    #[serde(default)]
-    offset: u32,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct AttachmentPage {
-    source: ftw_ipc::agent::MailAttachmentSource,
-    message_id: String,
-    index: u16,
-    #[serde(default)]
-    offset: u32,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ReplySuggestion {
-    message_id: String,
-    contact_id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -278,48 +247,6 @@ struct CompanyDirectoryQuery {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct MailJobUpdate {
-    job_id: String,
-    action: ftw_ipc::data::MailJobAction,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct InboxBodyInput {
-    message_id: String,
-    #[serde(default)]
-    offset: u32,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct DraftAssets {
-    draft_id: String,
-    revision: i64,
-    asset_ids: Vec<String>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct OutreachCheck {
-    recipient: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct AuthorizedDraft {
-    draft_id: String,
-    revision: i64,
-    #[schemars(
-        description = "first_outreach, outreach_followup, quote_communication, sample_communication, or other_business"
-    )]
-    purpose: String,
-    task_id: String,
-    request_id: String,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 struct CustomerId {
     #[schemars(description = "FTW contact UUID")]
     contact_id: String,
@@ -348,27 +275,6 @@ struct Search {
     page_size: Option<u32>,
     sort: ftw_ipc::crm::ContactSort,
     offset: u32,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-#[derive(Default)]
-struct DraftQuery {
-    contact_id: Option<String>,
-    offset: u32,
-    folder: Option<ftw_ipc::mail::DraftFolder>,
-    keyword: Option<String>,
-}
-
-#[derive(Default, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-struct InboxQuery {
-    contact_id: Option<String>,
-    account_id: Option<String>,
-    keyword: Option<String>,
-    offset: u32,
-    filter: ftw_ipc::inbox::InboxFilter,
-    after: Option<i64>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -2132,12 +2038,13 @@ impl Ftw {
     }
 
     #[tool(
-        description = "List synchronized inbound email metadata, optionally filtered by contact, account or keyword. Use get_email_thread with a thread_id from the result."
+        description = "List synchronized inbound email metadata. For filter=discovery, process pages using next_cursor as after (or pass next_offset unchanged); linked history is excluded unless include_linked is true. Use get_email_thread for details."
     )]
     async fn list_inbox(&self, Parameters(input): Parameters<InboxQuery>) -> ToolResult {
         if matches!(input.filter, ftw_ipc::inbox::InboxFilter::Discovery) {
             return self.inbox(InboxCommand::DiscoveryQueue {
                 account_id: input.account_id, offset: input.offset, after: input.after,
+                contact_id: input.contact_id, keyword: input.keyword, include_linked: input.include_linked,
             }).await;
         }
         self.inbox(InboxCommand::List {

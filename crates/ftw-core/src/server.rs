@@ -83,7 +83,10 @@ async fn run(
         .with_diagnostics(diagnostics.clone());
     diagnostics.ready(schema);
     let worker = mail.start_worker();
+    let backfill = mail.start_reference_backfill();
     let result = run_requests(&mut pipe, &database, &mail, profile, diagnostics, idle_exit).await;
+    backfill.abort();
+    let _ = backfill.await;
     worker.abort();
     let _ = worker.await;
     drop(pipe);

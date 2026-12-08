@@ -146,7 +146,7 @@ export function InboxView({ contactId, initialMessageId, initiallyReviewing, ope
         {notice && <p role="status" className="review-notice">{notice}</p>}
         {rows.data && !page.length && <Empty>{unmatched ? '当前没有待核对归属的来信。' : '当前没有符合条件的来信。'}</Empty>}
         {page.map(row => <div className="mail-selectable-row" key={row.id}>
-          <input type="checkbox" aria-label={`选择邮件 ${row.subject || '无主题'}`} checked={row.id in checked} disabled={!!row.contact_id && row.match_state !== 'contact' && !row.non_customer}
+          <input type="checkbox" aria-label={`选择邮件 ${row.subject || '无主题'}`} checked={row.id in checked} disabled={row.discovery_pending || (!!row.contact_id && row.match_state !== 'contact' && !row.non_customer)} title={row.discovery_pending ? '请先处理待审核建议' : undefined}
             onChange={event => setChecked(previous => { const next = { ...previous }; if (event.target.checked) next[row.id] = row.handling_revision; else delete next[row.id]; return next })} />
           <button type="button" className="mail-list-item" aria-pressed={current?.id === row.id} onClick={() => select(row.id)}>
           <span className="mail-list-avatar">{unmatched ? <MailSearchIcon aria-hidden="true" /> : <Mail aria-hidden="true" />}</span>
@@ -165,7 +165,7 @@ export function InboxView({ contactId, initialMessageId, initiallyReviewing, ope
     </section>
     <div className="mail-reader">
       {current && <div className="mail-handling-actions row-actions">
-        {(current.non_customer || !current.contact_id || current.match_state === 'contact') && <button type="button" className="button" disabled={classify.isPending}
+        {(current.non_customer || !current.contact_id || current.match_state === 'contact') && <button type="button" className="button" disabled={classify.isPending || current.discovery_pending} title={current.discovery_pending ? '请先处理待审核建议' : undefined}
           onClick={() => classify.mutate({ targets: [{ id: current.id, expected_revision: current.handling_revision }], non_customer: !current.non_customer })}>{current.non_customer ? '恢复为普通来信' : '标记非客户邮件'}</button>}
         {!unmatched && !current.non_customer && !contactId && <button type="button" className="button" onClick={() => { setFilter('review'); setManualReviewId(current.id); }}>核对 / 新建客户</button>}
       </div>}
