@@ -388,13 +388,17 @@ try {
     await call('restore_customer_view', { view_id: privateView.id, expected_revision: privateRecord.revision + 1 }, /crm_read_only/)
     const archivedView = archives.find(row => row.id === agentView.id)
     assert.ok(archivedView.archived)
-    await eventually(async () => !await evaluate('document.querySelector(".customer-view-tabs").innerText.includes("Parity Renamed View")'),
-      'Archived view disappears from the open desktop tabs')
+    await click('button', '返回客户列表')
+    await evaluate('document.querySelector(".customer-view-trigger").click()')
+    await eventually(async () => !await evaluate('document.querySelector(".customer-view-popover")?.innerText.includes("Parity Renamed View")'),
+      'Archived view disappears from the open desktop view menu')
     await call('restore_customer_view', { view_id: archivedView.id, expected_revision: archivedView.revision - 1 }, /crm_revision_conflict/)
     await call('restore_customer_view', { view_id: archivedView.id, expected_revision: archivedView.revision })
     assert.ok((await crm({ action: 'list_views', include_archived: false })).views.some(row => row.id === agentView.id))
     assert.deepEqual((await call('query_customer_view', { view_id: agentView.id })).rows.map(row => row.id), [created.id])
-    await visible('Parity Renamed View', '.customer-view-tabs button')
+    await visible('Parity Renamed View', '.customer-view-option')
+    await evaluate('document.querySelector(".customer-view-trigger").click()')
+    await click('.customer-name-text', agentName)
     console.log('Both clients used and managed shared views, including permission-checked archive and restore')
 
     const input = { contact_id: created.id, event_type: 'note', occurred_at: now,

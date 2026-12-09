@@ -162,7 +162,7 @@
 }
 
 /* Distinct page structures share the same floating surfaces. */
-.dashboard-metrics, .customer-overview, .company-metrics, .ops-metrics, .workspace-metrics { gap: .8rem; }
+.dashboard-metrics, .company-metrics, .ops-metrics, .workspace-metrics { gap: .8rem; }
 .dashboard-metric.panel, .customer-metric, .company-metric, .ops-stat, .workspace-metrics button {
   border-radius: .95rem;
   border-color: #e2e9df;
@@ -174,13 +174,10 @@
 .customer-metric[aria-pressed="true"], .company-metric[aria-pressed="true"], .workspace-metrics button[aria-pressed="true"] {
   border-color: #789d81; box-shadow: inset 0 0 0 1px #9ab8a0, var(--ftw-panel-shadow);
 }
-.customer-overview { margin: .2rem 0 1rem; }
-.customer-metric, .company-metric { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.customer-metric .customer-metric-icon, .company-metric .company-metric-icon { grid-column: 2; grid-row: 1; }
-.customer-metric > div, .company-metric > span:last-child { grid-column: 1; grid-row: 1; display: flex; align-items: flex-start; gap: .35rem; min-width: 0; }
-.customer-metric > div { flex-direction: column-reverse; }
+.company-metric { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.company-metric .company-metric-icon { grid-column: 2; grid-row: 1; }
+.company-metric > span:last-child { grid-column: 1; grid-row: 1; display: flex; align-items: flex-start; gap: .35rem; min-width: 0; }
 .company-metric > span:last-child { flex-direction: column; }
-.customer-metric div > span { margin: 0; }
 .customer-metric[data-metric="worklist"], .company-metric[data-tone="all"] { background: var(--ftw-sage-soft); }
 .customer-metric[data-metric="priority"], .company-metric[data-tone="favorite"] { background: var(--ftw-sand-soft); }
 .customer-metric[data-metric="sample"], .company-metric[data-tone="sample"] { background: var(--ftw-slate-soft); }
@@ -212,10 +209,6 @@
 .dashboard-events li button, .global-search-results li button { border-radius: .55rem; }
 
 .customer-views { gap: .6rem; }
-.customer-view-tabs { gap: .2rem; padding: .2rem; border: 1px solid #e1e9e1; border-radius: .8rem; background: #edf3ed; }
-.customer-view-tabs .button { min-height: 2.2rem; border-color: transparent; background: transparent; box-shadow: none; }
-.customer-view-tabs .button[aria-pressed="true"] { border-color: #d2e2d4; background: #fff; color: var(--ftw-accent); box-shadow: 0 2px 7px #5e80651a; }
-.customer-view-tabs .button[aria-pressed="true"] .view-count { color: var(--ftw-accent); background: var(--ftw-accent-soft); }
 .customer-toolbar, .company-toolbar {
   gap: .4rem;
   padding: .4rem;

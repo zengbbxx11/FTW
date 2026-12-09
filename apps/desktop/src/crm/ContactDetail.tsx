@@ -14,10 +14,12 @@ import { ContactHistory } from './ContactHistory'
 import { CustomerOrders, OrderSummary, useOrders } from './Orders'
 import { SampleQuickEditor, sampleSummary } from './SampleQuickEditor'
 import { CustomerEditorDialog, type EditorGroup } from './ContactEditor'
+import { ContactOverview } from './ContactOverview'
 import { stateLabel, textFields, useStateCatalog } from './contactState'
+import './contact-profile.css'
 
-const detailSections = { overview: '基本资料', channels: '联系渠道', interests: '采购需求', orders: '样品与订单', activity: '跟进记录', mail: '邮件往来', evidence: '调查证据', changes: '变更历史' } as const
-const detailIcons = { overview: 'contact', channels: 'mail', interests: 'box', orders: 'box', activity: 'activity', mail: 'send', evidence: 'note', changes: 'clock' } as const
+const detailSections = { overview: '总览', basic: '基本资料', channels: '联系渠道', interests: '采购需求', orders: '样品与订单', activity: '跟进记录', mail: '邮件往来', evidence: '调查证据', changes: '变更历史' } as const
+const detailIcons = { overview: 'grid', basic: 'contact', channels: 'mail', interests: 'box', orders: 'box', activity: 'activity', mail: 'send', evidence: 'note', changes: 'clock' } as const
 const quickFields = [
   ['company', 'company_name'], ['country', 'country_region'], ['stage', 'stage'],
   ['level', 'customer_level'], ['sample', 'sample_status'],
@@ -39,12 +41,12 @@ function generalSyncLabel(outreach: Outreach) {
   return outreach.sync_at > outreach.last_sent_at ? `已同步 · ${time}` : `同步早于最近发信 · ${time}`
 }
 
-export function ContactDetail({ id, entry, back, openRelated, compose, history, files, company, drawer }: {
+export function ContactDetail({ id, entry, back, backLabel = '返回客户列表', openRelated, compose, history, files, company, drawer }: {
   id: string; back: () => void; openRelated: (id: string) => void; compose: (contact: Contact) => void; history: (id: string) => void
-  files: (id: string) => void; company: (id: string) => void; drawer?: boolean; entry?: 'edit' | 'edit-channels' | 'edit-business' | 'mail' | 'followup' | 'orders'
+  files: (id: string) => void; company: (id: string) => void; drawer?: boolean; backLabel?: string; entry?: 'edit' | 'edit-channels' | 'edit-business' | 'mail' | 'followup' | 'activity' | 'orders'
 }) {
   const [editing, setEditing] = useState<EditorGroup | null>(entry === 'edit' ? 'basic' : entry === 'edit-channels' ? 'channels' : entry === 'edit-business' ? 'business' : null)
-  const [section, setSection] = useState<keyof typeof detailSections>(entry === 'mail' ? 'mail' : entry === 'followup' ? 'activity' : entry === 'orders' ? 'orders' : 'overview')
+  const [section, setSection] = useState<keyof typeof detailSections>(entry === 'mail' ? 'mail' : entry === 'followup' || entry === 'activity' ? 'activity' : entry === 'orders' ? 'orders' : 'overview')
   const [copy, setCopy] = useState('')
   const [showEmpty, setShowEmpty] = useState(false)
   const [startFollowup, setStartFollowup] = useState(entry === 'followup')
@@ -71,7 +73,7 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
       request({ action: 'set_business_relationship', targets: [target], confirmed }, 'cells_updated'),
     onSuccess: () => Promise.all([cache.invalidateQueries({ queryKey: ['development-overview', id] }), cache.invalidateQueries({ queryKey: ['contacts'] })]),
   })
-  if (!query.data) return <>{!drawer && <button className="button" onClick={back}>返回客户列表</button>}
+  if (!query.data) return <>{!drawer && <button className="button" onClick={back}>{backLabel}</button>}
     {query.isError ? <Problem error={query.error} /> : <Empty>正在读取客户…</Empty>}</>
   const record = query.data.record
   const { input } = record
@@ -97,7 +99,7 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
   </>
   return <>
     {editing && !archived && <CustomerEditorDialog record={record} group={editing} close={() => setEditing(null)} />}
-    {!drawer && <button className="text-button back-link" onClick={back}>返回客户列表</button>}
+    {!drawer && <button className="text-button back-link" onClick={back}><CustomerIcon name="back" />{backLabel}</button>}
     <div className="page-heading customer-profile-heading">
       <div className="customer-identity">
         <span className="customer-avatar" aria-hidden="true">{Array.from(input.display_name)[0]?.toUpperCase()}</span>
@@ -109,6 +111,7 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
       </div>
       <div className="row-actions">
         {!archived && primaryEmail && <button className="button primary" onClick={() => compose(record)}><CustomerIcon name="send" />写邮件</button>}
+        {!drawer && !archived && <button className="button" onClick={() => setEditing('basic')}><CustomerIcon name="edit" />编辑资料</button>}
         <button className="button" onClick={() => company(id)}><CustomerIcon name="building" />公司联系人</button>
         {!archived && section !== 'activity' && <button className="button" onClick={() => { setStartFollowup(true); setSection('activity') }}>
           <CustomerIcon name="addActivity" />新增跟进
@@ -131,7 +134,10 @@ export function ContactDetail({ id, entry, back, openRelated, compose, history, 
     {section === 'orders' && <CustomerOrders contact={id} readOnly={archived} legacySample={input.sample_status} hasFormalSample={record.sample_order_count > 0}
       hasLegacyOrder={Boolean(existingOrders.data?.orders.some(order => order.legacy_import))}
       initialIncludeArchived={Boolean(record.sample_order_count && existingOrders.data && existingOrders.data.orders.filter(order => order.input.kind === 'sample').every(order => order.archived_at))} />}
-    <div hidden={section!=='overview'}>
+    {!drawer && section === 'overview' && <ContactOverview record={record} overview={overview.data?.record} loading={overview.isPending}
+      failed={overview.isError} level={stateLabel(catalog, 'customer_level', input.customer_level)} customerSource={stateLabel(catalog, 'customer_source', input.customer_source)} sync={overview.data ? generalSyncLabel(overview.data.record.mail_outreach) : ''}
+      open={openSection} company={() => company(id)} files={() => files(id)} copy={copyChannel} />}
+    <div hidden={section!==(drawer ? 'overview' : 'basic')}>
     {overview.isError && <p className="alert warning" role="status">开发概况暂不可用，请稍后重试。</p>}
     {overview.data && <section className="panel customer-development-summary">
       <div className="section-heading"><h2>开发概况</h2><button type="button" className="text-button" onClick={() => openSection('mail')}>查看邮件</button></div>

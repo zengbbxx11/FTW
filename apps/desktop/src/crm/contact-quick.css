@@ -1,0 +1,20 @@
+.contact-quick-header { display: flex; flex: none; align-items: center; justify-content: space-between; gap: .5rem; padding: .7rem .9rem; border-bottom: 1px solid var(--ftw-border); }
+.contact-quick-header .icon-control { width: 2rem; height: 2rem; border-color: transparent; }
+.contact-quick-body { container-type: inline-size; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: .85rem; }
+.contact-quick-identity { display: flex; align-items: start; gap: .7rem; min-width: 0; }
+.contact-quick-identity > div { min-width: 0; }
+.contact-quick-identity h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
+.contact-quick-identity p { color: var(--ftw-muted); font-size: .8rem; overflow-wrap: anywhere; }
+.contact-quick-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .8rem 0; }
+.contact-quick-actions button, .contact-quick-card h3 { display: inline-flex; align-items: center; gap: .3rem; }
+.contact-quick-card { margin-bottom: .65rem; padding: .8rem; box-shadow: none; }
+.contact-quick-card h3 { font-size: .9rem; font-weight: 650; }
+.contact-quick-card .section-heading { align-items: center; flex-wrap: wrap; gap: .4rem; margin-bottom: .55rem; }
+.contact-quick-card .profile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+.contact-quick-card p { font-size: .8rem; }
+.contact-quick-copy { display: inline-flex; align-items: center; gap: .3rem; max-width: 100%; text-align: start; overflow-wrap: anywhere; }
+.contact-quick-copy:hover { color: var(--ftw-accent); }
+.contact-quick-copy svg { flex: none; }
+.contact-quick-followup { max-width: 58rem; padding: 1rem; }
+.contact-quick-followup .activity-editor { margin: 0; }
+@container (max-width: 360px) { .contact-quick-card .profile-grid { grid-template-columns: minmax(0, 1fr); } }

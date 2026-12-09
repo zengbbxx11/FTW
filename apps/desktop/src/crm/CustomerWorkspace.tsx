@@ -1,15 +1,16 @@
-import { useCallback, useEffect, useState, type ComponentProps } from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react'
 import { ContactDetail, ContactList } from './Contacts'
 import { CompanyContacts } from './CompanyContacts'
 import { CompanyDirectory, type CompanySection } from './CompanyDirectory'
 import { CompanyWorkspace } from './CompanyWorkspace'
 import { CompanyRecordEditor } from './CompanyRecordEditor'
 import type { CompanyDirectoryRow } from '../data/api'
+import type { ContactEntry } from './ContactQuick'
 import './company-workspace.css'
 
 type CompanySelection = { kind: 'contact'; id: string } | { kind: 'directory'; row: CompanyDirectoryRow; section: CompanySection }
 
-export function CustomerWorkspace({ navigationSection, navigationSequence, onNavigationChange, ...props }: ComponentProps<typeof ContactList> & {
+export function CustomerWorkspace({ navigationSection, navigationSequence, onNavigationChange, ...props }: Omit<ComponentProps<typeof ContactList>, 'openHome' | 'visible'> & {
   navigationSection?: 'contacts' | 'companies'; navigationSequence?: number
   onNavigationChange?: (view: 'worklist' | 'all' | 'companies' | null) => void
 }) {
@@ -17,7 +18,9 @@ export function CustomerWorkspace({ navigationSection, navigationSequence, onNav
   const [company, setCompany] = useState<CompanySelection | null>(null)
   const [creatingCompany, setCreatingCompany] = useState(false)
   const [contact, setContact] = useState<string | null>(null)
-  const [contactEntry, setContactEntry] = useState<'orders' | undefined>()
+  const [contactEntry, setContactEntry] = useState<ContactEntry | undefined>()
+  const root = useRef<HTMLDivElement>(null)
+  const previousScroll = useRef(0)
   useEffect(() => {
     if (navigationSequence === undefined) return
     setTab(navigationSection ?? 'contacts')
@@ -38,10 +41,19 @@ export function CustomerWorkspace({ navigationSection, navigationSequence, onNav
       contacts: 0, contacted: 0, last_contact_at: null, favorite: false, sample_orders: 0, sample_active: 0,
       bulk_orders: 0, bulk_active: 0, recent_activity: null, recent_activity_at: null } })
   }
-  const openContact = (id: string) => { setContactEntry(undefined); setContact(id) }
-  const openOrders = (id: string) => { setContactEntry('orders'); setContact(id) }
-  return <div className="customer-workspace-tabs">
-    <div className="customer-contact-pane" hidden={Boolean(company || contact) || creatingCompany || tab !== 'contacts'}><ContactList {...props} company={openCompany} onViewChange={reportView}
+  const openContact = (id: string, entry?: ContactEntry) => {
+    if (!contact) previousScroll.current = root.current?.closest<HTMLElement>('.workspace')?.scrollTop ?? 0
+    setContactEntry(entry); setContact(id)
+    requestAnimationFrame(() => { const workspace = root.current?.closest<HTMLElement>('.workspace'); if (workspace) workspace.scrollTop = 0 })
+  }
+  const openOrders = (id: string) => openContact(id, 'orders')
+  const listVisible = !company && !contact && !creatingCompany && tab === 'contacts'
+  function backFromContact() {
+    setContact(null)
+    requestAnimationFrame(() => { const workspace = root.current?.closest<HTMLElement>('.workspace'); if (workspace) workspace.scrollTop = previousScroll.current })
+  }
+  return <div className="customer-workspace-tabs" ref={root}>
+    <div className="customer-contact-pane" hidden={!listVisible}><ContactList {...props} openHome={openContact} visible={listVisible} company={openCompany} onViewChange={reportView}
       viewRequestSequence={navigationSection === 'contacts' ? navigationSequence : undefined} /></div>
     <div hidden={Boolean(company || contact) || creatingCompany || tab !== 'companies'}><CompanyDirectory create={() => setCreatingCompany(true)}
       open={(row, section = 'overview') => setCompany({ kind: 'directory', row, section })} /></div>
@@ -50,7 +62,7 @@ export function CustomerWorkspace({ navigationSection, navigationSequence, onNav
       ? <CompanyContacts id={company.id} back={() => setCompany(null)} open={openContact} openOrders={openOrders} history={props.history} />
       : <CompanyWorkspace key={company.row.profile_id || company.row.anchor_id} row={company.row} initialSection={company.section}
         back={() => setCompany(null)} openContact={openContact} openOrders={openOrders} history={props.history} files={props.files} />}</div>}
-    {contact && <ContactDetail key={contact} id={contact} entry={contactEntry} back={() => setContact(null)} openRelated={openContact} compose={props.compose}
-      history={props.history} files={props.files} company={id => { setContact(null); setCompany({ kind: 'contact', id }) }} />}
+    {contact && <div className="customer-home-page"><ContactDetail key={contact + (contactEntry ?? '')} id={contact} entry={contactEntry} back={backFromContact} backLabel={company ? '返回公司' : '返回客户列表'} openRelated={openContact} compose={props.compose}
+      history={props.history} files={props.files} company={id => { setContact(null); setCompany({ kind: 'contact', id }) }} /></div>}
   </div>
 }

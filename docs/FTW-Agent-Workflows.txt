@@ -1,6 +1,6 @@
 FTW · 可直接粘贴给 Codex 或 WorkBuddy 的任务模板
 
-适用于 FTW 1.2.15。使用同一 Windows 用户的本机 Agent，无需登记令牌。资料来源和证据按实际需要保留，不要求每次额外创建。
+适用于 FTW 1.2.17。使用同一 Windows 用户的本机 Agent，无需登记令牌。资料来源和证据按实际需要保留，不要求每次额外创建。
 
 每次选择一段。把方括号中的内容换成实际目标。先按 FTW-Agent-Quickstart.txt 连接 MCP。会话开始时可用 get_workbench_context 获取定义版本和发件规则，已有定义时把版本交给 get_workbench_definitions，按需更新。
 

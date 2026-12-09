@@ -8,19 +8,19 @@ import type { StateOption } from './api'
 import { columnsWithDefaults, type AvailableColumn, type ColumnSetting, type SavedView, type ViewConfig, type ViewInput } from './viewTypes'
 
 import { CustomerIcon } from './CustomerIcon'
-import { HelpTip, ToolPopover } from '../ui/WorkbenchUI'
+import { HelpTip, ToolPopover, ToolPopoverClose } from '../ui/WorkbenchUI'
 const ViewEditor = lazy(() => import('./ViewEditor').then(module => ({ default: module.ViewEditor })))
 
 export function useSavedViews() {
   return useQuery({ queryKey: ['crm-views'], queryFn: () => request({ action: 'list_views', include_archived: true }, 'views') })
 }
 
-export function SavedViewBar({ views, active, config, baseRevision, counts, select, saved, available, catalog, savingLayout = false, selectedId = active?.id, temporaryLabel }: {
+export function SavedViewBar({ views, active, config, baseRevision, select, saved, available, catalog, savingLayout = false, selectedId = active?.id, categoryLabel, categoryKind = '快捷分类', temporary = false }: {
   views: SavedView[]; active?: SavedView; config: ViewConfig; baseRevision: number | null
-  counts?: { active: number; priority: number; sample: number }; select: (id: string) => void; saved: (id: string) => void
+  select: (id: string) => void; saved: (id: string) => void
   available: AvailableColumn[]; catalog: StateOption[]; manageFields?: () => void
   savingLayout?: boolean
-  selectedId?: string | null; temporaryLabel?: string | null
+  selectedId?: string | null; categoryLabel?: string | null; categoryKind?: '快捷分类' | '临时视图'; temporary?: boolean
 }) {
   const [manager, setManager] = useState(false)
   const [editor, setEditor] = useState<ViewInput | null>(null)
@@ -50,6 +50,15 @@ export function SavedViewBar({ views, active, config, baseRevision, counts, sele
   })
   const dirty = baseRevision !== null && selectedId !== null
   const live = views.filter(view => !view.archived)
+  const shown = live.filter(view => !view.hidden || view.id === active?.id)
+  const basicIds = new Set(['worklist', 'all', 'priority', 'sample'])
+  const groups = [
+    { label: '基础视图', views: shown.filter(view => basicIds.has(view.id)) },
+    { label: '邮件开发', views: shown.filter(view => builtinViewIds.has(view.id) && view.id.startsWith('mail_')) },
+    { label: '我的视图', views: shown.filter(view => !builtinViewIds.has(view.id)) },
+  ]
+  const currentLabel = categoryLabel ?? active?.name ?? '选择视图'
+  const currentKind = categoryLabel ? categoryKind : '当前视图'
   function edit(view: SavedView, configuration = view.config): ViewInput {
     return { id: view.id, expected_revision: view.id === active?.id && configuration === config ? baseRevision ?? view.revision : view.revision, name: view.name, is_default: view.is_default, hidden: view.hidden, config: configuration }
   }
@@ -60,16 +69,24 @@ export function SavedViewBar({ views, active, config, baseRevision, counts, sele
   return <>
     <div className="customer-views">
       <div className="customer-view-picker">
-      <nav className="customer-view-tabs" aria-label="保存的客户视图">
-      {live.filter(view=>!view.hidden || view.id === active?.id).map(view =>
-        <button key={view.id} className="button" aria-pressed={selectedId === view.id} onClick={() => select(view.id)}>
-          <CustomerIcon name={view.id === 'worklist' ? 'note' : view.id === 'priority' ? 'star' : view.id === 'sample' ? 'box'
-            : view.id.startsWith('mail_') ? 'mail' : view.config.layout === 'board' ? 'board' : 'grid'} />
-          {view.name}{dirty && active?.id === view.id ? ' *' : ''}
-          {counts && ['all','priority','sample'].includes(view.id) && <span className="view-count">{counts[view.id === 'all' ? 'active' : view.id as 'priority' | 'sample']}</span>}
-        </button>)}
-      </nav>
-      {temporaryLabel && <span className="button" aria-current="true">临时视图：{temporaryLabel}</span>}
+      <ToolPopover label="保存的客户视图" className="customer-view-popover" align="start" trigger={<button type="button" className="button customer-view-trigger"
+        aria-label={`选择客户视图，${currentKind}：${currentLabel}${dirty ? '，有未保存更改' : ''}`} title={`${currentKind}：${currentLabel}`}>
+        <CustomerIcon name="grid" /><span className="customer-view-kind">{currentKind}：</span><strong>{currentLabel}</strong>
+        {dirty && <span className="customer-view-dirty">未保存</span>}<CustomerIcon name="down" />
+      </button>}>
+        <h2 className="ftw-popup-heading">选择保存的视图</h2>
+        {groups.map(group => group.views.length > 0 && <section className="customer-view-group" key={group.label} aria-label={group.label}>
+          <h3>{group.label}</h3>
+          {group.views.map(view => <ToolPopoverClose key={view.id} asChild><button type="button" className="customer-view-option"
+            aria-pressed={!categoryLabel && selectedId === view.id} onClick={() => select(view.id)}>
+            <CustomerIcon name={view.id === 'worklist' ? 'note' : view.id === 'priority' ? 'star' : view.id === 'sample' ? 'box'
+              : view.id.startsWith('mail_') ? 'mail' : view.config.layout === 'board' ? 'board' : 'grid'} />
+            <span>{view.name}</span>{view.is_default && <small>默认</small>}{view.hidden && <small>已隐藏</small>}
+          </button></ToolPopoverClose>)}
+        </section>)}
+        {!shown.length && <p className="muted">暂无可用视图，可在“管理视图”中查看。</p>}
+      </ToolPopover>
+      {temporary && <small className="customer-view-temporary" title="临时分类的列布局仅本次使用，可新建视图保存。">布局仅本次</small>}
       <HelpTip label="新建视图"><button className="button add-view" aria-label="新建视图" onClick={() => create()}>
         <CustomerIcon name="plus" /><span>新建视图</span>
       </button></HelpTip>
@@ -122,9 +139,9 @@ export function SavedViewBar({ views, active, config, baseRevision, counts, sele
   </>
 }
 
-export function ColumnSettings({ available, saved, change, manageFields, density, setDensity }: {
+export function ColumnSettings({ available, saved, change, manageFields, density, setDensity, reset }: {
   available: AvailableColumn[]; saved: ColumnSetting[] | undefined; change: (columns: ColumnSetting[]) => void; manageFields?: () => void
-  density: 'standard' | 'compact'; setDensity: (density: 'standard' | 'compact') => void
+  density: 'standard' | 'compact'; setDensity: (density: 'standard' | 'compact') => void; reset?: () => void
 }) {
   const columns = columnsWithDefaults(saved,available)
   const [dragged, setDragged] = useState<string | null>(null)
@@ -148,6 +165,7 @@ export function ColumnSettings({ available, saved, change, manageFields, density
           <option value="standard">标准</option><option value="compact">紧凑</option>
         </Select></label>
         {manageFields && <button className="button" onClick={manageFields}><CustomerIcon name="settings" />字段与属性</button>}
+        {reset && <button type="button" className="button" onClick={reset}><CustomerIcon name="restore" />恢复默认列布局</button>}
       </div>
     </div>
     <div className="column-config-header" aria-hidden="true"><span></span><span>字段</span><span>显示名称</span><span>列宽</span><span>顺序</span></div>

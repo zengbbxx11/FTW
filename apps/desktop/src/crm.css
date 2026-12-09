@@ -430,12 +430,7 @@ html .customer-status[data-stage], html .stage-tag[data-stage], html .customer-s
   align-items: center;
   margin: .8rem 0 .65rem;
 }
-.customer-view-tabs, .customer-view-actions { display: flex; align-items: center; gap: .4rem; }
-.customer-view-tabs { min-width: 0; overflow-x: auto; padding-block: .25rem; }
-.customer-view-tabs .button { flex: none; gap: .35rem; white-space: nowrap; padding: .32rem .64rem; }
-.customer-view-tabs .button[aria-pressed="true"] { color: white; border-color: var(--ftw-accent); background: var(--ftw-accent); }
-.customer-view-tabs .add-view { color: var(--ftw-accent); }
-.customer-view-actions { flex: none; white-space: nowrap; }
+.customer-view-actions { display: flex; flex: none; align-items: center; gap: .4rem; white-space: nowrap; }
 .customer-toolbar {
   position: relative;
   align-items: center;
@@ -538,7 +533,6 @@ html .customer-status[data-stage], html .stage-tag[data-stage], html .customer-s
   .column-config-rows > li { display: flex; }
 }
 
-.customer-view-tabs { scrollbar-width: thin; scrollbar-color: #b1c3d2 transparent; }
 .contact-workbench { min-height: 100%; }
 .customer-data { display: flex; flex-direction: column; min-height: 12rem; overflow: clip; }
 .customer-grid { max-height: min(45rem,calc(100dvh - 19rem)); }
@@ -560,10 +554,6 @@ html .customer-status[data-stage], html .stage-tag[data-stage], html .customer-s
 .customer-heading .primary, .contact-editor-heading .primary, .customer-profile-heading .primary { gap: .42rem; }
 .customer-heading { margin-bottom: .9rem; }
 .customer-toolbar > .button { display: inline-flex; align-items: center; gap: .32rem; }
-.customer-view-tabs .button { min-height: 2.2rem; padding-inline: .62rem; box-shadow: var(--ftw-panel-shadow); }
-.customer-view-tabs .button[aria-pressed="true"] { background: linear-gradient(125deg,#098e87,#056a66); }
-.view-count { min-width: 1.5rem; border-radius: 1rem; padding-inline: .3rem; background: #edf2f7; color: #4e657a; font-size: .7rem; }
-[aria-pressed="true"] > .view-count { background: #ffffff32; color: white; }
 .customer-overview { padding-block: .62rem; }
 .customer-metric-icon { background: none; width: 2.25rem; height: 2.25rem; }
 .customer-metric-icon .customer-icon { width: 1.45rem; height: 1.45rem; }

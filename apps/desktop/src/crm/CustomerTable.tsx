@@ -162,9 +162,9 @@ export type BulkSelection = {
   match?: { count: number; fingerprint: string }
 }
 
-export default function CustomerTable({ data, available, columns, density, catalog, open, openOrders, resize, sort, order, activeRow, editCustomer, showMail, emailPreview, bulkQuery, selection, setSelection, filtering, followup, company, addField, changeColumns }: {
+export default function CustomerTable({ data, available, columns, density, catalog, open, preview, openOrders, resize, sort, order, activeRow, editCustomer, showMail, emailPreview, bulkQuery, selection, setSelection, filtering, followup, company, addField, changeColumns }: {
   data: ContactRow[]; available: AvailableColumn[]; columns: ColumnSetting[]; density: string; openOrders: (id: string) => void
-  catalog: StateOption[]; open: (id: string) => void; resize: (widths: Record<string,number>) => void
+  catalog: StateOption[]; open: (id: string) => void; preview: (id: string) => void; resize: (widths: Record<string,number>) => void
   sort: (field: string) => void; order?: { field: string; descending: boolean }
   activeRow: string | null; editCustomer: (id: string) => void; showMail: (id: string) => void; emailPreview: boolean
   bulkQuery: ContactQuery; selection: BulkSelection; setSelection: (value: BulkSelection) => void; filtering: boolean
@@ -358,13 +358,13 @@ export default function CustomerTable({ data, available, columns, density, catal
             : <CustomerCellEditor record={entry.original} column={column} initialValue={systemValue(entry.original, column.id)}
               anchor={editing.anchor} catalog={catalog} finish={(next, focus) => finish(cell.id,next,focus)} />)
           return <td key={cell.id} data-field={column.id} data-editing={Boolean(editor)}>
-            {column.id === 'name' ? <><button className="text-button customer-name" aria-current={entry.id === activeRow ? 'true' : undefined}
+            {column.id === 'name' ? <><div className="customer-name-line"><button className="text-button customer-name" aria-current={entry.id === activeRow ? 'true' : undefined}
                 data-edit-cell={editable ? cell.id : undefined} onClick={() => open(entry.id)}
                 onKeyDown={event => { if (event.key === 'F2' && editable) { event.preventDefault(); start(cell.id,event.currentTarget) } }}>
                 <span className="customer-row-avatar" aria-hidden="true">{Array.from(value)[0]?.toUpperCase()}</span>
                 <span className="customer-row-identity"><span className="customer-name-text" title={value}>{value}</span>
                   {secondary && (emailPreview || !entry.original.company_name) && <small title={secondary}>{secondary}</small>}</span>
-              </button>
+              </button><IconButton className="customer-preview-trigger" label={'快速查看 ' + entry.original.display_name} onClick={() => preview(entry.id)}><CustomerIcon name="contact" /></IconButton></div>
               {!emailPreview && !visible.some(setting => setting.field === 'company') && entry.original.company_name && entry.original.company_name.trim().toLowerCase() !== entry.original.display_name.trim().toLowerCase() && <button className="text-button customer-company-link" title={entry.original.company_name + ' · 查看公司联系人'} onClick={() => company(entry.id)}>{entry.original.company_name}</button>}</>
               : column.id === 'company' && value !== '—' ? <button className="text-button" title="查看公司联系人" onClick={() => company(entry.id)}>{value}</button>
               : sampleSummary && entry.original.archived_at === null ? <button type="button" className="grid-cell-button" data-edit-cell={cell.id} title="点击修改样品进度"

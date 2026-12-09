@@ -37,13 +37,13 @@ export function MenuAction({ children, ...props }: ComponentProps<typeof Dropdow
   return <Dropdown.Item className="ftw-menu-item" {...props}>{children}</Dropdown.Item>
 }
 
-export function ToolPopover({ trigger, label, className = '', children }: {
-  trigger: ReactElement; label: string; className?: string; children: ReactNode
+export function ToolPopover({ trigger, label, className = '', align = 'end', children }: {
+  trigger: ReactElement; label: string; className?: string; align?: ComponentProps<typeof Popover.Content>['align']; children: ReactNode
 }) {
   return <Popover.Root>
     <Popover.Trigger asChild>{trigger}</Popover.Trigger>
     <Popover.Portal>
-      <Popover.Content align="end" sideOffset={6} aria-label={label} className={`ftw-popup ftw-popover ${className}`}>
+      <Popover.Content align={align} sideOffset={6} aria-label={label} className={`ftw-popup ftw-popover ${className}`}>
         {children}
       </Popover.Content>
     </Popover.Portal>

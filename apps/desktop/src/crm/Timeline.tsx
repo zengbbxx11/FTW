@@ -186,7 +186,8 @@ export function ActivityEditor({ activity, contactId, close, initialType, initia
     onSuccess: async () => {
       await Promise.all([
         cache.invalidateQueries({ queryKey: ['activities'] }), cache.invalidateQueries({ queryKey: ['contacts'] }),
-        cache.invalidateQueries({ queryKey: ['contact', contactId] }), cache.invalidateQueries({ queryKey: ['sample-workspace'] }),
+        cache.invalidateQueries({ queryKey: ['contact', contactId] }), cache.invalidateQueries({ queryKey: ['development-overview', contactId] }),
+        cache.invalidateQueries({ queryKey: ['sample-workspace'] }),
       ])
       close()
     },

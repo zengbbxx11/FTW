@@ -119,6 +119,7 @@ function App() {
     function shortcut(event: KeyboardEvent) {
       if (!event.isComposing && event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
         event.preventDefault()
+        if (document.querySelector('.customer-editor-dialog:modal')) return
         if (!event.repeat) openSearch()
       }
     }
@@ -193,7 +194,8 @@ function App() {
         open={id => setPage({ kind: 'contact', id, returnTo: { kind: 'company', id: page.id } })} />}
       {page.kind === 'samples' && <SampleWorkspace back={contacts} openContact={openContact} openActivity={openActivity} />}
       {page.kind === 'contact' && <ContactDetail key={page.id + (page.entry ?? '')} id={page.id} entry={page.entry}
-        back={() => page.returnTo ? setPage(page.returnTo) : contacts()} openRelated={openContact} compose={compose} history={history} files={files} company={openCompany} />}
+        back={() => page.returnTo ? setPage(page.returnTo) : contacts()} backLabel={page.returnTo?.kind === 'company' ? '返回公司' : page.returnTo?.kind === 'customer-quality' ? '返回客户质量' : '返回客户列表'}
+        openRelated={openContact} compose={compose} history={history} files={files} company={openCompany} />}
       {page.kind === 'new-contact' && <ContactEditor saved={openContact} cancel={contacts} />}
       {page.kind === 'leads' && <LeadList open={openLead} openContact={openContact} create={() => setPage({ kind: 'new-lead' })} />}
       {page.kind === 'lead' && <LeadDetail key={page.id} id={page.id} back={leads} openContact={openContact} openDiscovery={id => setPage({ kind: 'mail', folder: 'review', inboxMessage: id })} />}
