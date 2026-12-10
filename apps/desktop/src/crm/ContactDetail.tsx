@@ -8,6 +8,7 @@ import { CustomerFieldPanel } from './Fields'
 import { CustomerCellEditor, targetFor } from './CustomerTable'
 import { systemColumns, type CellTarget } from './viewTypes'
 import { IconButton } from '../ui/WorkbenchUI'
+import { levelStatusStyle } from '../ui/colors'
 import { CustomerIcon } from './CustomerIcon'
 import { LeadEvidencePanel } from './LeadEvidence'
 import { ContactHistory } from './ContactHistory'
@@ -73,10 +74,16 @@ export function ContactDetail({ id, entry, back, backLabel = '返回客户列表
       request({ action: 'set_business_relationship', targets: [target], confirmed }, 'cells_updated'),
     onSuccess: () => Promise.all([cache.invalidateQueries({ queryKey: ['development-overview', id] }), cache.invalidateQueries({ queryKey: ['contacts'] })]),
   })
+  const priority = useMutation({
+    mutationFn: ({ target, mark }: { target: CellTarget; mark: boolean }) =>
+      request({ action: 'set_customer_priority', targets: [target], priority: mark }, 'cells_updated'),
+    onSuccess: () => Promise.all([cache.invalidateQueries({ queryKey: ['contact', id] }), cache.invalidateQueries({ queryKey: ['contacts'] }), cache.invalidateQueries({ queryKey: ['development-overview', id] })]),
+  })
   if (!query.data) return <>{!drawer && <button className="button" onClick={back}>{backLabel}</button>}
     {query.isError ? <Problem error={query.error} /> : <Empty>正在读取客户…</Empty>}</>
   const record = query.data.record
   const { input } = record
+  const levelCode = findState(catalog, 'customer_level', input.customer_level)?.code ?? input.customer_level
   const archived = record.archived_at !== null
   const primaryEmail = input.methods.find(method => method.kind === 'email' && method.is_primary)
     ?? input.methods.find(method => method.kind === 'email')
@@ -106,10 +113,12 @@ export function ContactDetail({ id, entry, back, backLabel = '返回客户列表
         <div><h1>{input.display_name}</h1>
           <p>{input.company_name && input.company_name.trim().toLowerCase() !== input.display_name.trim().toLowerCase() && <button className="text-button" onClick={() => company(id)}>{input.company_name}</button>}{input.company_name && input.company_name.trim().toLowerCase() !== input.display_name.trim().toLowerCase() && input.country_region && ' · '}{input.country_region}{archived && ' · 已归档'}</p>
           <span className="stage-tag" data-stage={input.stage}>{stages[input.stage]}</span>
-          {input.customer_level && <span className="customer-status" data-status="level" data-value={findState(catalog, 'customer_level', input.customer_level)?.code ?? input.customer_level}>{stateLabel(catalog,'customer_level',input.customer_level)}</span>}
+          {input.customer_level && <span className="customer-status" data-status="level" data-value={levelCode} style={levelStatusStyle(levelCode)}>{stateLabel(catalog,'customer_level',input.customer_level)}</span>}
         </div>
       </div>
       <div className="row-actions">
+        {!archived && <button type="button" className="button customer-priority-toggle" aria-pressed={record.is_priority} disabled={priority.isPending}
+          onClick={() => priority.mutate({ target: targetFor(record), mark: !record.is_priority })}><CustomerIcon name="star" />{record.is_priority ? '已标记重点' : '标记重点'}</button>}
         {!archived && primaryEmail && <button className="button primary" onClick={() => compose(record)}><CustomerIcon name="send" />写邮件</button>}
         {!drawer && !archived && <button className="button" onClick={() => setEditing('basic')}><CustomerIcon name="edit" />编辑资料</button>}
         <button className="button" onClick={() => company(id)}><CustomerIcon name="building" />公司联系人</button>
@@ -124,6 +133,7 @@ export function ContactDetail({ id, entry, back, backLabel = '返回客户列表
       </div>
     </div>
     {archive.isError && <Problem error={archive.error} />}
+    {priority.isError && <Problem error={priority.error} />}
     {copy && <p className="muted customer-copy-feedback" role="status">{copy}</p>}
     <nav className="detail-sections" aria-label="客户详情分区">{Object.entries(detailSections).map(([key,label]) =>
       <button className="text-button" type="button" key={key} aria-pressed={section===key}
@@ -135,7 +145,7 @@ export function ContactDetail({ id, entry, back, backLabel = '返回客户列表
       hasLegacyOrder={Boolean(existingOrders.data?.orders.some(order => order.legacy_import))}
       initialIncludeArchived={Boolean(record.sample_order_count && existingOrders.data && existingOrders.data.orders.filter(order => order.input.kind === 'sample').every(order => order.archived_at))} />}
     {!drawer && section === 'overview' && <ContactOverview record={record} overview={overview.data?.record} loading={overview.isPending}
-      failed={overview.isError} level={stateLabel(catalog, 'customer_level', input.customer_level)} customerSource={stateLabel(catalog, 'customer_source', input.customer_source)} sync={overview.data ? generalSyncLabel(overview.data.record.mail_outreach) : ''}
+      failed={overview.isError} level={stateLabel(catalog, 'customer_level', input.customer_level)} catalog={catalog} customerSource={stateLabel(catalog, 'customer_source', input.customer_source)} sync={overview.data ? generalSyncLabel(overview.data.record.mail_outreach) : ''}
       open={openSection} company={() => company(id)} files={() => files(id)} copy={copyChannel} />}
     <div hidden={section!==(drawer ? 'overview' : 'basic')}>
     {overview.isError && <p className="alert warning" role="status">开发概况暂不可用，请稍后重试。</p>}
@@ -190,7 +200,7 @@ export function ContactDetail({ id, entry, back, backLabel = '返回客户列表
           const label = summary?.label ?? (key === 'stage' ? stages[input.stage] : key === 'sample_status' && !value ? '未设置' : stateLabel(catalog, key, value))
           const content = key === 'stage' ? <span className="stage-tag" data-stage={input.stage}>{label}</span>
             : key === 'sample_status' && label ? <span className="customer-status" data-status="sample" data-value={summary?.value ?? findState(catalog, key, value)?.code ?? value}>{label}</span>
-              : key === 'customer_level' && value ? <span className="customer-status" data-status="level" data-value={findState(catalog, key, value)?.code ?? value}>{label}</span> : label
+              : key === 'customer_level' && value ? <span className="customer-status" data-status="level" data-value={levelCode} style={levelStatusStyle(levelCode)}>{label}</span> : label
           return <div key={id}><dt>{column.title}</dt><dd>
             {hasSampleOrders && !archived ? <button type="button" className="customer-edit-property" aria-label={`编辑${column.title}`} onClick={event => setPropertyEditor({ field: id, anchor: event.currentTarget })}>{content}<CustomerIcon name="edit" /></button> : (drawer || key === 'sample_status') && !archived ? <button type="button" className="customer-edit-property" aria-label={`编辑${column.title}`}
               onClick={event => setPropertyEditor({ field: id, anchor: event.currentTarget })}>

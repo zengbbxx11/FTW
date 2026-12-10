@@ -124,7 +124,7 @@ async fn worklist_uses_shared_full_database_rules_and_real_reply_changes() {
     let not_sent = add(&pool, "Sample not sent", "", "prospect").await;
     let archived = add(&pool, "Archived priority", "", "won").await;
     let expected_progress = add(&pool, "Reply stage", "", "replied").await;
-    sqlx::query("UPDATE contacts SET customer_level='重点客户' WHERE id IN (?,?,?)")
+    sqlx::query("UPDATE contacts SET customer_level='重点客户', is_priority=1 WHERE id IN (?,?,?)")
         .bind(&priority_paused)
         .bind(&priority_excluded)
         .bind(&archived)
@@ -330,7 +330,7 @@ async fn worklist_migration_preserves_user_views_and_default_choices() {
         }
         pool.close().await;
         let pool = crate::storage::open(&data, dir.path()).await.unwrap();
-        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 38);
+        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 39);
         let Reply::Views { views } = list(&pool, AGENT, false).await.unwrap() else {
             panic!("views")
         };
@@ -551,7 +551,7 @@ async fn ai_customer_source_migration_preserves_customers_and_aliases() {
     pool.close().await;
 
     let pool = crate::storage::open(&data, dir.path()).await.unwrap();
-    assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 38);
+    assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 39);
     let after: Vec<(String, String)> =
         sqlx::query_as("SELECT id,customer_source FROM contacts ORDER BY id")
             .fetch_all(&pool)

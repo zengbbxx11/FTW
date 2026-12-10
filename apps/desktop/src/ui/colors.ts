@@ -59,6 +59,42 @@ export function colorPair(value: string, context: ColorContext): ColorPair {
   return { background: value.toLowerCase(), text }
 }
 
+// Customer levels use the chosen hue for readable text as well as a light surface.
+export function levelColorPair(value: string): ColorPair {
+  if (!isHexColor(value)) return legacy.status[value] ?? legacy.status.gray
+  const [r, g, b] = [1, 3, 5].map(start => Number.parseInt(value.slice(start, start + 2), 16) / 255)
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min
+  const lightness = (max + min) / 2
+  const saturation = delta === 0 ? 0 : delta / (1 - Math.abs(2 * lightness - 1))
+  const hue = delta === 0 ? 0 : max === r ? ((g - b) / delta + 6) % 6
+    : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4
+  const sat = saturation < 0.08 ? 0 : Math.max(saturation, 0.4)
+  function hex(s: number, l: number) {
+    const chroma = (1 - Math.abs(2 * l - 1)) * s
+    const x = chroma * (1 - Math.abs(hue % 2 - 1))
+    const [a, b, c] = hue < 1 ? [chroma, x, 0] : hue < 2 ? [x, chroma, 0]
+      : hue < 3 ? [0, chroma, x] : hue < 4 ? [0, x, chroma]
+        : hue < 5 ? [x, 0, chroma] : [chroma, 0, x]
+    const m = l - chroma / 2
+    return '#' + [a, b, c].map(channel => Math.round((channel + m) * 255).toString(16).padStart(2, '0')).join('')
+  }
+  const background = hex(Math.min(sat, 0.75), 0.94)
+  let textLightness = 0.30
+  let text = hex(sat, textLightness)
+  while (contrastRatio(background, text) < 4.5 && textLightness > 0) {
+    textLightness = Math.max(0, textLightness - 0.02)
+    text = hex(sat, textLightness)
+  }
+  return { background, text }
+}
+
+// Set the level's variables through CSSOM, which also works under the production CSP.
+export function levelStatusStyle(code: string): CSSProperties {
+  const name = CSS.escape(code)
+  return { '--state-bg': `var(--ftw-status-level-${name}-bg, #e8edf4)`,
+    '--state-text': `var(--ftw-status-level-${name}-text, #374b65)` } as CSSProperties
+}
+
 export function colorStyle(value: string, context: ColorContext = 'field'): CSSProperties {
   const pair = colorPair(value, context)
   return { backgroundColor: pair.background, color: pair.text }

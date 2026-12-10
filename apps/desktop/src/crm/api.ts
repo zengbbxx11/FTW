@@ -77,7 +77,7 @@ export type Outreach = {
 
 export type DevelopmentOverview = {
   id: string; record_revision: number; data_epoch: string; display_name: string; company_name: string
-  country_region: string; stage: string; customer_level: string; email: string | null; mail_outreach: Outreach
+  country_region: string; stage: string; customer_level: string; is_priority: boolean; email: string | null; mail_outreach: Outreach
   business_relationship: { confirmed: boolean; source: string }
   sample_status: string; main_need: string; main_need_truncated: boolean; product_interests: string[]; interests_has_more: boolean
   activities: { id: string; event_type: string; summary: string; occurred_at: number }[]
@@ -86,6 +86,7 @@ export type DevelopmentOverview = {
 }
 
 export type ContactRow = Pick<ContactInput, 'display_name' | 'company_name' | 'country_region' | 'stage' | 'customer_level' | 'customer_source' | 'customer_type' | 'first_contact_channel' | 'last_contact_at'> & {
+  is_priority: boolean
   id: string
   sample_status: string
   sample_order_count: number
@@ -100,6 +101,7 @@ export type ContactRow = Pick<ContactInput, 'display_name' | 'company_name' | 'c
 }
 
 export type Contact = {
+  is_priority: boolean
   sample_order_count: number
   bulk_order_count: number
   mail_outreach: Outreach
@@ -227,13 +229,14 @@ export type CompanyProfile = CompanyProfileInput & CellTarget
 export type CompanyDetails = { brand: string; country_region: string; company_type: string; description: string; main_products: string;
   sales_channels: string; markets: string; cooperation: string; tags: string[]; research_url: string; favorite: boolean }
 
-export type StateOption = { field: string; code: string; label: string; aliases: string[] }
+export type StateOption = { field: string; code: string; label: string; aliases: string[]; archived?: boolean }
+export type LevelOption = { code: string | null; label: string; archived: boolean }
 
 export function findState(catalog: StateOption[], field: string, value: string) {
   const normalized = value.trim().toLowerCase()
   const code = field === 'customer_level' && normalized.startsWith('a |') ? 'a' : normalized
   return catalog.find(option => option.field === field &&
-    (option.code.toLowerCase() === code || option.aliases.includes(code)))
+    (option.code.toLowerCase() === code || option.aliases.some(alias => alias.toLowerCase() === code)))
 }
 
 type Result =
@@ -244,6 +247,7 @@ type Result =
   | { kind: 'fields'; fields: CustomField[] }
   | { kind: 'field_values'; record: FieldValues }
   | { kind: 'state_catalog'; options: StateOption[] }
+  | { kind: 'customer_level_options'; options: LevelOption[]; revision: number; epoch: string }
   | { kind: 'agent_changes'; rows: AgentChange[]; has_more: boolean; total: number; pending: number; applied: number; conflicts: number }
   | { kind: 'sample_workspace'; rows: SampleRow[]; counts: Array<[string, number]>; has_more: boolean }
   | { kind: 'customer_quality'; rows: QualityIssue[]; counts: Array<[string, number]>; active_customers: number; has_more: boolean }
@@ -269,6 +273,7 @@ type Result =
 type Command =
   | { action: 'get_status_colors' }
   | { action: 'save_status_colors'; colors: Record<string, string> }
+  | { action: 'update_status_color'; key: string; color: string | null }
   | { action: 'list_views'; include_archived?: boolean }
   | { action: 'save_view'; view: ViewInput }
   | { action: 'move_view'; id: string; expected_revision: number; direction: -1 | 1 }
@@ -285,6 +290,7 @@ type Command =
   | { action: 'patch_field_values'; patch: FieldPatch }
   | { action: 'create_contact_with_fields'; input: ContactInput; allow_duplicate: boolean; entries: FieldEntry[]; company?: CellTarget; confirmed_relationship?: boolean }
   | { action: 'state_catalog' }
+  | { action: 'customer_level_options'; command: { operation: 'list' } | { operation: 'save'; expected_revision: number; expected_epoch: string; options: LevelOption[] } }
   | { action: 'save_contact_checked'; id: string; input: ContactInput; allow_duplicate: boolean; expected_revision: number; expected_epoch: string }
   | { action: 'customer_stats' }
   | { action: 'customer_quality'; category: string; keyword?: string; offset: number }
@@ -305,6 +311,7 @@ type Command =
   | { action: 'get_contact' | 'get_lead'; id: string }
   | { action: 'development_overview'; id: string }
   | { action: 'set_business_relationship'; targets: CellTarget[]; confirmed: boolean }
+  | { action: 'set_customer_priority'; targets: CellTarget[]; priority: boolean }
   | { action: 'list_lead_evidence'; lead_id: string; offset: number }
   | { action: 'add_lead_evidence'; lead_id: string; input: LeadEvidenceInput }
   | { action: 'list_contact_evidence'; contact_id: string; offset: number }
@@ -353,6 +360,10 @@ const fieldLabels: Record<string, string> = {
   field_name: '字段名称', field_name_duplicate: '已有同名的启用字段', field_color: '选择有效的标签颜色',
   field_value: '检查字段类型、数值、日期或选项是否有效', field_url: '网址须为有效的 HTTP 或 HTTPS 地址',
   field_options: '选项数量或字段类型', field_option_label: '选项名称必填且不能重复',
+  customer_level_unavailable: '此客户等级未配置或已停用，请先在客户字段中配置等级选项。',
+  level_options: '客户等级选项数量须为 1 到 36 个', level_option_label: '等级名称不能为空',
+  level_option_duplicate: '等级名称与现有或历史选项重复，请使用其他名称。',
+  level_option_archive_required: '请停用已有等级以保留历史数据。',
   field_option_archive_required: '已有选项需要归档以保留历史值', field_limit: '自定义字段数量达到上限',
   display_name: '姓名或客户名称', company_name: '公司', country_region: '国家或地区',
   stage: '客户阶段', method_kind: '渠道类型', method_value: '联系账号', method_label: '渠道备注',
@@ -390,6 +401,7 @@ export function errorMessage(error: unknown): string {
     if (code === 'crm_revision_conflict') return '这条记录已由其他操作更新。本次修改仍在表单中，请核对最新资料后再保存。'
     if (detail === 'field_in_use_by_view') return '此字段仍用于在用视图的筛选、排序或分组。请先调整该视图的配置，再归档字段。'
     if (detail === 'merge_open_mail') return '待归档客户仍有草稿、审批或发送任务，请先处理这些邮件。'
+    if (detail === 'priority_manual_merge_required') return '待合并客户已标记重点，请由人工核对并合并，保留重点标记。'
     if (detail === 'company_identity_conflict') return '所选客户已有不同的公司或地区。请在客户资料中核对后再关联。'
     if (detail === 'company_incomplete') return '请先在当前客户资料中补全公司和国家或地区。'
     if (detail === 'company_contact') return '该客户已经在当前公司中。'

@@ -101,7 +101,7 @@ async fn upgrading_mail_business_context_preserves_views_and_human_evidence() {
         .bind(layout).execute(&mut database).await.unwrap();
     database.close().await.unwrap();
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 38);
+    assert_eq!(core.ready(root).await.schema_version, 39);
     let mut upgraded = open_database(&data).await;
     let eligible: Vec<String> = sqlx::query_scalar(
         "SELECT contact_id FROM contact_business_relationships WHERE confirmed ORDER BY contact_id",
@@ -138,7 +138,10 @@ async fn upgrading_schema_36_closes_only_finished_mail_candidates() {
     fs::create_dir(&data).unwrap();
     let mut database = open_database(&data).await;
     let mut previous = sqlx::migrate!("./migrations");
-    previous.migrations.to_mut().retain(|migration| migration.version <= 36);
+    previous
+        .migrations
+        .to_mut()
+        .retain(|migration| migration.version <= 36);
     previous.run(&mut database).await.unwrap();
     sqlx::raw_sql("INSERT INTO local_secrets(id,protected) VALUES('acct',X'00');
       INSERT INTO email_accounts(id,display_name,email_address,smtp_host,smtp_port,smtp_security,smtp_username,secret_ref)
@@ -156,17 +159,30 @@ async fn upgrading_schema_36_closes_only_finished_mail_candidates() {
     database.close().await.unwrap();
 
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 38);
+    assert_eq!(core.ready(root).await.schema_version, 39);
     let mut upgraded = open_database(&data).await;
-    let rows: Vec<(String, i64)> = sqlx::query_as("SELECT id,mail_discovery_closed FROM lead_candidates ORDER BY id")
-        .fetch_all(&mut upgraded).await.unwrap();
-    assert_eq!(rows, [("finished".into(),1), ("open".into(),0)]);
+    let rows: Vec<(String, i64)> =
+        sqlx::query_as("SELECT id,mail_discovery_closed FROM lead_candidates ORDER BY id")
+            .fetch_all(&mut upgraded)
+            .await
+            .unwrap();
+    assert_eq!(rows, [("finished".into(), 1), ("open".into(), 0)]);
     let audit: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE entity_id='finished' AND operation='close_resolved_mail_discovery'")
         .fetch_one(&mut upgraded).await.unwrap();
     assert_eq!(audit, 1);
-    let notes: Vec<String> = sqlx::query_scalar("SELECT note FROM inbox_discoveries ORDER BY message_id").fetch_all(&mut upgraded).await.unwrap();
+    let notes: Vec<String> =
+        sqlx::query_scalar("SELECT note FROM inbox_discoveries ORDER BY message_id")
+            .fetch_all(&mut upgraded)
+            .await
+            .unwrap();
     assert_eq!(notes, ["Human decision", "Needs review"]);
-    assert!(fs::read_dir(root.join("backups")).unwrap().any(|entry| entry.unwrap().path().extension().is_some_and(|ext| ext == "db")));
+    assert!(fs::read_dir(root.join("backups"))
+        .unwrap()
+        .any(|entry| entry
+            .unwrap()
+            .path()
+            .extension()
+            .is_some_and(|ext| ext == "db")));
 }
 
 #[tokio::test]
@@ -191,7 +207,7 @@ async fn upgrading_preserves_agent_identity_and_allows_pause_and_resume() {
     database.close().await.unwrap();
 
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 38);
+    assert_eq!(core.ready(root).await.schema_version, 39);
     assert!(fs::read_dir(root.join("backups")).unwrap().any(|entry| {
         entry
             .unwrap()
@@ -251,7 +267,7 @@ async fn only_one_core_opens_a_profile_and_settings_survive_restart() {
     let mut first = CoreProcess::start(root);
     let health = first.ready(root).await;
     assert_eq!(health.process_id, first.0.id());
-    assert_eq!(health.schema_version, 38);
+    assert_eq!(health.schema_version, 39);
     assert!(matches!(health.storage_mode, StorageMode::Development));
     assert!(health.data_root.contains("FTW 验收 "));
 
@@ -287,7 +303,7 @@ async fn only_one_core_opens_a_profile_and_settings_survive_restart() {
     database.close().await.unwrap();
 
     let mut restarted = CoreProcess::start(root);
-    assert_eq!(restarted.ready(root).await.schema_version, 38);
+    assert_eq!(restarted.ready(root).await.schema_version, 39);
     drop(restarted);
 
     let mut database = open_database(&data).await;
@@ -1076,7 +1092,7 @@ async fn upgrading_m0_takes_a_readable_snapshot_before_changing_schema() {
     original.close().await.unwrap();
 
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 38);
+    assert_eq!(core.ready(root).await.schema_version, 39);
     let snapshot = fs::read_dir(root.join("backups"))
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -1390,6 +1406,23 @@ async fn agent_write_refreshes_customer_data_and_rejects_stale_desktop_save() {
     assert_eq!(record.effective_last_contact_at, Some(1_740_000_000));
     assert_eq!(record.input.last_contact_at, Some(1_720_000_000));
     assert_eq!(record.input.customer_level, "A | 展会");
+
+    assert!(!record.is_priority);
+    assert!(matches!(
+        crm_ok(
+            &pipe,
+            crm::Command::SetCustomerPriority {
+                targets: vec![ftw_ipc::views::CellTarget {
+                    id: id.clone(),
+                    revision: record.record_revision,
+                    epoch: record.data_epoch.clone()
+                }],
+                priority: true,
+            }
+        )
+        .await,
+        crm::Result::CellsUpdated { count: 1 }
+    ));
 
     for quick_view in ["priority", "sample"] {
         let query = crm::ContactQuery {

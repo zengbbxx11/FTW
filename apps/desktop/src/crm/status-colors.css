@@ -1,0 +1,46 @@
+.status-color-dialog {
+  width: min(45rem, calc(100vw - 2rem)); max-width: none; max-height: calc(100dvh - 2rem);
+  position: fixed; inset: 0; margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--ftw-border); border-radius: 1rem;
+  background: var(--ftw-surface); color: var(--ftw-ink); box-shadow: var(--ftw-elevated-shadow);
+}
+.status-color-dialog[open] { display: flex; flex-direction: column; }
+.status-color-dialog::backdrop { background: #101f3538; }
+.status-color-header, .status-color-footer {
+  display: flex; flex: none; align-items: center; gap: .75rem; padding: .9rem 1.2rem;
+}
+.status-color-header { justify-content: space-between; border-bottom: 1px solid var(--ftw-border); }
+.status-color-header h2 { margin: 0; font-size: 1.1rem; }
+.status-color-header p { margin: .2rem 0 0; color: var(--ftw-muted); font-size: .8rem; }
+.status-color-header .icon-control { display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; border-radius: .45rem; }
+.status-color-header svg, .status-color-custom .button svg { width: 1rem; height: 1rem; }
+.status-color-content { min-height: 0; overflow-y: auto; padding: 1rem 1.2rem; overscroll-behavior: contain; }
+.status-color-categories, .status-color-items { display: flex; flex-wrap: wrap; gap: .4rem; }
+.status-color-categories .button[aria-pressed="true"] { border-color: #b7d7bf; background: var(--ftw-accent-soft); color: var(--ftw-accent); }
+.status-color-caption { margin: 1rem 0 .5rem; font-weight: 600; font-size: .85rem; }
+.status-color-item { display: flex; align-items: center; gap: .3rem; padding: .3rem; border: 1px solid var(--ftw-border); border-radius: .55rem; }
+.status-color-item[aria-pressed="true"] { border-color: var(--ftw-accent); box-shadow: 0 0 0 1px var(--ftw-accent); }
+.status-color-item small { padding-right: .2rem; color: var(--ftw-muted); font-size: .7rem; }
+.status-color-preview { display: flex; align-items: center; gap: .7rem; margin: 1rem 0 .7rem; font-size: .85rem; }
+.status-color-palette { display: grid; grid-template-columns: 2.5rem 1fr; align-items: start; gap: .4rem; margin: .55rem 0; }
+.status-color-palette > small { padding-top: .45rem; color: var(--ftw-muted); }
+.status-color-swatches { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: .4rem; }
+.status-color-swatch { display: grid; place-items: center; aspect-ratio: 1; min-width: 0; border: 1px solid #24383024; border-radius: .35rem; }
+.status-color-swatch:hover, .status-color-swatch:focus-visible { outline: 2px solid var(--ftw-accent); outline-offset: 2px; }
+.status-color-swatch[aria-pressed="true"] { box-shadow: inset 0 0 0 2px currentColor; }
+.status-color-swatch svg { width: 1rem; height: 1rem; }
+.status-color-custom { display: flex; align-items: end; flex-wrap: wrap; gap: .65rem; margin-top: 1rem; }
+.status-color-custom label { display: flex; flex-direction: column; gap: .3rem; color: var(--ftw-muted); font-size: .8rem; }
+.status-color-custom input { height: 2.2rem; padding: .25rem .5rem; border: 1px solid var(--ftw-border); border-radius: .45rem; color: var(--ftw-ink); background: var(--ftw-surface); }
+.status-color-custom input[type="color"] { width: 3rem; padding: .15rem; cursor: pointer; }
+.status-color-custom input:not([type="color"]) { width: 7.5rem; }
+.status-color-content section > .muted { margin: .65rem 0 0; font-size: .75rem; }
+.status-color-footer { border-top: 1px solid var(--ftw-border); }
+.status-color-footer > [role="status"] { margin-left: auto; white-space: nowrap; font-size: .8rem; }
+.status-color-notice { position: fixed; z-index: 100; right: 1rem; bottom: 1rem; display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; max-width: calc(100vw - 2rem); padding: .75rem; border: 1px solid #e6c98d; border-radius: .7rem; background: #fff9e9; box-shadow: var(--ftw-elevated-shadow); }
+@media (max-width: 520px) {
+  .status-color-header, .status-color-footer { padding: .7rem .8rem; }
+  .status-color-content { padding: .8rem; }
+  .status-color-swatches { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .status-color-footer { gap: .4rem; }
+  .status-color-footer .button { padding-inline: .55rem; }
+}

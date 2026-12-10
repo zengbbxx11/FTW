@@ -99,6 +99,27 @@ pub async fn update_scope(
     field: &str,
     value: String,
 ) -> Result<Reply> {
+    if field == "priority" {
+        super::priority::require_manual(actor)?;
+        let priority = match value.as_str() {
+            "1" => true,
+            "0" => false,
+            _ => return Err(Error::Invalid("cell_value")),
+        };
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut query = contacts::matching_targets_query(&mut tx, actor, filters).await?;
+        let targets: Vec<ScopeTarget> = query.build_query_as().fetch_all(&mut *tx).await?;
+        if targets.is_empty() || fingerprint(&targets)? != expected {
+            return Err(Error::Invalid("bulk_scope_changed"));
+        }
+        for (id, _, _) in &targets {
+            super::priority::write(&mut tx, actor, id, priority).await?;
+        }
+        tx.commit().await?;
+        return Ok(Reply::CellsUpdated {
+            count: targets.len(),
+        });
+    }
     let (column, value) = state_value(field, value)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let mut query = contacts::matching_targets_query(&mut tx, actor, filters).await?;
@@ -142,6 +163,14 @@ async fn write_state(
     column: &str,
     value: &str,
 ) -> Result<()> {
+    if column == "customer_level" {
+        let old: String = sqlx::query_scalar("SELECT customer_level FROM contacts WHERE id=?")
+            .bind(id)
+            .fetch_optional(&mut *db)
+            .await?
+            .ok_or(Error::NotFound)?;
+        super::levels::validate(db, value, Some(&old)).await?;
+    }
     if column == "sample_status" {
         let has_orders: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM crm_orders WHERE contact_id=? AND kind='sample')",

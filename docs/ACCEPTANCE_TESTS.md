@@ -78,6 +78,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test.ps1
 | [自定义字段](../crates/ftw-core/src/crm/fields/tests.rs) · [客户视图](../crates/ftw-core/src/crm/views/tests.rs) | 字段值持久化、Agent 权限、表格和看板筛选一致性、过期的批量编辑。 |
 | [SMTP 审批与发送](../crates/ftw-core/src/mail/approval.rs#L209) · [IMAP 同步与会话](../crates/ftw-core/src/mail/inbox/tests.rs) | 模拟邮件服务下的审批、结果未知和重试边界，以及收件匹配与重复同步。 |
 | [前端刷新](../scripts/test-change-keys.mjs) · [MCP stdio](../scripts/test-mcp.mjs) | 前端查询失效范围，以及 MCP 工具发现、调用和审批边界。 |
+| [状态颜色](../scripts/test-status-colors.mjs) · [客户工作台界面](../scripts/test-customer-workspace.cjs) | 等级配色对比度；模拟 IPC 下的颜色即时保存、失败恢复、客户等级显示及窗口和键盘操作，并使用正式版安全策略检查切换 S 等级和颜色显示。界面测试需先构建前端并提供本机 Playwright 和浏览器，使用隔离的合成资料。 |
 | [桌面与 MCP 联调](../scripts/test-parity.mjs) | 另行使用与当前 Tauri 源码匹配的本机 Windows 审查驱动及 Core、MCP 调试产物。脚本创建隔离目录，验证桌面渲染、跨端业务写入、权限和版本冲突。 |
 
 ## 已记录的验证

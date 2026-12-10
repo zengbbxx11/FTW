@@ -15,6 +15,7 @@ const entities: Record<string, string> = {
   email_account: '邮箱账户', imap_account: '收件账户', mail_asset: '邮件附件', customer_document: '客户文件', backup: '本地备份',
   customer_view: '客户视图', custom_field: '自定义字段', email_template: '邮件模板', suppression: '拒发名单',
   business_relationship: '客户业务往来',
+  customer_priority: '客户重点标记', customer_level_options: '客户等级选项',
 }
 const operations: Record<string, string> = {
   create: '新建', update: '更新', edit: '编辑', restore: '恢复', create_backup: '创建备份', archive: '归档', unarchive: '取消归档',
@@ -24,6 +25,7 @@ const operations: Record<string, string> = {
   block: '拒发', unblock: '取消拒发', move: '调整顺序', set_preferences: '保存偏好',
   confirm: '确认已有往来', revoke: '撤销往来确认', confirm_from_activity: '根据人工沟通记录确认', classify_business_purpose: '标注邮件用途',
   save_company_profile: '保存公司档案', set_company_membership: '更新公司归属', remove_company_membership: '解除公司关联',
+  mark: '标记重点客户', unmark: '取消重点标记', save: '保存设置',
 }
 
 function operation(row: AuditEntry) {

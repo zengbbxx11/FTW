@@ -1,14 +1,16 @@
-import { activityTypes, dateLabel, methodKinds, outreachLabels, sourceLabel, stages, type Contact, type DevelopmentOverview } from './api'
+import { activityTypes, dateLabel, findState, methodKinds, outreachLabels, sourceLabel, stages, type Contact, type DevelopmentOverview, type StateOption } from './api'
 import { CustomerIcon } from './CustomerIcon'
 import { OrderSummary } from './Orders'
+import { levelStatusStyle } from '../ui/colors'
 
 export type OverviewSection = 'basic' | 'channels' | 'interests' | 'orders' | 'activity' | 'mail'
 
-export function ContactOverview({ record, overview, loading, failed, level, customerSource, sync, open, company, files, copy }: {
-  record: Contact; overview?: DevelopmentOverview; loading: boolean; failed: boolean; level: string; customerSource: string; sync: string
+export function ContactOverview({ record, overview, loading, failed, level, catalog, customerSource, sync, open, company, files, copy }: {
+  record: Contact; overview?: DevelopmentOverview; loading: boolean; failed: boolean; level: string; catalog: StateOption[]; customerSource: string; sync: string
   open: (section: OverviewSection) => void; company: () => void; files: () => void; copy: (value: string) => void
 }) {
   const { input } = record
+  const levelCode = findState(catalog, 'customer_level', input.customer_level)?.code ?? input.customer_level
   const methods = [...input.methods].sort((a, b) => Number(b.is_primary) - Number(a.is_primary))
   return <div className="contact-home-overview" aria-label="客户总览">
     <div className="contact-home-column">
@@ -19,7 +21,8 @@ export function ContactOverview({ record, overview, loading, failed, level, cust
           <div><dt>国家或地区</dt><dd>{input.country_region || '—'}</dd></div>
           <div><dt>客户来源</dt><dd>{customerSource}</dd></div>
           <div><dt>客户阶段</dt><dd><span className="stage-tag" data-stage={input.stage}>{stages[input.stage]}</span></dd></div>
-          <div><dt>客户等级</dt><dd>{level || '—'}</dd></div>
+          <div><dt>客户等级</dt><dd>{input.customer_level ? <span className="customer-status" data-status="level"
+            data-value={levelCode} style={levelStatusStyle(levelCode)}>{level}</span> : '—'}</dd></div>
           <div><dt>最近联系</dt><dd>{dateLabel(record.effective_last_contact_at)}</dd></div>
           <div><dt>记录来源</dt><dd>{sourceLabel(record.source)}</dd></div>
         </dl>

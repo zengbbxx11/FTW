@@ -4,7 +4,7 @@ import { colorStyle } from '../ui/colors'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, ArrowDown, ArrowLeft, ArrowUp, Pencil, Plus, RotateCcw, SlidersHorizontal } from 'lucide-react'
-import { request } from './api'
+import { request, type LevelOption } from './api'
 import { Empty, Field, Problem } from './components'
 import { fieldEntries, fieldKinds, type CustomField, type FieldChoice,
   type FieldDefinition, type FieldKind, type FieldPatch, type FieldValue } from './fieldTypes'
@@ -176,6 +176,65 @@ export function CustomerFieldPanel({ contactId, archived }: { contactId: string;
 
 const accessLabels = { hidden: '仅工作台可见', read: 'Agent 可读', write: 'Agent 可读写' } as const
 
+function CustomerLevelManager() {
+  const levels = useQuery({ queryKey: ['customer-level-options'], queryFn: () => request({ action: 'customer_level_options', command: { operation: 'list' } }, 'customer_level_options') })
+  const [editing, setEditing] = useState(false)
+  return <section className="panel customer-level-settings">
+    <div className="section-heading"><h2>客户等级</h2>
+      {!editing && <button type="button" className="button" onClick={() => setEditing(true)} disabled={!levels.data}>管理等级选项</button>}</div>
+    <p className="muted">等级与重点客户分开维护；你和 Agent 都可以管理等级选项。</p>
+    {levels.isError && <Problem error={levels.error} />}
+    {levels.data && !editing && <p>{levels.data.options.filter(option => !option.archived).map(option => option.label).join(' · ') || '尚无启用等级'}</p>}
+    {levels.data && editing && <CustomerLevelEditor initial={levels.data} latest={levels.data} close={() => setEditing(false)} />}
+  </section>
+}
+
+function CustomerLevelEditor({ initial, latest, close }: {
+  initial: { options: LevelOption[]; revision: number; epoch: string }
+  latest: { revision: number; epoch: string }
+  close: () => void
+}) {
+  const [base] = useState(() => ({ revision: initial.revision, epoch: initial.epoch }))
+  const [options, setOptions] = useState(() => initial.options.map(option => ({ ...option })))
+  const cache = useQueryClient()
+  const stale = latest.revision !== base.revision || latest.epoch !== base.epoch
+  const save = useMutation({
+    mutationFn: () => request({ action: 'customer_level_options', command: { operation: 'save', expected_revision: base.revision, expected_epoch: base.epoch, options } }, 'customer_level_options'),
+    onSuccess: async () => {
+      await Promise.all([cache.invalidateQueries({ queryKey: ['customer-level-options'] }), cache.invalidateQueries({ queryKey: ['crm-states'] }), cache.invalidateQueries({ queryKey: ['contacts'] })])
+      close()
+    },
+  })
+  function move(index: number, direction: number) {
+    setOptions(current => {
+      const next = [...current]
+      const target = index + direction
+      if (target >= 0 && target < next.length) [next[index], next[target]] = [next[target], next[index]]
+      return next
+    })
+  }
+  function update(index: number, patch: Partial<LevelOption>) {
+    setOptions(current => current.map((option, item) => item === index ? { ...option, ...patch } : option))
+  }
+  return <form onSubmit={event => { event.preventDefault(); save.mutate() }}>
+    <p className="muted">停用后已有客户保留原等级；历史选项不会删除。</p>
+    {stale && <p className="alert warning" role="status">等级选项已在其他位置修改。当前输入已保留，请取消后重新打开以核对最新选项。</p>}
+    <fieldset disabled={save.isPending}>
+      {options.map((option, index) => <div className="row-actions" key={option.code ?? `new-${index}`}>
+        <Field label={'等级名称 ' + (index + 1)}><input maxLength={80} required value={option.label} onChange={event => update(index, { label: event.target.value })} /></Field>
+        <button type="button" className="button" disabled={index === 0} onClick={() => move(index, -1)}>上移</button>
+        <button type="button" className="button" disabled={index === options.length - 1} onClick={() => move(index, 1)}>下移</button>
+        {option.code ? <button type="button" className="button" onClick={() => update(index, { archived: !option.archived })}>{option.archived ? '恢复' : '停用'}</button>
+          : <button type="button" className="button" onClick={() => setOptions(current => current.filter((_, item) => item !== index))}>移除</button>}
+        {option.archived && <small>已停用</small>}
+      </div>)}
+      <div className="row-actions"><button type="button" className="button" disabled={options.length >= 36} onClick={() => setOptions(current => [...current, { code: null, label: '', archived: false }])}>添加等级</button>
+        <button type="button" className="button" onClick={close}>取消</button><button className="button primary" disabled={stale}>保存等级</button></div>
+      {save.isError && <Problem error={save.error} />}
+    </fieldset>
+  </form>
+}
+
 export function FieldManager({ back, backLabel = '返回客户', initialNew = false, created }: { back: () => void; backLabel?: string; initialNew?: boolean; created?: (id: string) => void }) {
   const fields = useCustomerFields(true)
   const cache = useQueryClient()
@@ -194,6 +253,7 @@ export function FieldManager({ back, backLabel = '返回客户', initialNew = fa
       <button className="button" onClick={back}><ArrowLeft aria-hidden="true" />{backLabel}</button>
       {!edit && <button className="button primary" onClick={() => setEdit('new')}><Plus aria-hidden="true" />新增字段</button>}
     </div></header>
+    {!edit && <CustomerLevelManager />}
     <div className="field-manager-layout" data-editing={Boolean(edit)}>
     <section className="panel">
       <div className="section-heading"><h2><SlidersHorizontal aria-hidden="true" />自定义字段</h2>

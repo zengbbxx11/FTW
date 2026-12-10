@@ -372,16 +372,7 @@
 .customer-status[data-status="sample"][data-value="unknown"] { --state-bg: var(--ftw-status-sample-unknown-bg); --state-text: var(--ftw-status-sample-unknown-text); }
 .customer-status[data-status="sample"][data-value="multiple"] { --state-bg: var(--ftw-status-sample-multiple-bg); --state-text: var(--ftw-status-sample-multiple-text); }
 .customer-status[data-status="sample"][data-value="archived"] { --state-bg: var(--ftw-status-sample-archived-bg); --state-text: var(--ftw-status-sample-archived-text); }
-.customer-status[data-status="level"][data-value="A"] { --state-bg: var(--ftw-status-level-A-bg); --state-text: var(--ftw-status-level-A-text); }
-.customer-status[data-status="level"][data-value="B"] { --state-bg: var(--ftw-status-level-B-bg); --state-text: var(--ftw-status-level-B-text); }
-.customer-status[data-status="level"][data-value="C"] { --state-bg: var(--ftw-status-level-C-bg); --state-text: var(--ftw-status-level-C-text); }
 html .customer-status[data-stage], html .stage-tag[data-stage], html .customer-status[data-status="sample"], html .customer-status[data-status="level"] { background: var(--state-bg, #e8edf4); color: var(--state-text, #374b65); }
-.status-color-settings { width: min(27rem, calc(100vw - 2rem)); }
-.status-color-list { max-height: min(55vh, 30rem); overflow-y: auto; margin: .7rem 0; }
-.status-color-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .3rem 0; }
-.status-color-row small { color: var(--ftw-muted); }
-.status-color-choice { display: flex; align-items: center; gap: .4rem; min-width: 8rem; }
-.status-color-choice i { width: 1rem; height: 1rem; flex: none; border: 1px solid var(--ftw-border); border-radius: .25rem; }
 .detail-sections { display: flex; gap: .25rem; overflow-x: auto; margin-bottom: .7rem; border-bottom: 1px solid var(--ftw-border); }
 .detail-sections button { flex: none; color: var(--ftw-muted); padding: .45rem .4rem; font-size: .78rem; border-bottom: 2px solid transparent; }
 .detail-sections button[aria-pressed="true"] { color: var(--ftw-accent); border-color: var(--ftw-accent); }

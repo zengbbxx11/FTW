@@ -548,6 +548,46 @@ impl MailService {
                 )
                 .await;
             }
+            Collaboration::CustomerLevelOptions {
+                command,
+                request_id,
+            } => {
+                if matches!(&command, ftw_ipc::crm::LevelOptionsCommand::List) {
+                    return crm::dispatch(
+                        &self.pool,
+                        CrmCommand::CustomerLevelOptions { command },
+                        actor,
+                    )
+                    .await;
+                }
+                let Some(request_id) = request_id else {
+                    return crm::response(Err(crm::Error::Invalid("request_id")));
+                };
+                let operation = "manage_customer_level_options";
+                if let Err(existing) =
+                    crate::agent::claim_for(&self.pool, operation, &request_id, &command, Some(&id))
+                        .await
+                {
+                    return existing;
+                }
+                let reply = crm::dispatch(
+                    &self.pool,
+                    CrmCommand::CustomerLevelOptions { command },
+                    Actor {
+                        agent_run_id: Some(&request_id),
+                        ..actor
+                    },
+                )
+                .await;
+                return crate::agent::finish_for(
+                    &self.pool,
+                    operation,
+                    &request_id,
+                    reply,
+                    Some(&id),
+                )
+                .await;
+            }
             Collaboration::ArchivedFields => {
                 return crm::response(
                     crm::fields::list_archived_for_management(&self.pool, actor).await,
@@ -628,7 +668,11 @@ impl MailService {
                 request_id,
                 targets,
                 non_customer,
-            } => return self.classify_inbox_for_agent(actor, request_id, targets, non_customer).await,
+            } => {
+                return self
+                    .classify_inbox_for_agent(actor, request_id, targets, non_customer)
+                    .await
+            }
             Collaboration::ArchiveView {
                 id,
                 expected_revision,

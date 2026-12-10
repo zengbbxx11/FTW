@@ -1,5 +1,8 @@
 use super::{audit, contacts, validation, Actor, Error, Result};
-use ftw_ipc::{crm::Result as Reply, views::CellTarget};
+use ftw_ipc::{
+    crm::{Result as Reply, Source},
+    views::CellTarget,
+};
 use sqlx::SqlitePool;
 
 pub async fn merge(
@@ -19,6 +22,10 @@ pub async fn merge(
     let old = contacts::record_on(&mut tx, &secondary.id).await?;
     if keep.archived_at.is_some() || old.archived_at.is_some() {
         return Err(Error::ReadOnly);
+    }
+    let transfer_priority = old.is_priority && !keep.is_priority;
+    if transfer_priority && matches!(actor.source, Source::Agent) {
+        return Err(Error::Invalid("priority_manual_merge_required"));
     }
 
     let in_flight: bool = sqlx::query_scalar(
@@ -124,6 +131,9 @@ pub async fn merge(
         input.interests.push(interest);
     }
     let reply = contacts::save(&mut tx, Some(primary.id.clone()), input, true, actor).await?;
+    if transfer_priority {
+        super::priority::write(&mut tx, actor, &primary.id, true).await?;
+    }
 
     let copied: Vec<String> = sqlx::query_scalar(
         "INSERT INTO crm_field_values(contact_id,field_id,kind,text_value,number_value,bool_value,option_id)

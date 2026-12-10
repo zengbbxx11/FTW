@@ -32,6 +32,7 @@ pub async fn apply(
         validate_evidence(evidence)?;
     }
     let mut input = record.input;
+    let previous_level = input.customer_level.clone();
     let mut edited = Vec::new();
     for (field, value, suggested) in [
         ("stage", &mut input.stage, patch.stage),
@@ -58,6 +59,7 @@ pub async fn apply(
         }
     }
     validation::contact(&mut input)?;
+    super::levels::validate(&mut tx, &input.customer_level, Some(&previous_level)).await?;
     let review_only = review_only
         || (patch.evidence.is_some()
             && edited.iter().any(|(field, original)| {

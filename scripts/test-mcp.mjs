@@ -9,8 +9,9 @@ import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const target = path.resolve(process.argv[2] ?? 'target')
-const coreExe = path.join(target, 'debug', 'ftw-core.exe')
-const mcpExe = path.join(target, 'debug', 'ftw-mcp.exe')
+const profileName = process.env.FTW_MCP_BUILD_PROFILE ?? 'debug'
+const coreExe = path.join(target, profileName, 'ftw-core.exe')
+const mcpExe = path.join(target, profileName, 'ftw-mcp.exe')
 const profiles = path.resolve('.ftw-dev')
 await mkdir(profiles, { recursive: true })
 const profile = await mkdtemp(path.join(profiles, 'agent-protocol-'))
@@ -60,7 +61,7 @@ async function exercise(protocol, token) {
       'list_email_templates', 'list_inbox', 'list_lead_candidates', 'list_lead_evidence', 'query_customers', 'read_inbox_body', 'render_email_template', 'request_email_approval', 'send_approved_email', 'send_authorized_email', 'set_customer_field_values',
       'suggest_customer_detail', 'sync_mailbox', 'update_customer',
       'archive_customer_view', 'edit_customer_activity', 'edit_email_draft', 'get_customer_change_history', 'get_mail_task', 'list_customer_documents', 'query_customer_view', 'read_customer_document', 'save_customer_view', 'upload_customer_document',
-      'list_sample_records', 'list_customer_orders', 'manage_customer_order', 'save_customer_field_definition',
+      'list_sample_records', 'list_customer_orders', 'manage_customer_order', 'save_customer_field_definition', 'manage_customer_level_options',
       'list_customer_duplicates', 'merge_customers', 'set_customer_archived', 'list_company_directory', 'update_agent_run_review',
       'classify_inbox_messages', 'delete_customer_view', 'get_customer_development_overview', 'get_customer_document_mail_asset',
       'import_customer_csv', 'export_customer_csv',
@@ -97,7 +98,7 @@ async function exercise(protocol, token) {
       return JSON.parse(response.result.content[0].text)
     }
     const context = await call('get_workbench_context')
-    assert.equal(context.schema_version, 38)
+    assert.equal(context.schema_version, 39)
     assert.equal(context.agent.id, 'local-mcp')
     assert.deepEqual(context.sender_accounts, [])
     const full = await call('get_workbench_definitions', { kind: 'states' })
@@ -175,6 +176,13 @@ async function exercise(protocol, token) {
     assert.equal((await call('get_customer_field_values', { contact_id: saved.id })).record.revision, 1)
     const stateCatalog = await call('get_customer_state_catalog')
     assert.ok(stateCatalog.options.some(item => item.field === 'customer_level' && item.code === 'A' && item.aliases.includes('重点客户')))
+    const levels = await call('manage_customer_level_options', { command: { operation: 'list' } })
+    assert.ok(['S', 'A', 'B', 'C', 'D'].every(code => levels.options.some(item => item.code === code)))
+    const saveLevels = { request_id: 'level-options-' + protocol, command: { operation: 'save', expected_revision: levels.revision,
+      expected_epoch: levels.epoch, options: [...levels.options, { code: null, label: 'Agent level ' + protocol, archived: false }] } }
+    const savedLevels = await call('manage_customer_level_options', saveLevels)
+    assert.deepEqual(await call('manage_customer_level_options', saveLevels), savedLevels)
+    assert.ok(savedLevels.options.some(item => item.label === 'Agent level ' + protocol && item.code))
     const lead = await call('create_lead_candidate', {
       request_id: 'lead-' + protocol, display_name: 'MCP candidate ' + protocol,
       source_urls: ['https://example.test/candidate'], research_notes: 'Fixture research',
@@ -229,8 +237,10 @@ async function exercise(protocol, token) {
     assert.equal(shouldReview.kind, 'agent_review_pending')
     assert.equal((await call('get_customer', { contact_id: saved.id })).record.input.stage, 'won')
     const priority = await call('list_customers', { quick_view: 'priority', level: 'A', sample_status: 'in_transit' })
-    assert.ok(priority.rows.some(row => row.id === saved.id))
-    const summary = priority.rows.find(row => row.id === saved.id)
+    assert.ok(!priority.rows.some(row => row.id === saved.id))
+    assert.equal((await call('get_customer', { contact_id: saved.id })).record.is_priority, false)
+    const summary = (await call('list_customers', { quick_view: 'worklist', level: 'A', sample_status: 'in_transit' })).rows.find(row => row.id === saved.id)
+    assert.equal(summary.is_priority, false)
     assert.deepEqual(Object.keys(summary.mail_outreach), ['status'])
     assert.ok(!('input' in summary) && !('custom_values' in summary))
     const views = await call('list_customer_views')
@@ -238,7 +248,7 @@ async function exercise(protocol, token) {
     assert.equal(priorityView.config.query.quick_view, 'priority')
     const sameView = await call('query_customers', { ...priorityView.config.query,
       filter: { type: 'rule', field: 'stage', operator: 'eq', value: 'won' } })
-    assert.ok(sameView.rows.some(row => row.id === saved.id))
+    assert.ok(!sameView.rows.some(row => row.id === saved.id))
     const stale = await send('tools/call', { name: 'update_customer', arguments: {
       request_id: 'stale-' + protocol, contact_id: saved.id, stage: 'contacted',
       expected_revision: contact.record.record_revision, expected_epoch: contact.record.data_epoch,
@@ -335,7 +345,7 @@ try {
     }
     throw new Error('Core did not start for the isolated MCP fixture')
   })()
-  assert.equal(health.schemaVersion, 38)
+  assert.equal(health.schemaVersion, 39)
   await exercise('2025-06-18')
   for (const protocol of ['2025-06-18', '2025-11-25']) {
     const token = randomBytes(32).toString('hex')

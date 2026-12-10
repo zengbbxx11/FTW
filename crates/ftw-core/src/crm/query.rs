@@ -351,10 +351,17 @@ fn rule(
                 }
                 _ => {
                     let value = text(value)?;
-                    if matches!(field, "customer_source" | "customer_type") {
+                    if matches!(field, "customer_source" | "customer_type" | "level") {
                         builder
                             .push("COALESCE((SELECT code FROM crm_state_aliases WHERE field=")
-                            .push_bind(field.to_owned())
+                            .push_bind(
+                                if field == "level" {
+                                    "customer_level"
+                                } else {
+                                    field
+                                }
+                                .to_owned(),
+                            )
                             .push(" AND alias=")
                             .push_bind(value.clone())
                             .push("),")

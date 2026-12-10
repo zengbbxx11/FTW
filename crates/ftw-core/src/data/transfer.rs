@@ -109,6 +109,9 @@ pub(crate) async fn import_as(
                         None
                     }
                     Ok(CrmReply::Duplicates { .. }) => Some("可能重复，请复核邮箱、网站或公司"),
+                    Err(crate::crm::Error::Invalid("customer_level_unavailable")) => {
+                        Some("客户等级未配置或已停用，请先配置等级选项")
+                    }
                     _ => Some("资料无效，请检查名称、阶段、邮箱或网址"),
                 }
             }

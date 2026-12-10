@@ -29,6 +29,8 @@ Agent 用宿主中已获准的搜索或资料来源发现潜在客户。FTW 负�
 
 订单工具的 `command.action` 支持 `get`、`company_directory`、`save`、`save_batch`、`set_archived`、`set_link`、`import_legacy_samples` 和 `migration_report`，与桌面共用 Core。每次写入使用稳定 `request_id`；已有单据和批次编辑使用最新单据版本与 `epoch`，备份恢复后不能使用旧数据纪元。`save` 的 `input.items` 是完整明细，保存时保留仍使用的明细 ID；已被批次引用的明细不能移除。金额和数量用十进制字符串，`total_override: null` 恢复自动汇总。旧 `sample_status` 和 `bulk_order_status` 在存在相应单据时是历史回退值，请改具体单据，不要覆盖客户级字段，即使单据已归档也不会重新把旧值当作当前进度。只有用户确认旧资料属于同一单时才调用 `import_legacy_samples`；不能推测未记录的批次或物流信息。客户阶段代码可从 `get_customer_state_catalog` 查询，旧的 `sample_in_progress` 输入兼容为 `quote_sample`。
 
+客户等级与重点标记独立。`get_customer`、精简列表和开发概况返回 `is_priority`，只有桌面用户可以设置或取消。Agent 可读取或修改已启用等级，也可用 `manage_customer_level_options` 管理选项：先调用 `{"command":{"operation":"list"}}`，再将结果中的完整 `options`、`revision` 和 `epoch` 放入 `{"request_id":"唯一编号","command":{"operation":"save","expected_revision":版本,"expected_epoch":"纪元","options":[…]}}`。原选项保留代码，新增选项代码设为 null；用 `archived` 停用或恢复。重试相同写入使用原请求编号和完全相同参数。旧等级“重点客户”仍识别为 A，不会替用户标记重点；写入未配置的新等级会返回 `customer_level_unavailable`。
+
 工作台快捷修改使用相同的 `save`／`save_batch` 业务规则，不会覆盖其他单据或批次。历史样品单读取时不返回 FTW 自动生成的固定整理说明；真实备注、原始跟进和需要核对的历史状态仍保留。
 
 `migration_report` 的 `notice` 是迁移时的初始提示；整理完成后的实际归属，应查看实时的 `legacy_orders_created`、`unassigned_sample_activities` 和 `issues`，不能单凭旧提示判断。
@@ -111,6 +113,7 @@ Core 按回复头和客户邮箱关联会话。Agent 可用 `sync_mailbox` 启�
 | `get_customer_field_values` | `contact_id`。带当前修订及数据库代际 |
 | `set_customer_field_values` | `request_id`、`patch`。字段需在工作台设为 Agent 可读写 |
 | `get_customer_state_catalog` | 空对象。返回稳定状态代码、标签与历史别名 |
+| `manage_customer_level_options` | `command.operation` 为 `list` 或 `save`。保存需 `request_id`、完整 `options`、`expected_revision` 和 `expected_epoch`；已有选项用稳定代码，新增选项的 `code` 为 null，停用用 `archived: true`。 |
 | `get_customer_timeline` | `contact_id`，可选 `event_type`、`offset` |
 | `list_lead_candidates` | 可选 `status`、`offset` |
 | `create_lead_candidate` | `request_id`、`display_name`，可附公司、国家、邮箱、网站、调查和来源信息 |

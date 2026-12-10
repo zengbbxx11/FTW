@@ -104,6 +104,10 @@ pub enum Collaboration {
     SaveField {
         input: crate::fields::Definition,
     },
+    CustomerLevelOptions {
+        command: crate::crm::LevelOptionsCommand,
+        request_id: Option<String>,
+    },
     ArchivedFields,
     SetFieldArchive {
         request_id: String,

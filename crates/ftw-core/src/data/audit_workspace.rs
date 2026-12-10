@@ -45,6 +45,8 @@ pub(crate) async fn list_scoped(
             "email_template",
             "customer_document",
             "custom_field",
+            "customer_priority",
+            "customer_level_options",
             "customer_view",
             "customer_csv"
         ])
@@ -67,7 +69,7 @@ pub(crate) async fn list_scoped(
                coalesce(c.id,l.id,x.id,d.id,i.id) target_id
             FROM audit_logs a
             LEFT JOIN mail_agent_clients r ON r.id=a.actor_id
-            LEFT JOIN contacts c ON a.entity='contact' AND a.entity_id=c.id
+            LEFT JOIN contacts c ON a.entity IN ('contact','customer_priority') AND a.entity_id=c.id
             LEFT JOIN lead_candidates l ON a.entity='lead' AND a.entity_id=l.id
             LEFT JOIN activities x ON a.entity='activity' AND a.entity_id=x.id
             LEFT JOIN email_outbox_jobs j ON a.entity='email_outbox' AND a.entity_id=j.id

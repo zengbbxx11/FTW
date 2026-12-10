@@ -223,5 +223,5 @@ const queryClient = new QueryClient({
 })
 
 createRoot(document.getElementById('root')!).render(
-  <QueryClientProvider client={queryClient}><CoreChanges /><StatusColorProvider /><App /></QueryClientProvider>,
+  <QueryClientProvider client={queryClient}><StatusColorProvider><CoreChanges /><App /></StatusColorProvider></QueryClientProvider>,
 )

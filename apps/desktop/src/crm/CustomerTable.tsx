@@ -9,6 +9,7 @@ import { CustomFieldValue, displayFieldValue, FieldInput } from './Fields'
 import type { FieldValue } from './fieldTypes'
 import type { AvailableColumn, CellTarget, ColumnSetting } from './viewTypes'
 import { ActionMenu, IconButton, MenuAction } from '../ui/WorkbenchUI'
+import { levelStatusStyle } from '../ui/colors'
 
 import { CustomerIcon } from './CustomerIcon'
 import { SampleQuickEditor } from './SampleQuickEditor'
@@ -75,7 +76,8 @@ function SystemEditor({ field, label, value, change, catalog }: {
     return <Field label={label}><Select autoFocus statusField={field as 'stage' | 'sample' | 'level'} value={matching?.code ?? value} onChange={event => change(event.target.value)}>
       {field !== 'stage' && <option value="">未设置</option>}
       {value && !matching && <option value={value}>{value}</option>}
-      {options.map(option => <option value={option.code} key={option.code}>{option.label}</option>)}
+      {options.filter(option => !option.archived || option.code === matching?.code).map(option =>
+        <option value={option.code} key={option.code} disabled={option.archived}>{option.label}{option.archived ? '（已停用）' : ''}</option>)}
     </Select></Field>
   }
   return <Field label={label}><input autoFocus value={value} onChange={event => change(event.target.value)} /></Field>
@@ -244,6 +246,16 @@ export default function CustomerTable({ data, available, columns, density, catal
       await Promise.all([cache.invalidateQueries({ queryKey: ['contacts'] }), cache.invalidateQueries({ queryKey: ['development-overview'] })])
     },
   })
+  const priority = useMutation({
+    mutationFn: ({ targets, mark }: { targets: CellTarget[]; mark: boolean }) => selection.match
+      ? request({ action: 'update_matching_contacts', query: bulkQuery, fingerprint: selection.match.fingerprint, field: 'priority', value: mark ? '1' : '0' }, 'cells_updated')
+      : request({ action: 'set_customer_priority', targets, priority: mark }, 'cells_updated'),
+    onSuccess: async result => {
+      setSelection({ targets: {} })
+      setBulkNotice('已更新 ' + result.count + ' 位客户的重点标记。')
+      await Promise.all([cache.invalidateQueries({ queryKey: ['contacts'] }), cache.invalidateQueries({ queryKey: ['contact'] }), cache.invalidateQueries({ queryKey: ['development-overview'] })])
+    },
+  })
   function toggleTargets(targets: CellTarget[], checked: boolean) {
     const next = { ...selection.targets }
     for (const target of targets) {
@@ -253,7 +265,7 @@ export default function CustomerTable({ data, available, columns, density, catal
     setBulkNotice('')
     setSelection({ targets: next })
   }
-  const selectionBusy = filtering || bulk.isPending || selectMatching.isPending || confirmRelationships.isPending
+  const selectionBusy = filtering || bulk.isPending || selectMatching.isPending || confirmRelationships.isPending || priority.isPending
   function finish(key: string, next?: -1 | 1, focus = true) {
     setEditing(current => current?.key === key ? null : current)
     if (!focus) return
@@ -267,6 +279,7 @@ export default function CustomerTable({ data, available, columns, density, catal
   return <>
     {clipboardError && <p className="alert warning" role="status">无法写入剪贴板。<button className="text-button" onClick={() => setClipboardError(false)}>关闭</button></p>}
     {bulkNotice && <p className="review-notice" role="status">{bulkNotice}</p>}
+    {priority.isError && <Problem error={priority.error} />}
     {selectedCount > 0 && <div className="row-actions customer-bulk">
       {selectedCount > 0 && <strong>{selection.match ? '已选全部匹配的' : '跨页已选'} {selectedCount} 位客户</strong>}
       {!selection.match && pageTargets.length > 0 && <button type="button" className="button" disabled={selectionBusy}
@@ -279,6 +292,10 @@ export default function CustomerTable({ data, available, columns, density, catal
       <SystemEditor field={bulkField} label="目标值" value={bulkValue} change={setBulkValue} catalog={catalog} />
       <ConfirmButton label={'将 ' + selectedCount + ' 位客户的选定字段更新为同一值？'}
         disabled={selectionBusy || !bulkValue || (!selection.match && selectedCount > 1000)} onConfirm={() => bulk.mutate()}>确认批量修改</ConfirmButton>
+      <ConfirmButton label={'将选中的 ' + selectedCount + ' 位客户标记为重点？'} disabled={selectionBusy || (!selection.match && selectedCount > 1000)}
+        onConfirm={() => priority.mutate({ targets: Object.values(selection.targets), mark: true })}>标记重点</ConfirmButton>
+      <ConfirmButton label={'取消选中的 ' + selectedCount + ' 位客户的重点标记？'} disabled={selectionBusy || (!selection.match && selectedCount > 1000)}
+        onConfirm={() => priority.mutate({ targets: Object.values(selection.targets), mark: false })}>取消重点</ConfirmButton>
       <ConfirmButton label={'确认选中的 ' + selectedCount + ' 位客户都已通过其他渠道进行过业务沟通？'}
         disabled={selectionBusy || Boolean(selection.match) || selectedCount > 100} onConfirm={() => confirmRelationships.mutate()}>确认已有往来</ConfirmButton>
       {(selection.match || selectedCount > 100) && <small>确认往来请手动勾选客户，每次最多 100 位。</small>}
@@ -347,8 +364,10 @@ export default function CustomerTable({ data, available, columns, density, catal
           const sampleSummary = column.id === 'sample' && entry.original.sample_order_count > 0
           const editable = (canEdit.has(column.id) || Boolean(column.custom)) && entry.original.archived_at === null && !sampleSummary
           const status = column.id === 'stage' || column.id === 'level' || column.id === 'sample' || column.id === 'mail_status'
+          const levelCode = column.id === 'level' ? findState(catalog, 'customer_level', entry.original.customer_level)?.code ?? entry.original.customer_level : ''
           const display = column.custom ? <CustomFieldValue field={column.custom} value={entry.original.custom_values.find(item => item.field_id === column.id)?.value} /> : status && value !== '—'
-            ? <span className="customer-status" data-status={column.id === 'mail_status' ? entry.original.mail_outreach.status : column.id} data-value={column.id === 'sample' ? entry.original.sample_status : column.id === 'level' ? findState(catalog, 'customer_level', entry.original.customer_level)?.code ?? entry.original.customer_level : undefined} data-stage={column.id === 'stage' ? entry.original.stage : undefined}>{value}</span>
+            ? <span className="customer-status" data-status={column.id === 'mail_status' ? entry.original.mail_outreach.status : column.id} data-value={column.id === 'sample' ? entry.original.sample_status : column.id === 'level' ? levelCode : undefined} data-stage={column.id === 'stage' ? entry.original.stage : undefined}
+              style={column.id === 'level' ? levelStatusStyle(levelCode) : undefined}>{value}</span>
             : status ? <span className="customer-status-placeholder">{value}</span> : value
           function editOnClick(event: MouseEvent<HTMLButtonElement>) {
             if (status && column.id !== 'mail_status') start(cell.id,event.currentTarget)
@@ -364,7 +383,10 @@ export default function CustomerTable({ data, available, columns, density, catal
                 <span className="customer-row-avatar" aria-hidden="true">{Array.from(value)[0]?.toUpperCase()}</span>
                 <span className="customer-row-identity"><span className="customer-name-text" title={value}>{value}</span>
                   {secondary && (emailPreview || !entry.original.company_name) && <small title={secondary}>{secondary}</small>}</span>
-              </button><IconButton className="customer-preview-trigger" label={'快速查看 ' + entry.original.display_name} onClick={() => preview(entry.id)}><CustomerIcon name="contact" /></IconButton></div>
+              </button><IconButton className="customer-priority-toggle" label={(entry.original.is_priority ? '取消重点 ' : '标记重点 ') + entry.original.display_name}
+                aria-pressed={entry.original.is_priority} disabled={entry.original.archived_at !== null || priority.isPending || Boolean(selection.match)}
+                onClick={() => priority.mutate({ targets: [targetFor(entry.original)], mark: !entry.original.is_priority })}><CustomerIcon name="star" /></IconButton>
+              <IconButton className="customer-preview-trigger" label={'快速查看 ' + entry.original.display_name} onClick={() => preview(entry.id)}><CustomerIcon name="contact" /></IconButton></div>
               {!emailPreview && !visible.some(setting => setting.field === 'company') && entry.original.company_name && entry.original.company_name.trim().toLowerCase() !== entry.original.display_name.trim().toLowerCase() && <button className="text-button customer-company-link" title={entry.original.company_name + ' · 查看公司联系人'} onClick={() => company(entry.id)}>{entry.original.company_name}</button>}</>
               : column.id === 'company' && value !== '—' ? <button className="text-button" title="查看公司联系人" onClick={() => company(entry.id)}>{value}</button>
               : sampleSummary && entry.original.archived_at === null ? <button type="button" className="grid-cell-button" data-edit-cell={cell.id} title="点击修改样品进度"

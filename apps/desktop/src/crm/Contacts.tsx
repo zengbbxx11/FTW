@@ -332,6 +332,9 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
     {active?.id === 'mail_no_reply' && <p className="customer-mail-context">
       <CustomerIcon name="clock" />仅显示最新发信后已完成 IMAP 同步、暂未查到已关联客户回复的记录。
     </p>}
+    {query.quick_view === 'priority' && overview.data?.priority === 0 && <p className="customer-mail-context">
+      <CustomerIcon name="note" />重点客户由你单独标记。从旧版升级时，原重点客户保留为 A 级，可在全部联系人筛选后重新标记。
+    </p>}
     {showAdvanced && <Suspense fallback={<Empty>正在加载组合筛选…</Empty>}><AdvancedFilters key={active?.id}
       columns={available} catalog={catalog} filter={query.filter} close={()=>setShowAdvanced(false)}
       query={requestQuery} apply={filter=>{update({filter});setShowAdvanced(false)}} /></Suspense>}

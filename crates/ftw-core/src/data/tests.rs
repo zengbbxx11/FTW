@@ -469,3 +469,30 @@ async fn preview_import_duplicate_filter_export_and_restore() {
         .is_err());
     pool.close().await;
 }
+
+#[tokio::test]
+async fn csv_reports_unconfigured_level_and_does_not_infer_priority() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = crate::storage::open(dir.path(), dir.path()).await.unwrap();
+    let csv = "客户名称,客户等级\nExisting grade,A\nUnknown grade,Unconfigured\n";
+    let Reply::ImportReport {
+        accepted,
+        rejected,
+        issues,
+        ..
+    } = transfer::import(&pool, csv, true, "prospect")
+        .await
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    assert_eq!((accepted, rejected), (1, 1));
+    assert!(issues[0].reason.contains("等级未配置"));
+    let priority: bool =
+        sqlx::query_scalar("SELECT is_priority FROM contacts WHERE display_name='Existing grade'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!priority);
+    pool.close().await;
+}

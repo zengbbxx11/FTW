@@ -210,6 +210,10 @@ pub enum Command {
     SaveStatusColors {
         colors: std::collections::BTreeMap<String, String>,
     },
+    UpdateStatusColor {
+        key: String,
+        color: Option<String>,
+    },
     Orders {
         command: Box<crate::orders::Command>,
     },
@@ -327,6 +331,13 @@ pub enum Command {
     SetBusinessRelationship {
         targets: Vec<crate::views::CellTarget>,
         confirmed: bool,
+    },
+    SetCustomerPriority {
+        targets: Vec<crate::views::CellTarget>,
+        priority: bool,
+    },
+    CustomerLevelOptions {
+        command: LevelOptionsCommand,
     },
     StateCatalog,
     ListFields {
@@ -507,6 +518,11 @@ pub enum Result {
     StateCatalog {
         options: Vec<StateOption>,
     },
+    CustomerLevelOptions {
+        options: Vec<LevelOption>,
+        revision: i64,
+        epoch: String,
+    },
     AgentReviewPending {
         id: String,
         count: usize,
@@ -613,6 +629,35 @@ pub struct StateOption {
     pub code: String,
     pub label: String,
     pub aliases: Vec<String>,
+    #[serde(default)]
+    pub archived: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LevelOption {
+    pub code: Option<String>,
+    pub label: String,
+    pub archived: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LevelOptionsCommand {
+    List,
+    Save {
+        expected_revision: i64,
+        expected_epoch: String,
+        options: Vec<LevelOption>,
+    },
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LevelOptionsRequest {
+    pub command: LevelOptionsCommand,
+    #[serde(default)]
+    pub request_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -663,6 +708,8 @@ pub struct DevelopmentOverview {
     pub country_region: String,
     pub stage: String,
     pub customer_level: String,
+    #[serde(default)]
+    pub is_priority: bool,
     pub sample_status: String,
     pub main_need: String,
     pub main_need_truncated: bool,
@@ -723,6 +770,8 @@ pub struct ContactRow {
     pub first_contact_channel: String,
     pub stage: String,
     pub customer_level: String,
+    #[serde(default)]
+    pub is_priority: bool,
     pub sample_status: String,
     pub email: Option<String>,
     pub last_contact_at: Option<i64>,
@@ -732,6 +781,8 @@ pub struct ContactRow {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct Contact {
+    #[serde(default)]
+    pub is_priority: bool,
     #[serde(default)]
     pub sample_order_count: i64,
     #[serde(default)]

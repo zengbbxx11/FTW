@@ -124,7 +124,7 @@ export function ContactEditor({ record, saved, cancel, initialGroup = 'basic', i
           : <input type={key === 'website_url' ? 'url' : 'text'} value={input[key]} onChange={event => update(key, event.target.value)} />}
         {key === 'customer_source' && <small>在哪里发现这位客户，例如展会或平台。</small>}
         {key === 'first_contact_channel' && <small>首次通过什么渠道联系，例如邮件或电话。</small>}
-        {key === 'customer_level' && <small>A 级为重点客户，等级由你或 Agent 按资料维护。</small>}
+        {key === 'customer_level' && <small>等级由你或 Agent 维护；重点客户由你单独标记。</small>}
         </>}
       </Field>
     })
@@ -298,7 +298,8 @@ function StateSelect({ field, catalog, value, change }: {
   }}>
     <option value="">未设置</option>
     {value && !option && !allowCustom && <option value={value}>历史值 · {value}</option>}
-    {catalog.filter(item => item.field === field).map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
+    {catalog.filter(item => item.field === field && (!item.archived || item.code === option?.code)).map(item =>
+      <option key={item.code} value={item.code} disabled={item.archived}>{item.label}{item.archived ? '（已停用）' : ''}</option>)}
     {allowCustom && <option value="__custom__">自定义填写</option>}
   </Select>{editingCustom && <input aria-label={`自定义${field === 'customer_type' ? '客户类型' : '客户来源'}`} value={value} onChange={event => change(event.target.value)} />}</>
 }

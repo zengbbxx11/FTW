@@ -24,7 +24,7 @@ const GENERAL_SYNC_COLUMNS: &str =
     ORDER BY latest.sent_at DESC,latest.id DESC LIMIT 1) general_sync_at";
 
 fn priority_filter() -> String {
-    format!("{}='A'", state_sql("customer_level"))
+    "c.is_priority=1".to_owned()
 }
 
 fn sample_filter() -> String {
@@ -88,7 +88,7 @@ async fn query_contacts(
     preview: bool,
 ) -> Result<Reply> {
     let mut query = QueryBuilder::new(format!(
-        "SELECT c.id, c.display_name, c.company_name, c.country_region, c.stage, c.customer_level,
+        "SELECT c.id, c.display_name, c.company_name, c.country_region, c.stage, c.customer_level, c.is_priority,
          c.customer_source, c.customer_type, c.first_contact_channel,
          {} sample_status,
          (SELECT count(*) FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample') sample_order_count,
@@ -146,6 +146,7 @@ async fn query_contacts(
             first_contact_channel: row.get("first_contact_channel"),
             stage: row.get("stage"),
             customer_level: row.get("customer_level"),
+            is_priority: row.get("is_priority"),
             sample_status: row.get("sample_status"),
             sample_order_count: row.get("sample_order_count"),
             email: row.get("email"),
@@ -402,6 +403,7 @@ pub async fn development_overview(pool: &SqlitePool, id: &str) -> Result<Reply> 
             country_region: contact.input.country_region,
             stage: contact.input.stage,
             customer_level: contact.input.customer_level,
+            is_priority: contact.is_priority,
             sample_status,
             main_need,
             main_need_truncated,
@@ -453,6 +455,7 @@ pub(super) async fn record_on(db: &mut SqliteConnection, id: &str) -> Result<Con
             .fetch_all(&mut *db)
             .await?;
     Ok(Contact {
+        is_priority: row.get("is_priority"),
         sample_order_count: row.get("sample_order_count"),
         bulk_order_count: row.get("bulk_order_count"),
         id: row.get("id"),
@@ -535,6 +538,15 @@ pub async fn save(
 ) -> Result<Reply> {
     let (domain, normalized) = validation::contact(&mut input)?;
     let (id, inserting) = id_or_new(id)?;
+    let previous_level: Option<String> = if inserting {
+        None
+    } else {
+        sqlx::query_scalar("SELECT customer_level FROM contacts WHERE id=?")
+            .bind(&id)
+            .fetch_optional(&mut *connection)
+            .await?
+    };
+    super::levels::validate(connection, &input.customer_level, previous_level.as_deref()).await?;
     if !inserting {
         let archived: Option<i64> =
             sqlx::query_scalar("SELECT archived_at FROM contacts WHERE id=?")
@@ -590,13 +602,20 @@ pub async fn save(
         }
     }
     if inserting && matches!(actor.source, ftw_ipc::crm::Source::Agent) {
-        let emails = input.methods.iter().zip(&normalized)
-            .filter(|(method, _)| method.kind == "email").map(|(_, email)| email).collect::<Vec<_>>();
+        let emails = input
+            .methods
+            .iter()
+            .zip(&normalized)
+            .filter(|(method, _)| method.kind == "email")
+            .map(|(_, email)| email)
+            .collect::<Vec<_>>();
         let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM inbox_discoveries d
             JOIN inbox_messages i ON i.id=d.message_id WHERE d.state='pending' AND d.proposal_json IS NOT NULL
             AND lower(i.sender) IN (SELECT value FROM json_each(?)))")
             .bind(serde_json::json!(emails).to_string()).fetch_one(&mut *connection).await?;
-        if pending { return Err(Error::Invalid("mail_discovery_human_review_required")); }
+        if pending {
+            return Err(Error::Invalid("mail_discovery_human_review_required"));
+        }
     }
     if !allow_duplicate {
         let emails: Vec<_> = input
@@ -842,7 +861,11 @@ pub(super) fn display_state_sql(field: &str) -> String {
       ELSE 'multiple' END)", state_sql(field))
 }
 
-async fn canonical_state(db: &mut SqliteConnection, field: &str, value: &str) -> Result<String> {
+pub(super) async fn canonical_state(
+    db: &mut SqliteConnection,
+    field: &str,
+    value: &str,
+) -> Result<String> {
     let value = value.trim();
     let alias: Option<String> =
         sqlx::query_scalar("SELECT code FROM crm_state_aliases WHERE field=? AND alias=?")
@@ -864,10 +887,11 @@ async fn canonical_state(db: &mut SqliteConnection, field: &str, value: &str) ->
 }
 
 pub async fn state_catalog(pool: &SqlitePool) -> Result<Reply> {
-    let options = sqlx::query("SELECT o.field,o.code,o.label,(SELECT json_group_array(a.alias)
+    let options = sqlx::query("SELECT o.field,o.code,o.label,o.archived,(SELECT json_group_array(a.alias)
            FROM crm_state_aliases a WHERE a.field=o.field AND a.code=o.code) aliases FROM crm_state_options o ORDER BY o.field,o.position")
         .try_map(|row: SqliteRow| Ok(ftw_ipc::crm::StateOption {
             field: row.get("field"), code: row.get("code"), label: row.get("label"),
+            archived: row.get("archived"),
             aliases: serde_json::from_str(row.get("aliases")).map_err(|error| sqlx::Error::Decode(Box::new(error)))?,
         }))
         .fetch_all(pool).await?;

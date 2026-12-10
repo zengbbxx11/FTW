@@ -6,7 +6,7 @@ const keysByDomain: Record<string, string[]> = {
   leads: ['leads', 'lead', 'contact', 'global-search', 'dashboard'],
   mail: ['contacts', 'contact', 'development-overview', 'mail-drafts', 'mail-draft', 'mail-queue-summary', 'mail-accounts', 'mail-suppression', 'customer-files', 'inbox', 'inbox-record', 'inbox-thread', 'mail-discovery', 'external-sent-status', 'external-sent', 'external-sent-detail', 'reply-updates', 'imap-accounts', 'dashboard', 'data-overview', 'global-search', 'agent-runs', 'agent-run-mail', 'mail-analytics'],
   mail_expiration: ['mail-drafts', 'mail-draft', 'dashboard'],
-  configuration: ['crm-states', 'status-colors', 'contacts', 'contact'],
+  configuration: ['crm-states', 'customer-level-options', 'status-colors', 'contacts', 'contact'],
   audit: ['audit', 'dashboard', 'agent-runs'],
   custom_fields: ['crm-fields', 'contact-fields', 'contacts', 'crm-views'],
   crm_views: ['crm-views'],

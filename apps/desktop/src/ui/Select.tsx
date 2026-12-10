@@ -4,7 +4,7 @@ import * as RadixSelect from '@radix-ui/react-select'
 import * as Popover from '@radix-ui/react-popover'
 import { Command } from 'cmdk'
 import { Check, ChevronDown, ChevronUp, Search } from 'lucide-react'
-import { colorStyle } from './colors'
+import { colorStyle, levelStatusStyle } from './colors'
 import './select.css'
 
 type Choice = { value: string; label: string; disabled: boolean; group?: string }
@@ -59,7 +59,8 @@ export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ chi
     onChange={event => { setInternal(event.target.value); onChange?.(event) }}>{children}</select>
   function optionLabel(choice: Choice) {
     return statusField && choice.value ? <span className="customer-status" data-stage={statusField === 'stage' ? choice.value : undefined}
-      data-status={statusField !== 'stage' ? statusField : undefined} data-value={statusField !== 'stage' ? choice.value : undefined}>{choice.label}</span>
+      data-status={statusField !== 'stage' ? statusField : undefined} data-value={statusField !== 'stage' ? choice.value : undefined}
+      style={statusField === 'level' ? levelStatusStyle(choice.value) : undefined}>{choice.label}</span>
       : optionColors?.[choice.value] ? <span className="custom-field-value" style={colorStyle(optionColors[choice.value])}>{choice.label}</span> : choice.label
   }
   const content = <><span className="ftw-select-value">{selected ? optionLabel(selected) : current || '请选择'}</span><ChevronDown className="ftw-select-chevron" aria-hidden="true" /></>
