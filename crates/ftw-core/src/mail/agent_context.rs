@@ -87,7 +87,7 @@ impl MailService {
             return Err(Failure::Code("invalid_batch_size"));
         }
         let rows = sqlx::query(
-            "SELECT requested.value id,d.revision,d.state,d.job_id,j.outcome,
+            "SELECT requested.value id,d.revision,d.state,d.job_id,j.outcome,d.trashed_at,d.manual_review_required,
                     EXISTS(SELECT 1 FROM mail_delivery_events e WHERE e.outbox_id=j.id AND e.action='failed') bounced
              FROM json_each(?) requested LEFT JOIN mail_drafts_review d ON d.id=requested.value
              LEFT JOIN email_outbox_jobs j ON j.id=d.job_id ORDER BY requested.key",
@@ -97,6 +97,7 @@ impl MailService {
                 return json!({"id": id, "code": "mail_not_found", "retryable": false});
             };
             json!({"id": id, "state": state, "revision": row.get::<i64,_>("revision"),
+                "trashed_at": row.get::<Option<i64>,_>("trashed_at"), "manual_review_required": row.get::<bool,_>("manual_review_required"),
                 "job_id": row.get::<Option<String>,_>("job_id"), "outcome": row.get::<Option<String>,_>("outcome"),
                 "bounced": row.get::<bool,_>("bounced")})
         }).fetch_all(&self.pool).await?;

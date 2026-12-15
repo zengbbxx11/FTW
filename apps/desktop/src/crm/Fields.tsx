@@ -1,3 +1,4 @@
+import { ListFind } from '../ui/ListFind'
 import { Select } from '../ui/Select'
 import { ColorPicker } from '../ui/ColorPicker'
 import { colorStyle } from '../ui/colors'
@@ -15,8 +16,9 @@ type FieldInputProps = {
   value: FieldValue | null | undefined; change: (value: FieldValue | null) => void
 }
 
-export function useCustomerFields(includeArchived = false) {
+export function useCustomerFields(includeArchived = false, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['crm-fields', includeArchived],
     queryFn: () => request({ action: 'list_fields', include_archived: includeArchived }, 'fields'),
   })
@@ -240,6 +242,8 @@ export function FieldManager({ back, backLabel = '返回客户', initialNew = fa
   const cache = useQueryClient()
   const [edit, setEdit] = useState<CustomField | 'new' | null>(initialNew ? 'new' : null)
   const [showArchived, setShowArchived] = useState(false)
+  const [find, setFind] = useState('')
+  const [access, setAccess] = useState('')
   const operation = useMutation({
     mutationFn: (data: { id: string; expected_revision: number; direction: -1 | 1 } | { id: string; expected_revision: number; archived: boolean }) =>
       'direction' in data ? request({ action: 'move_field', ...data }, 'saved')
@@ -247,7 +251,11 @@ export function FieldManager({ back, backLabel = '返回客户', initialNew = fa
     onSuccess: () => Promise.all([cache.invalidateQueries({ queryKey: ['crm-fields'] }),
       cache.invalidateQueries({ queryKey: ['contact-fields'] })]),
   })
-  const list = fields.data?.fields.filter(field => showArchived ? field.archived : !field.archived) ?? []
+  const all = fields.data?.fields ?? []
+  const scope = all.filter(field => field.archived === showArchived)
+  const filtering = Boolean(access || find.trim())
+  const list = scope.filter(field => (!access || field.agent_access === access) &&
+    [field.name, fieldKinds[field.kind]].some(text => text.toLowerCase().includes(find.trim().toLowerCase())))
   return <div className="field-workspace">
     <header className="page-heading"><div><h1>客户字段</h1><p>设置字段类型、默认值和 Agent 访问权限</p></div><div className="row-actions">
       <button className="button" onClick={back}><ArrowLeft aria-hidden="true" />{backLabel}</button>
@@ -258,11 +266,20 @@ export function FieldManager({ back, backLabel = '返回客户', initialNew = fa
     <section className="panel">
       <div className="section-heading"><h2><SlidersHorizontal aria-hidden="true" />自定义字段</h2>
         <div className="row-actions" role="group" aria-label="字段记录状态">
-          <button type="button" className="button" aria-pressed={!showArchived} onClick={() => setShowArchived(false)}>在用字段</button>
-          <button type="button" className="button" aria-pressed={showArchived} onClick={() => setShowArchived(true)}><Archive aria-hidden="true" />已归档</button>
+          <button type="button" className="button" aria-pressed={!showArchived} onClick={() => setShowArchived(false)}>在用字段 · {all.filter(field => !field.archived).length}</button>
+          <button type="button" className="button" aria-pressed={showArchived} onClick={() => setShowArchived(true)}><Archive aria-hidden="true" />已归档 · {all.filter(field => field.archived).length}</button>
         </div>
       </div>
       {fields.isError && <Problem error={fields.error} />}
+      <div className="row-actions">
+        <ListFind label="查找字段名或类型" value={find} change={setFind} count={list.length} total={scope.length} />
+        <Select aria-label="按 Agent 权限筛选" value={access} onChange={event => setAccess(event.target.value)}>
+          <option value="">全部权限</option>
+          {Object.entries(accessLabels).map(([id,label]) => <option value={id} key={id}>{label}</option>)}
+        </Select>
+        {filtering && <button className="text-button" type="button" onClick={() => { setFind(''); setAccess('') }}>清除筛选</button>}
+      </div>
+      {filtering && !showArchived && <small className="muted">清除筛选后可调整完整字段顺序。</small>}
       {operation.isError && <Problem error={operation.error} />}
       {fields.isPending && <Empty>正在读取字段…</Empty>}
       {fields.data && (list.length ? <ul className="record-list field-manager-list">{list.map((field, index) => {
@@ -272,14 +289,14 @@ export function FieldManager({ back, backLabel = '返回客户', initialNew = fa
           <div className="row-actions">
             {!field.archived && <>
               <button className="button" disabled={Boolean(edit)} onClick={() => setEdit(field)}><Pencil aria-hidden="true" />编辑</button>
-              <button className="button" aria-label={'上移 ' + field.name} disabled={operation.isPending || index === 0} onClick={() => operation.mutate({ ...target, direction: -1 })}><ArrowUp aria-hidden="true" />上移</button>
-              <button className="button" aria-label={'下移 ' + field.name} disabled={operation.isPending || index === list.length - 1} onClick={() => operation.mutate({ ...target, direction: 1 })}><ArrowDown aria-hidden="true" />下移</button>
+              <button className="button" aria-label={'上移 ' + field.name} disabled={filtering || operation.isPending || index === 0} onClick={() => operation.mutate({ ...target, direction: -1 })}><ArrowUp aria-hidden="true" />上移</button>
+              <button className="button" aria-label={'下移 ' + field.name} disabled={filtering || operation.isPending || index === list.length - 1} onClick={() => operation.mutate({ ...target, direction: 1 })}><ArrowDown aria-hidden="true" />下移</button>
             </>}
             <button className="button" disabled={operation.isPending || Boolean(edit)} onClick={() => operation.mutate({ ...target, archived: !field.archived })}>
               {field.archived ? <><RotateCcw aria-hidden="true" />恢复</> : <><Archive aria-hidden="true" />归档</>}
             </button>
           </div></li>
-      })}</ul> : <Empty>{showArchived ? '没有已归档字段。' : '尚无自定义字段。'}</Empty>)}
+      })}</ul> : <Empty>{filtering ? '当前范围没有匹配字段。' : showArchived ? '没有已归档字段。' : '尚无自定义字段。'}</Empty>)}
     </section>
     {edit && <DefinitionEditor key={edit === 'new' ? 'new' : edit.id}
       field={edit === 'new' ? undefined : edit} close={() => setEdit(null)} created={created} />}

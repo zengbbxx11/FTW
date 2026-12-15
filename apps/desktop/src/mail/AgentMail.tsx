@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Ban, Bot, Check, CircleCheck, ClipboardCheck, FileUp, LockKeyhole, Mail, ShieldCheck } from 'lucide-react'
+import { usePendingEdit } from '../ui/LeaveGuard'
 import { Field } from '../crm/components'
 import { chooseMailAssets, mailCall, mailError, mailPurposes as purposes, type Account, type AgentMailPolicy, type MailCommand, type RegisteredAgent } from './api'
 
@@ -70,7 +71,7 @@ export function AgentMail({ manageSuppression, showRecords }: { manageSuppressio
         <p className="muted">如果此前只授权了 WorkBuddy，请在上方勾选“本机 Agent”并保存发送权限。</p>
         {current?.agents.length ? <ul className="record-list agent-list">{current.agents.map(agent => <li key={agent.id}>
           <strong>{agent.name}</strong>
-          <span className="customer-status">{agent.revoked ? '已撤销' : agent.paused ? '已暂停' : current.policy.mode === 'automatic' && agent.automatic ? '可自动发信' : '已登记'}</span>
+          <span className="customer-status">{agent.revoked ? '已撤销' : agent.paused ? '已暂停' : current.policy.mode === 'automatic' && agent.automatic ? current.automatic_available ? '已获持续授权' : '自动发送暂停' : '已登记'}</span>
           <small>{agent.last_seen_at ? `最近连接 ${new Date(agent.last_seen_at * 1000).toLocaleString()}` : '尚未连接'}</small>
           {!agent.revoked && <button className="text-button" disabled={change.isPending}
             onClick={() => change.mutate({ action: 'set_agent_paused', id: agent.id, paused: !agent.paused })}>
@@ -96,6 +97,8 @@ export function AgentMail({ manageSuppression, showRecords }: { manageSuppressio
   </div>
 }
 
+const modeName = { automatic: '持续授权自动发送', manual: '人工逐封审批', disabled: '禁止 Agent 发送' }
+
 function PolicyEditor({ policy, accounts, agents, available, busy, save }: {
   policy: AgentMailPolicy; accounts: Account[]; agents: RegisteredAgent[]; available: boolean; busy: boolean; save: (policy: AgentMailPolicy, ids: string[]) => void
 }) {
@@ -106,6 +109,17 @@ function PolicyEditor({ policy, accounts, agents, available, busy, save }: {
   const selected = (ids ?? agents.map(agent => agent.id)).filter(id => agents.some(agent => agent.id === id))
   const selectedAccounts = (accountIds ?? accounts.map(account => account.id)).filter(id => accounts.some(account => account.id === id))
   const incomplete = value.mode === 'automatic' && (!available || !selected.length || !selectedAccounts.length || !value.purposes.length)
+  const savedAgents = agents.filter(agent => agent.automatic).map(agent => agent.id)
+  const changed = value.mode !== policy.mode || (value.mode === 'automatic' && (
+    value.task_limit !== policy.task_limit || value.daily_limit !== policy.daily_limit ||
+    value.interval_seconds !== policy.interval_seconds || value.purposes.join() !== policy.purposes.join() ||
+    selectedAccounts.join() !== policy.accounts.join() || selected.join() !== savedAgents.join()))
+  usePendingEdit('Agent 发信权限', changed, busy)
+  function reset() {
+    setValue(policy)
+    setIds(firstSetup ? null : savedAgents)
+    setAccountIds(firstSetup ? null : policy.accounts)
+  }
   function selectMode(mode: AgentMailPolicy['mode']) {
     setValue(previous => {
       if (mode === 'automatic' && firstSetup && !previous.purposes.length) {
@@ -120,7 +134,11 @@ function PolicyEditor({ policy, accounts, agents, available, busy, save }: {
   }
   return <form className="panel agent-policy-form" onSubmit={event => { event.preventDefault(); if (!incomplete) save({ ...value, accounts: selectedAccounts }, selected) }}>
     <h2><Mail aria-hidden="true" />发送模式</h2>
-    <p className="muted">当前生效：{policy.mode === 'automatic' ? '持续授权自动发送' : policy.mode === 'manual' ? '人工逐封审批' : '禁止 Agent 发送'}。点击保存后，新设置立即生效。</p>
+    <div className="policy-current">
+      <strong>当前生效 · {modeName[policy.mode]}{changed && ' · 下方有未保存修改'}</strong>
+      {policy.mode === 'automatic' && <span>{policy.accounts.length} 个邮箱 · {policy.purposes.length} 种用途 · 每任务 {policy.task_limit} 封 · 每邮箱 24 小时 {policy.daily_limit} 封 · 间隔 {policy.interval_seconds} 秒</span>}
+      {!available && <span role="status">安全账本当前不可用，暂停自动发送。</span>}
+    </div>
     <fieldset disabled={busy}>
       <div className="agent-mode-options" role="group" aria-label="Agent 发信模式">
         {([
@@ -155,7 +173,21 @@ function PolicyEditor({ policy, accounts, agents, available, busy, save }: {
         ] as const).map(([key,label,min,max]) => <Field key={key} label={label}><input type="number" min={min} max={max}
           value={value[key]} required onChange={event => setValue({ ...value, [key]: event.target.valueAsNumber })} /></Field>)}</div>
       </>}
-      <div className="form-footer"><button className="button primary" disabled={incomplete || busy}>
+      {changed && <section className="policy-review" aria-label="权限变更预览">
+        <strong>尚未保存 · {modeName[policy.mode]} → {modeName[value.mode]}</strong>
+        {value.mode === 'automatic' ? <>
+          <p>保存后，符合持续授权和 Core 限制的单收件人邮件可直接提交。</p>
+          <dl>
+            <div><dt>Agent</dt><dd>{agents.filter(agent => selected.includes(agent.id)).map(agent => agent.name + (agent.paused ? '（已暂停）' : '')).join('、') || '未选择'}</dd></div>
+            <div><dt>邮箱</dt><dd>{accounts.filter(account => selectedAccounts.includes(account.id)).map(account => account.email).join('、') || '未选择'}</dd></div>
+            <div><dt>用途</dt><dd>{value.purposes.map(code => purposes[code as keyof typeof purposes] ?? code).join('、') || '未选择'}</dd></div>
+          </dl>
+          {incomplete && <p role="status">请核对安全账本、Agent、发件邮箱和邮件用途。</p>}
+        </> : <p>{value.mode === 'manual' ? '新提交的 Agent 发信请求需要逐封人工审批。' : '保留起草能力，禁止 Agent 提交发送。'}</p>}
+      </section>}
+      <div className="form-footer">
+        {changed && <button type="button" className="button" onClick={reset}>撤销本次修改</button>}
+        <button className="button primary" disabled={incomplete || busy}>
         <Check aria-hidden="true" />{busy ? '正在保存…' : '保存发送权限'}
       </button></div>
     </fieldset>

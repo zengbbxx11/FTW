@@ -101,7 +101,7 @@ async fn upgrading_mail_business_context_preserves_views_and_human_evidence() {
         .bind(layout).execute(&mut database).await.unwrap();
     database.close().await.unwrap();
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 39);
+    assert_eq!(core.ready(root).await.schema_version, 40);
     let mut upgraded = open_database(&data).await;
     let eligible: Vec<String> = sqlx::query_scalar(
         "SELECT contact_id FROM contact_business_relationships WHERE confirmed ORDER BY contact_id",
@@ -159,7 +159,7 @@ async fn upgrading_schema_36_closes_only_finished_mail_candidates() {
     database.close().await.unwrap();
 
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 39);
+    assert_eq!(core.ready(root).await.schema_version, 40);
     let mut upgraded = open_database(&data).await;
     let rows: Vec<(String, i64)> =
         sqlx::query_as("SELECT id,mail_discovery_closed FROM lead_candidates ORDER BY id")
@@ -207,7 +207,7 @@ async fn upgrading_preserves_agent_identity_and_allows_pause_and_resume() {
     database.close().await.unwrap();
 
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 39);
+    assert_eq!(core.ready(root).await.schema_version, 40);
     assert!(fs::read_dir(root.join("backups")).unwrap().any(|entry| {
         entry
             .unwrap()
@@ -267,7 +267,7 @@ async fn only_one_core_opens_a_profile_and_settings_survive_restart() {
     let mut first = CoreProcess::start(root);
     let health = first.ready(root).await;
     assert_eq!(health.process_id, first.0.id());
-    assert_eq!(health.schema_version, 39);
+    assert_eq!(health.schema_version, 40);
     assert!(matches!(health.storage_mode, StorageMode::Development));
     assert!(health.data_root.contains("FTW 验收 "));
 
@@ -303,7 +303,7 @@ async fn only_one_core_opens_a_profile_and_settings_survive_restart() {
     database.close().await.unwrap();
 
     let mut restarted = CoreProcess::start(root);
-    assert_eq!(restarted.ready(root).await.schema_version, 39);
+    assert_eq!(restarted.ready(root).await.schema_version, 40);
     drop(restarted);
 
     let mut database = open_database(&data).await;
@@ -511,6 +511,61 @@ async fn crm_ok(pipe: &PipeEndpoint, command: crm::Command) -> crm::Result {
 }
 
 #[tokio::test]
+async fn document_filename_matching_precedes_pagination() {
+    use ftw_ipc::mail;
+    let profile = tempdir().unwrap();
+    let root = profile.path();
+    let mut core = CoreProcess::start(root);
+    core.ready(root).await;
+    let pipe = PipeEndpoint::for_data_directory(&root.join("data")).unwrap();
+    let customer = saved(
+        crm_ok(
+            &pipe,
+            crm::Command::SaveContact {
+                id: None,
+                input: contact("Carton.pdf", "carton@example.test"),
+                allow_duplicate: false,
+            },
+        )
+        .await,
+    );
+    let filename = "Carton.pdf";
+    for i in 0..22 {
+        let path = root.join(if i == 21 { "old-Carton.pdf" } else { filename });
+        fs::write(&path, format!("%PDF-1.4\n% isolated {i}\n")).unwrap();
+        let response = pipe
+            .request(&Operation::Mail(Box::new(mail::Command::ImportCustomerDocuments {
+                contact_id: customer.clone(),
+                paths: vec![path.to_string_lossy().into_owned()],
+            })))
+            .await
+            .unwrap();
+        assert!(matches!(response, Response::Mail { data } if matches!(*data, mail::Result::ImportedDocuments { count: 1 })));
+    }
+    for (keyword, exact, offset, expected, more) in [
+        (filename, true, 0, 20, true),
+        (filename, true, 20, 1, false),
+        ("carton.pdf", true, 0, 0, false),
+        ("Carton", true, 0, 0, false),
+        ("carton", false, 20, 2, false),
+    ] {
+        let mut payload = serde_json::json!({
+            "action": "file_workspace", "contact_id": customer,
+            "direction": "document", "keyword": keyword, "offset": offset
+        });
+        if exact {
+            payload["exact_filename"] = true.into();
+        }
+        let request = serde_json::from_value(payload).unwrap();
+        let response = pipe.request(&Operation::Mail(Box::new(request))).await.unwrap();
+        let Response::Mail { data } = response else { panic!("file workspace") };
+        let mail::Result::FileWorkspace { rows, has_more } = *data else { panic!("file rows") };
+        assert_eq!((rows.len(), has_more), (expected, more));
+        assert!(!exact || rows.iter().all(|r| r.filename == filename));
+    }
+}
+
+#[tokio::test]
 async fn independent_customer_documents_remain_downloadable_after_backup_restore() {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use ftw_ipc::{agent, data, mail};
@@ -549,6 +604,7 @@ async fn independent_customer_documents_remain_downloadable_after_backup_restore
     }
     let response = pipe
         .request(&Operation::Mail(Box::new(mail::Command::FileWorkspace {
+            exact_filename: false,
             document_id: None,
             contact_id: Some(contact.clone()),
             keyword: "catalogue".into(),
@@ -1092,7 +1148,7 @@ async fn upgrading_m0_takes_a_readable_snapshot_before_changing_schema() {
     original.close().await.unwrap();
 
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 39);
+    assert_eq!(core.ready(root).await.schema_version, 40);
     let snapshot = fs::read_dir(root.join("backups"))
         .unwrap()
         .map(|entry| entry.unwrap().path())

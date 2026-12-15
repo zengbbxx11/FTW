@@ -1,5 +1,6 @@
+import { GridFinder, moveInGrid } from './GridFinder'
 import { Select } from '../ui/Select'
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type Ref, type MouseEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { columnResizingFeature, columnSizingFeature, functionalUpdate, rowSelectionFeature,
   tableFeatures, useTable, type ColumnDef } from '@tanstack/react-table'
@@ -9,7 +10,7 @@ import { CustomFieldValue, displayFieldValue, FieldInput } from './Fields'
 import type { FieldValue } from './fieldTypes'
 import type { AvailableColumn, CellTarget, ColumnSetting } from './viewTypes'
 import { ActionMenu, IconButton, MenuAction } from '../ui/WorkbenchUI'
-import { levelStatusStyle } from '../ui/colors'
+import { levelStatusStyle, statusSurface } from '../ui/colors'
 
 import { CustomerIcon } from './CustomerIcon'
 import { SampleQuickEditor } from './SampleQuickEditor'
@@ -50,6 +51,9 @@ function systemValue(row: ContactRow, field: string) {
     case 'first_contact_channel': return row.first_contact_channel
     case 'last_contact': return shortDate(row.last_contact_at)
     case 'email': return row.email ?? ''
+    case 'phone': return row.phone ?? ''
+    case 'whatsapp': return row.whatsapp ?? ''
+    case 'linkedin': return row.linkedin ?? ''
     case 'mail_status': return outreachLabels[row.mail_outreach.status]
     case 'mail_last_sent': return shortDate(row.mail_outreach.outreach_last_sent_at)
     case 'mail_last_reply': return shortDate(row.mail_outreach.outreach_last_reply_at)
@@ -66,15 +70,16 @@ function valueText(row: ContactRow, column: AvailableColumn, catalog: StateOptio
   return value ? column.kind === 'single_select' ? statusLabel(column.id,value,catalog) : value : '—'
 }
 
-function SystemEditor({ field, label, value, change, catalog }: {
+function SystemEditor({ field, label, value, change, catalog, autoFocus = true }: {
+  autoFocus?: boolean
   field: string; label: string; value: string; change: (value: string) => void; catalog: StateOption[]
 }) {
   if (['stage','level','sample'].includes(field)) {
     const options = optionsFor(field,catalog)
     const matching = field === 'level' ? findState(catalog, 'customer_level', value)
       : options.find(option => option.code === value || option.aliases.includes(value.trim().toLowerCase()))
-    return <Field label={label}><Select autoFocus statusField={field as 'stage' | 'sample' | 'level'} value={matching?.code ?? value} onChange={event => change(event.target.value)}>
-      {field !== 'stage' && <option value="">未设置</option>}
+    return <Field label={label}><Select autoFocus={autoFocus} statusField={field as 'stage' | 'sample' | 'level'} value={matching?.code ?? value} onChange={event => change(event.target.value)}>
+      {field !== 'stage' ? <option value="">未设置</option> : !autoFocus && <option value="" disabled>选择阶段</option>}
       {value && !matching && <option value={value}>{value}</option>}
       {options.filter(option => !option.archived || option.code === matching?.code).map(option =>
         <option value={option.code} key={option.code} disabled={option.archived}>{option.label}{option.archived ? '（已停用）' : ''}</option>)}
@@ -159,12 +164,54 @@ export function CustomerCellEditor({ record, initialValue, column, catalog, anch
   </form>
 }
 
+const bulkLabels: Record<string, string> = { stage: '客户阶段', level: '客户等级', sample: '样品进度' }
+function reviewRow(row: ContactRow) {
+  return {
+    id: row.id, name: row.display_name, company: row.company_name, email: row.email, stage: row.stage,
+    level: row.customer_level, sample: row.sample_status, orders: row.sample_order_count, priority: row.is_priority,
+  }
+}
+type ReviewRow = ReturnType<typeof reviewRow>
+
+function BatchPreview({ rows, matched, count, catalog, field, value }: {
+  rows: ReviewRow[]; matched: boolean; count: number; catalog: StateOption[]
+  field: string; value: string
+}) {
+  const [search, setSearch] = useState('')
+  const term = search.trim().toLowerCase()
+  const filtered = term ? rows.filter(row => [row.name, row.company, row.email].some(text => text?.toLowerCase().includes(term))) : rows
+  const isRelation = field === 'relationship'
+  const label = field === 'priority' ? '重点标记' : isRelation ? '业务往来' : bulkLabels[field]
+  const target = field === 'priority' ? (value === '1' ? '标记重点' : '取消重点')
+    : isRelation ? '确认已有往来' : statusLabel(field, value, catalog)
+  function before(row: ReviewRow) {
+    if (field === 'priority') return row.priority ? '已标记' : '未标记'
+    if (isRelation) return row.email || '未填写邮箱'
+    const code = field === 'stage' ? row.stage : field === 'level' ? row.level : row.sample
+    return (statusLabel(field, code, catalog) || '未设置') + (field === 'sample' && row.orders ? ' · 单据汇总' : '')
+  }
+  return <section className="batch-review" aria-label="批量操作预览">
+    <div className="batch-target"><span>{label}</span><strong>{target}</strong><span>{matched ? '全部匹配' : '手动勾选'} · {count} 位</span></div>
+    <p>{matched ? '下方仅展示本页匹配示例，提交范围包含其他页。' : '以下为勾选时的资料，提交时会核对记录版本。'}</p>
+    {field === 'sample' && <p>有样品单的客户请在单据中修改进度。此操作不会调整客户阶段。</p>}
+    {isRelation && <p>只确认已发生的其他渠道业务沟通。此操作不会发送邮件。</p>}
+    {rows.length > 5 && <label><input type="search" aria-label="查找预览客户" placeholder="查找姓名、公司或邮箱" value={search} onChange={event => setSearch(event.target.value)} />
+      <small>显示 {filtered.length} / {rows.length}，不改变提交范围</small></label>}
+    <div className="batch-rows"><table aria-label="客户核对明细">
+      <thead><tr><th>客户 / 公司</th><th>{isRelation ? '邮箱' : '原' + label}</th></tr></thead>
+      <tbody>{filtered.map(row => <tr key={row.id}><td>{row.name}<small>{row.company || row.email}</small></td><td>{before(row)}</td></tr>)}</tbody>
+    </table>{!filtered.length && <p role="status">{term ? '没有匹配的预览记录' : '本页暂无可展示的客户'}</p>}</div>
+  </section>
+}
+
 export type BulkSelection = {
+  snapshots?: Record<string, ReviewRow>
   targets: Record<string, CellTarget>
   match?: { count: number; fingerprint: string }
 }
 
-export default function CustomerTable({ data, available, columns, density, catalog, open, preview, openOrders, resize, sort, order, activeRow, editCustomer, showMail, emailPreview, bulkQuery, selection, setSelection, filtering, followup, company, addField, changeColumns }: {
+export default function CustomerTable({ finder, data, available, columns, density, catalog, open, preview, openOrders, resize, sort, order, activeRow, editCustomer, showMail, emailPreview, bulkQuery, selection, setSelection, filtering, followup, company, addField, changeColumns }: {
+  finder: Ref<() => void>
   data: ContactRow[]; available: AvailableColumn[]; columns: ColumnSetting[]; density: string; openOrders: (id: string) => void
   catalog: StateOption[]; open: (id: string) => void; preview: (id: string) => void; resize: (widths: Record<string,number>) => void
   sort: (field: string) => void; order?: { field: string; descending: boolean }
@@ -174,7 +221,14 @@ export default function CustomerTable({ data, available, columns, density, catal
   company: (id: string) => void
 }) {
   const [editing, setEditing] = useState<{ key: string; anchor: HTMLElement } | null>(null)
+  const grid = useRef<HTMLTableElement>(null)
   const [clipboardError, setClipboardError] = useState(false)
+  const [copied, setCopied] = useState('')
+  useEffect(() => {
+    if (!copied) return
+    const timeout = window.setTimeout(() => setCopied(''), 1450)
+    return () => window.clearTimeout(timeout)
+  }, [copied])
   const [bulkField, setBulkField] = useState('stage')
   const [bulkValue, setBulkValue] = useState('')
   const [bulkNotice, setBulkNotice] = useState('')
@@ -258,12 +312,24 @@ export default function CustomerTable({ data, available, columns, density, catal
   })
   function toggleTargets(targets: CellTarget[], checked: boolean) {
     const next = { ...selection.targets }
+    const snapshots = { ...selection.snapshots }
+    const page = new Map(data.map(row => [row.id, row]))
     for (const target of targets) {
-      if (checked) next[target.id] ??= target
-      else delete next[target.id]
+      if (checked) {
+        next[target.id] ??= target
+        snapshots[target.id] ??= reviewRow(page.get(target.id)!)
+      } else {
+        delete next[target.id]
+        delete snapshots[target.id]
+      }
     }
     setBulkNotice('')
-    setSelection({ targets: next })
+    setSelection({ targets: next, snapshots })
+  }
+  const onPage = Object.keys(rowSelection).length
+  const previewRows = selection.match ? data.filter(row => row.archived_at === null).map(reviewRow) : Object.values(selection.snapshots ?? {})
+  function batchPreview(field: string, value: string) {
+    return <BatchPreview rows={previewRows} matched={!!selection.match} count={selectedCount} catalog={catalog} field={field} value={value} />
   }
   const selectionBusy = filtering || bulk.isPending || selectMatching.isPending || confirmRelationships.isPending || priority.isPending
   function finish(key: string, next?: -1 | 1, focus = true) {
@@ -277,11 +343,12 @@ export default function CustomerTable({ data, available, columns, density, catal
   }
   function start(key: string, anchor: HTMLElement) { setEditing({ key, anchor }) }
   return <>
+    <span role="status" className="sr-only">{copied && '已复制单元格'}</span>
     {clipboardError && <p className="alert warning" role="status">无法写入剪贴板。<button className="text-button" onClick={() => setClipboardError(false)}>关闭</button></p>}
     {bulkNotice && <p className="review-notice" role="status">{bulkNotice}</p>}
     {priority.isError && <Problem error={priority.error} />}
     {selectedCount > 0 && <div className="row-actions customer-bulk">
-      {selectedCount > 0 && <strong>{selection.match ? '已选全部匹配的' : '跨页已选'} {selectedCount} 位客户</strong>}
+      <strong>{selection.match ? '已选全部匹配的' : '跨页已选'} {selectedCount} 位客户 <small>本页 {onPage}</small></strong>
       {!selection.match && pageTargets.length > 0 && <button type="button" className="button" disabled={selectionBusy}
         title="选择当前筛选中所有未归档客户，包括其他页面"
         onClick={() => selectMatching.mutate()}><CustomerIcon name="check" />选择全部匹配客户</button>}
@@ -289,14 +356,14 @@ export default function CustomerTable({ data, available, columns, density, catal
       <Field label="批量修改字段"><Select value={bulkField} onChange={event => { setBulkField(event.target.value); setBulkValue('') }}>
         <option value="stage">客户阶段</option><option value="level">客户等级</option><option value="sample">样品进度</option>
       </Select></Field>
-      <SystemEditor field={bulkField} label="目标值" value={bulkValue} change={setBulkValue} catalog={catalog} />
-      <ConfirmButton label={'将 ' + selectedCount + ' 位客户的选定字段更新为同一值？'}
+      <SystemEditor autoFocus={false} field={bulkField} label="目标值" value={bulkValue} change={setBulkValue} catalog={catalog} />
+      <ConfirmButton preview={batchPreview(bulkField, bulkValue)} label={'将 ' + selectedCount + ' 位客户的' + bulkLabels[bulkField] + '更新为「' + statusLabel(bulkField, bulkValue, catalog) + '」？'}
         disabled={selectionBusy || !bulkValue || (!selection.match && selectedCount > 1000)} onConfirm={() => bulk.mutate()}>确认批量修改</ConfirmButton>
-      <ConfirmButton label={'将选中的 ' + selectedCount + ' 位客户标记为重点？'} disabled={selectionBusy || (!selection.match && selectedCount > 1000)}
+      <ConfirmButton preview={batchPreview('priority', '1')} label={'将选中的 ' + selectedCount + ' 位客户标记为重点？'} disabled={selectionBusy || (!selection.match && selectedCount > 1000)}
         onConfirm={() => priority.mutate({ targets: Object.values(selection.targets), mark: true })}>标记重点</ConfirmButton>
-      <ConfirmButton label={'取消选中的 ' + selectedCount + ' 位客户的重点标记？'} disabled={selectionBusy || (!selection.match && selectedCount > 1000)}
+      <ConfirmButton preview={batchPreview('priority', '0')} label={'取消选中的 ' + selectedCount + ' 位客户的重点标记？'} disabled={selectionBusy || (!selection.match && selectedCount > 1000)}
         onConfirm={() => priority.mutate({ targets: Object.values(selection.targets), mark: false })}>取消重点</ConfirmButton>
-      <ConfirmButton label={'确认选中的 ' + selectedCount + ' 位客户都已通过其他渠道进行过业务沟通？'}
+      <ConfirmButton preview={batchPreview('relationship', '1')} label={'确认选中的 ' + selectedCount + ' 位客户都已通过其他渠道进行过业务沟通？'}
         disabled={selectionBusy || Boolean(selection.match) || selectedCount > 100} onConfirm={() => confirmRelationships.mutate()}>确认已有往来</ConfirmButton>
       {(selection.match || selectedCount > 100) && <small>确认往来请手动勾选客户，每次最多 100 位。</small>}
       <button type="button" className="text-button" disabled={selectionBusy} onClick={() => { bulk.reset(); setSelection({ targets: {} }) }}><CustomerIcon name="close" />取消选择</button>
@@ -310,7 +377,15 @@ export default function CustomerTable({ data, available, columns, density, catal
       <Field label="列显示名称"><input autoFocus maxLength={96} value={columnName} onChange={event => setColumnName(event.target.value)} /></Field>
       <button type="submit" className="button primary">保存名称</button><button type="button" className="button" onClick={() => setRenaming(null)}>取消</button>
     </form>}
-    <div className={'table-wrap customer-grid is-' + density}><table aria-label="客户表格" style={{ minWidth: visible.reduce((sum, column) => sum + column.width, 0) + 354 }}>
+    <GridFinder trigger={finder} table={grid} rows={data} columns={visible.map((item, i) => ({ id: item.field, title: String(defs[i].header) }))}
+      read={(row, id) => {
+        const value = valueText(row, columnMeta.get(id)!, catalog)
+        if (id !== 'name') return value
+        const email = (emailPreview || !row.company_name) && !widths.email && row.email
+        const company = !emailPreview && !widths.company && row.company_name.trim().toLowerCase() !== row.display_name.trim().toLowerCase() && row.company_name
+        return [value, email, company].filter(Boolean).join(' · ')
+      }} />
+    <div className={'table-wrap customer-grid is-' + density}><table ref={grid} aria-label="客户表格" style={{ minWidth: visible.reduce((sum, column) => sum + column.width, 0) + 354 }}>
       {/* The flexible gap absorbs spare room without changing saved data-column widths. */}
       <colgroup><col style={{ width: 34 }} />{visible.map(column => <col key={column.field} style={{ width: column.width }} />)}<col style={{ width: 112 }} /><col /><col style={{ width: 208 }} /></colgroup>
       <thead>{table.getHeaderGroups().map(group => <tr key={group.id}>
@@ -350,7 +425,12 @@ export default function CustomerTable({ data, available, columns, density, catal
         </th>})}<th scope="col" className="customer-add-field"><button type="button" className="text-button" onClick={addField}><CustomerIcon name="plus" />添加属性</button></th>
         <th className="customer-grid-fill" aria-hidden="true" />
         <th scope="col" className="customer-row-actions">快捷操作</th></tr>)}</thead>
-      <tbody>{table.getRowModel().rows.map(entry => <tr key={entry.id} data-selected={entry.getIsSelected()} data-active={entry.id === activeRow}>
+      <tbody>{table.getRowModel().rows.map(entry => <tr data-customer-id={entry.id} key={entry.id} data-selected={entry.getIsSelected()} data-active={entry.id === activeRow}
+        onClick={event => {
+          const target = event.target as HTMLElement
+          if (event.currentTarget.contains(target) && !target.closest('button, a, input, select, textarea, label, [role="button"], [data-edit-cell]')
+            && !window.getSelection()?.toString()) preview(entry.id)
+        }}>
         <td className="grid-row-select"><input type="checkbox" aria-label={'选择 ' + entry.original.display_name} checked={entry.getIsSelected()}
           onChange={event => toggleTargets([targetFor(entry.original)], event.target.checked)}
           disabled={selectionBusy || Boolean(selection.match) || !entry.getCanSelect()} /></td>
@@ -365,6 +445,7 @@ export default function CustomerTable({ data, available, columns, density, catal
           const editable = (canEdit.has(column.id) || Boolean(column.custom)) && entry.original.archived_at === null && !sampleSummary
           const status = column.id === 'stage' || column.id === 'level' || column.id === 'sample' || column.id === 'mail_status'
           const levelCode = column.id === 'level' ? findState(catalog, 'customer_level', entry.original.customer_level)?.code ?? entry.original.customer_level : ''
+          const surface = statusSurface(column.id, column.id === 'stage' ? entry.original.stage : levelCode)
           const display = column.custom ? <CustomFieldValue field={column.custom} value={entry.original.custom_values.find(item => item.field_id === column.id)?.value} /> : status && value !== '—'
             ? <span className="customer-status" data-status={column.id === 'mail_status' ? entry.original.mail_outreach.status : column.id} data-value={column.id === 'sample' ? entry.original.sample_status : column.id === 'level' ? levelCode : undefined} data-stage={column.id === 'stage' ? entry.original.stage : undefined}
               style={column.id === 'level' ? levelStatusStyle(levelCode) : undefined}>{value}</span>
@@ -376,8 +457,22 @@ export default function CustomerTable({ data, available, columns, density, catal
             finish={focus => finish(cell.id, undefined, focus)} showOrders={() => { finish(cell.id, undefined, false); openOrders(entry.id) }} />
             : <CustomerCellEditor record={entry.original} column={column} initialValue={systemValue(entry.original, column.id)}
               anchor={editing.anchor} catalog={catalog} finish={(next, focus) => finish(cell.id,next,focus)} />)
-          return <td key={cell.id} data-field={column.id} data-editing={Boolean(editor)}>
-            {column.id === 'name' ? <><div className="customer-name-line"><button className="text-button customer-name" aria-current={entry.id === activeRow ? 'true' : undefined}
+          return <td key={cell.id} data-field={column.id} data-editing={Boolean(editor)} data-copied={copied === cell.id || undefined}
+            onKeyDown={event => {
+              if (editor || event.defaultPrevented || !(event.target instanceof HTMLElement) || !event.target.hasAttribute('data-grid-value')) return
+              if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+                if (window.getSelection()?.toString()) return
+                event.preventDefault()
+                void navigator.clipboard.writeText(value === '—' ? '' : value).then(() => {
+                  setCopied(cell.id)
+                  setClipboardError(false)
+                }, () => setClipboardError(true))
+              } else if (event.altKey && event.key === 'Enter') {
+                event.preventDefault()
+                preview(entry.id)
+              } else moveInGrid(event)
+            }}>
+            {column.id === 'name' ? <><div className="customer-name-line"><button data-grid-value="" className="text-button customer-name" aria-current={entry.id === activeRow ? 'true' : undefined}
                 data-edit-cell={editable ? cell.id : undefined} onClick={() => open(entry.id)}
                 onKeyDown={event => { if (event.key === 'F2' && editable) { event.preventDefault(); start(cell.id,event.currentTarget) } }}>
                 <span className="customer-row-avatar" aria-hidden="true">{Array.from(value)[0]?.toUpperCase()}</span>
@@ -388,22 +483,19 @@ export default function CustomerTable({ data, available, columns, density, catal
                 onClick={() => priority.mutate({ targets: [targetFor(entry.original)], mark: !entry.original.is_priority })}><CustomerIcon name="star" /></IconButton>
               <IconButton className="customer-preview-trigger" label={'快速查看 ' + entry.original.display_name} onClick={() => preview(entry.id)}><CustomerIcon name="contact" /></IconButton></div>
               {!emailPreview && !visible.some(setting => setting.field === 'company') && entry.original.company_name && entry.original.company_name.trim().toLowerCase() !== entry.original.display_name.trim().toLowerCase() && <button className="text-button customer-company-link" title={entry.original.company_name + ' · 查看公司联系人'} onClick={() => company(entry.id)}>{entry.original.company_name}</button>}</>
-              : column.id === 'company' && value !== '—' ? <button className="text-button" title="查看公司联系人" onClick={() => company(entry.id)}>{value}</button>
-              : sampleSummary && entry.original.archived_at === null ? <button type="button" className="grid-cell-button" data-edit-cell={cell.id} title="点击修改样品进度"
+              : column.id === 'company' && value !== '—' ? <button data-grid-value="" className="text-button" title="查看公司联系人" onClick={() => company(entry.id)}>{value}</button>
+              : sampleSummary && entry.original.archived_at === null ? <button type="button" data-grid-value="" className="grid-cell-button" data-edit-cell={cell.id} title="点击修改样品进度"
                 onClick={event => start(cell.id, event.currentTarget)}>{display}</button>
-              : editable ? <button className="grid-cell-button" data-edit-cell={cell.id} onClick={editOnClick}
+              : editable ? <button data-grid-value="" style={surface} data-tinted={surface ? true : undefined} className="grid-cell-button" data-edit-cell={cell.id} onClick={editOnClick}
                 onDoubleClick={event => { if (!status) start(cell.id,event.currentTarget) }}
                 onKeyDown={event => {
-                  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
-                    event.preventDefault()
-                    void navigator.clipboard.writeText(value === '—' ? '' : value).catch(() => setClipboardError(true))
-                  } else if (event.key === 'F2' || event.key === 'Enter') {
+                  if (event.key === 'F2' || (event.key === 'Enter' && !event.altKey)) {
                     event.preventDefault()
                     start(cell.id,event.currentTarget)
                   }
                 }}
-                title={status ? '点击修改' : value + ' · 双击或按 F2 编辑'}>{display}</button>
-                : <span title={fullDate === undefined ? value : dateLabel(fullDate)}>{display}</span>}
+                title={surface ? value + ' · 点击修改' : status ? '点击修改' : value + ' · 双击或按 F2 编辑'}>{display}</button>
+                : <span data-grid-value="" tabIndex={-1} title={fullDate === undefined ? value : dateLabel(fullDate)}>{display}</span>}
               {editor}
           </td>
         })}

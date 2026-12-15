@@ -901,7 +901,7 @@ impl MailService {
             }
             Collaboration::ListSuppressions { offset } => self.suppressions(offset).await,
             Collaboration::ListDocuments { contact_id, offset } => {
-                file_workspace::list(&self.pool, Some(contact_id), "", "document", offset, None)
+                file_workspace::list(&self.pool, Some(contact_id), "", "document", offset, None, false)
                     .await
             }
             Collaboration::UploadDocument {
@@ -931,6 +931,16 @@ impl MailService {
                 }
                 self.save_with_assets(Some(id), input, actor, None, Some(expected_revision))
                     .await
+            }
+            Collaboration::SetDraftTrashed { request_id, id: draft_id, expected_revision, expected_epoch, trashed } => {
+                let operation = "set_email_draft_trashed";
+                if let Err(reply) = crate::agent::claim_for(&self.pool, operation, &request_id,
+                    &(&draft_id, expected_revision, &expected_epoch, trashed), Some(&id)).await {
+                    return reply;
+                }
+                let actor = Actor { source: Source::Agent, id: &id, agent_run_id: Some(&request_id) };
+                let result = self.set_draft_trashed(&draft_id, expected_revision, &expected_epoch, trashed, actor).await;
+                return crate::agent::finish_for(&self.pool, operation, &request_id, response(result), Some(&id)).await;
             }
             Collaboration::MailTask {
                 task_id,

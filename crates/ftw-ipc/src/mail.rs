@@ -126,6 +126,8 @@ pub struct PolicyReview {
 #[serde(rename_all = "snake_case")]
 pub enum DraftFolder {
     Drafts,
+    Returned,
+    Trash,
     Submissions,
     Accepted,
     Queue,
@@ -274,6 +276,8 @@ pub enum Command {
     },
     FileWorkspace {
         contact_id: Option<String>,
+        #[serde(default)]
+        exact_filename: bool,
         keyword: String,
         direction: String,
         offset: u32,
@@ -302,9 +306,23 @@ pub enum Command {
     },
     RequestApproval {
         id: String,
+        #[serde(default)]
+        expected: Option<DraftVersion>,
     },
     OpenApproval {
         id: String,
+    },
+    RejectDraft {
+        id: String,
+        expected_revision: i64,
+        expected_epoch: String,
+        reason: String,
+    },
+    SetDraftTrashed {
+        id: String,
+        expected_revision: i64,
+        expected_epoch: String,
+        trashed: bool,
     },
     SendApproved {
         id: String,
@@ -433,6 +451,12 @@ pub struct CustomerMailFile {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct DraftRow {
     #[serde(default)]
+    pub data_epoch: String,
+    #[serde(default)]
+    pub trashed_at: Option<i64>,
+    #[serde(default)]
+    pub manual_review_required: bool,
+    #[serde(default)]
     pub approval_expired: bool,
     #[serde(default)]
     pub purpose: String,
@@ -487,8 +511,29 @@ pub struct ApprovalAttempt {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+pub struct DraftVersion {
+    pub revision: i64,
+    pub data_epoch: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct DraftEvent {
+    pub operation: String,
+    pub source: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Draft {
+    #[serde(default)]
+    pub rejected_revision: Option<i64>,
+    #[serde(default)]
+    pub recent_events: Vec<DraftEvent>,
     pub approval_attempt: Option<ApprovalAttempt>,
+    #[serde(default)]
+    pub rejection_reason: Option<String>,
+    #[serde(default)]
+    pub rejected_at: Option<i64>,
     pub account_active: bool,
     #[serde(flatten)]
     pub row: DraftRow,

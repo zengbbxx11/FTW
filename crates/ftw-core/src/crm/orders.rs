@@ -1431,6 +1431,15 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(date, None);
+        async fn target(pool: &SqlitePool) -> Option<String> {
+            let CrmReply::Activities { mut rows, .. } =
+                super::super::timeline::get(pool, "isolated-activity").await.unwrap()
+            else {
+                panic!("missing activity")
+            };
+            rows.pop().unwrap().mail_target_id
+        }
+        assert_eq!(target(&pool).await, None);
         sqlx::query("UPDATE inbox_messages SET match_state='manual' WHERE id='isolated-message'")
             .execute(&pool)
             .await
@@ -1442,6 +1451,7 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(date, Some(1700000200));
+        assert_eq!(target(&pool).await.as_deref(), Some("isolated-message"));
         sqlx::query(
             "UPDATE inbox_messages SET message_role='automatic' WHERE id='isolated-message'",
         )
@@ -1455,6 +1465,10 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(date, None);
+        assert_eq!(target(&pool).await, None);
+        sqlx::query("UPDATE inbox_messages SET message_role='correspondence',contact_id=NULL WHERE id='isolated-message'")
+            .execute(&pool).await.unwrap();
+        assert_eq!(target(&pool).await, None);
     }
 
     #[tokio::test]

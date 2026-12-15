@@ -15,7 +15,7 @@ export type InboxRow = {
 export type InboxFilter = 'all' | 'review' | 'unassociated' | 'non_customer'
 export type ReviewCandidate = { id: string; name: string; company: string; country: string; exact_sender: boolean; suggested_by?: string[] }
 export type InboxMessage = InboxRow & { body: string; attachments: string[] }
-export type ReplyTarget = Pick<InboxRow, 'id' | 'account_id' | 'sender' | 'subject'> & { contact_id: string }
+export type ReplyTarget = InboxMessage & { contact_id: string }
 export type InboxReply =
   | { kind: 'body'; text: string; next_offset: number | null }
   | { kind: 'accounts'; rows: ImapAccount[] }
@@ -63,6 +63,15 @@ export async function inboxCall<K extends InboxReply['kind']>(command: InboxComm
   const result = await invoke<InboxReply>('inbox_request', { command })
   if (!expected.includes(result.kind as K)) throw new Error('收到意外的收件服务响应。')
   return result as Extract<InboxReply, { kind: K }>
+}
+
+export function syncStatus(accounts: ImapAccount[]) {
+  if (!accounts.length) return { tone: 'gray', label: '未配置' } as const
+  if (accounts.some(row => row.outcome && !['ok', 'running', 'more_available'].includes(row.outcome))) return { tone: 'red', label: '同步异常' } as const
+  if (accounts.some(row => row.outcome === 'running')) return { tone: 'teal', label: '正在同步' } as const
+  if (accounts.every(row => row.outcome === 'ok')) return { tone: 'green', label: '已同步' } as const
+  if (accounts.some(row => row.outcome === 'more_available')) return { tone: 'orange', label: '待继续同步' } as const
+  return { tone: 'gray', label: '同步待确认' } as const
 }
 
 export function useImapAccounts() {

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Palette, RotateCcw, X } from 'lucide-react'
-import { colorPair, colorPresets, colorStyle, isHexColor, levelColorPair, levelStatusStyle } from '../ui/colors'
+import { colorPair, colorPresets, colorStyle, isHexColor, levelColorPair, levelStatusStyle, statusSurface } from '../ui/colors'
 import { request, stages } from './api'
 import { ConfirmButton, Problem } from './components'
 import './status-colors.css'
@@ -149,7 +149,7 @@ export function StatusColorSettings() {
           <div className="status-color-items" role="group" aria-label="状态项目">
             {entries[category].map(item => {
               const code = item.key.slice(item.key.indexOf('.') + 1)
-              return <button type="button" key={item.key} className="status-color-item" aria-pressed={item.key === active?.key}
+              return <button type="button" key={item.key} className="status-color-item" style={statusSurface(category, code)} aria-pressed={item.key === active?.key}
                 onClick={() => { setSelected(item.key); setHexEdit(null); setFocusIndex(0) }}>
                 <span className="customer-status" data-stage={category === 'stage' ? code : undefined}
                   data-status={category !== 'stage' ? category : undefined} data-value={category !== 'stage' ? code : undefined}
@@ -159,7 +159,7 @@ export function StatusColorSettings() {
             })}
           </div>
           {active && <section aria-label={`${active.label}颜色设置`}>
-            <div className="status-color-preview"><strong>{active.label}颜色</strong>
+            <div className="status-color-preview"><strong>颜色预览</strong>
               <span className="customer-status" style={{ backgroundColor: pair.background, color: pair.text }}>{active.label}</span></div>
             {(['soft', 'vivid'] as const).map((tone, row) => <div className="status-color-palette" key={tone}>
               <small>{tone === 'soft' ? '柔和' : '鲜明'}</small>
@@ -187,7 +187,7 @@ export function StatusColorSettings() {
                 onBlur={() => setHexEdit(null)} /></label>
               <button type="button" className="button" onClick={() => { state.update(active.key, null); setHexEdit(null) }}><RotateCcw aria-hidden="true" />恢复当前默认</button>
             </div>
-            <p className="muted">{category === 'level' ? '等级文字与浅色背景使用同一色系，自动保证清晰可读。' : '文字颜色自动调整，确保清晰可读。'}</p>
+            <p className="muted">{category === 'level' ? '整个等级按钮随选色变化，文字深浅自动调整。' : '文字颜色自动调整，确保清晰可读。'}</p>
           </section>}
         </>}
         {Boolean(state.failure) && <div className="alert warning" role="alert"><p>颜色未保存，请重试或恢复已保存颜色。</p><Problem error={state.failure} />

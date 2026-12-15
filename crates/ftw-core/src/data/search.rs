@@ -51,7 +51,7 @@ async fn search_records(
             FROM inbox_messages i
             UNION ALL
             SELECT 'mail','draft',d.id,d.contact_id,0,d.subject,d.recipient,d.body_text,d.body_text,d.updated_at
-            FROM email_drafts d
+            FROM email_drafts d WHERE d.trashed_at IS NULL
             UNION ALL
             SELECT 'activity','activity',a.id,a.contact_id,0,a.summary,c.display_name,
                    coalesce(nullif(a.customer_feedback,''),a.details),

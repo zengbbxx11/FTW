@@ -1,0 +1,18 @@
+.company-find {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .8rem;
+  padding: .5rem .8rem;
+  font-size: .81rem;
+  font-variant-numeric: tabular-nums;
+  background: var(--ftw-subtle);
+  color: var(--ftw-muted);
+  border-block: 1px solid var(--ftw-border);
+}
+.company-find label { position: relative; min-width: 0; flex: 1 1 14rem; max-width: 29rem; }
+.company-find label svg { position: absolute; top: 50%; left: .6rem; transform: translateY(-50%); width: 1rem; pointer-events: none; }
+.company-find input[type="search"] { width: 100%; padding-left: 2rem; }
+.company-find > .ftw-select-control { max-width: min(100%, 15rem); }
+.company-find > [role="status"] { font-weight: 600; color: var(--ftw-ink); }
+.company-find small { margin-left: auto; font-size: .76rem; }

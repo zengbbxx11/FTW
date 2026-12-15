@@ -1,0 +1,64 @@
+.batch-comparison {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--ftw-ink);
+}
+.batch-comparison > button { gap: .48rem; flex-wrap: wrap; }
+.batch-comparison > button span, .batch-comparison p, .comparison-scroll small {
+  color: var(--ftw-muted);
+  font-size: .77rem;
+  font-weight: 450;
+}
+.batch-comparison > button[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.batch-comparison p { margin: .4rem 0; }
+.comparison-tools { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-block: .5rem; }
+.comparison-tools span { color: var(--ftw-muted); font-size: .78rem; }
+.comparison-tools input { max-width: 16rem; min-width: 0; flex: 1 1 10rem; }
+.comparison-tools input + input { flex: 2 1 15rem; max-width: 23rem; }
+.comparison-scroll {
+  max-height: 22rem;
+  overflow: auto;
+  border: 1px solid var(--ftw-border);
+  border-radius: var(--ftw-radius);
+  isolation: isolate;
+}
+.comparison-scroll table {
+  width: max-content;
+  min-width: min(100%, 42rem);
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: .84rem;
+}
+.comparison-scroll :is(td, th) {
+  text-align: right;
+  min-width: 7.5rem;
+  max-width: 15rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: .45rem .8rem;
+  border: solid var(--ftw-border);
+  border-width: 0 0 1px 1px;
+  background: var(--ftw-surface);
+}
+.comparison-scroll th:first-child {
+  position: sticky;
+  left: 0;
+  text-align: left;
+  border-left: 0;
+  min-width: min(11rem, 35vw);
+  max-width: min(16rem, 35vw);
+}
+.comparison-scroll tbody td:nth-child(2) { background: var(--ftw-subtle); font-weight: 650; }
+.comparison-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--ftw-subtle); }
+.comparison-scroll thead th:first-child { z-index: 2; }
+.comparison-scroll tbody tr:last-child :is(th, td) { border-bottom: 0; }
+.comparison-scroll tbody tr:hover > * { background: var(--ftw-accent-soft); }
+.comparison-scroll small { display: block; margin-top: .14rem; }
+.comparison-scroll button {
+  color: var(--ftw-accent);
+  font-weight: 650;
+  width: 100%;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.comparison-scroll button:hover { text-decoration: underline; }

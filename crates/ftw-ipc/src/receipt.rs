@@ -21,6 +21,7 @@ pub fn guidance(code: &str) -> Guidance {
         requires_human: matches!(
             code,
             "approval_required"
+                | "mail_human_review_required"
                 | "approval_expired"
                 | "approval_snapshot_changed"
                 | "agent_request_uncertain"

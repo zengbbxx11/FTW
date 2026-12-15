@@ -1,6 +1,8 @@
+import { CompanyFind, moveCompanyFocus } from './CompanyFind'
+import type { VisitOrder, VisitPerson } from './CompanyPager'
 import { useDeferredValue, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Building2, ChevronRight, Globe, Link2, Mail, Pencil, Plus, Save, Search, ShieldCheck, UsersRound } from 'lucide-react'
+import { ArrowLeft, Building2, ChevronRight, Globe, Link2, Pencil, Plus, Save, Search, ShieldCheck, UsersRound } from 'lucide-react'
 import { OpsTag } from '../data/OpsUI'
 import { dateLabel, outreachLabels, request, shortDate, stages, type CompanyProfile, type CompanyProfileInput, type Contact } from './api'
 import { ConfirmButton, Empty, Field, Pagination, Problem } from './components'
@@ -8,19 +10,20 @@ import { ToolPopover, ToolPopoverClose } from '../ui/WorkbenchUI'
 import type { CellTarget } from './viewTypes'
 import { ContactEditor, useStateCatalog, stateLabel } from './Contacts'
 import { FollowupCustomerPicker } from './Timeline'
+import { AssociationReview } from './AssociationReview'
 import { CompanyOrders } from './Orders'
 
 function revision(record: Contact) {
   return { id: record.id, revision: record.record_revision, epoch: record.data_epoch }
 }
 
-const companyKey = (value: string) => value.replace(/[A-Z]/g, char => char.toLowerCase())
 const companyTarget = ({ id, revision, epoch }: CompanyProfile): CellTarget => ({ id, revision, epoch })
 
 export function CompanyContacts({ id, back, open, history, openOrders, embedded = false }: {
-  id: string; back: () => void; open: (id: string) => void; history: (id: string) => void; openOrders: (id: string) => void; embedded?: boolean
+  id: string; back: () => void; open: VisitPerson; history: (id: string) => void; openOrders: VisitOrder; embedded?: boolean
 }) {
   const [offset, setOffset] = useState(0)
+  const [filter, setFilter] = useState('')
   const [candidate, setCandidate] = useState('')
   const [creating, setCreating] = useState<{ identity: { company_name: string; country_region: string }; profile?: CellTarget }>()
   const [notice, setNotice] = useState('')
@@ -67,13 +70,13 @@ export function CompanyContacts({ id, back, open, history, openOrders, embedded 
   const { company_name, country_region, website_url, customer_type } = record.input
   const member = target.data?.record
   const profile = members.data?.profile ?? null
+  const people = members.data?.rows.filter(row => [row.display_name, row.email, row.country_region, row.branch,
+    stages[row.stage], outreachLabels[row.mail_status]].some(value => value?.toLowerCase().includes(filter.trim().toLowerCase()))) ?? []
   const editorChanged = Boolean(editor && (editor.anchor.revision !== record.record_revision || editor.anchor.epoch !== record.data_epoch
     || (members.data && (editor.profile?.id !== profile?.id || editor.profile?.revision !== profile?.revision || editor.profile?.epoch !== profile?.epoch))))
   const complete = Boolean(company_name && country_region)
   const active = record.archived_at === null
   const writable = Boolean(active && (profile || complete))
-  const existingMember = member && companyKey(member.input.company_name) === companyKey(company_name)
-    && companyKey(member.input.country_region) === companyKey(country_region)
   if (creating) return <ContactEditor initialCompany={creating.identity} companyProfile={creating.profile}
     cancel={() => setCreating(undefined)} saved={() => { setCreating(undefined); setOffset(0); setNotice('已新增公司联系人。') }} />
 
@@ -100,96 +103,104 @@ export function CompanyContacts({ id, back, open, history, openOrders, embedded 
     {!complete && !profile && <p className="relation-notice">可以创建公司档案，或按公司名称与别名查找已有档案。</p>}
     {notice && <p className="relation-notice" role="status">{notice}</p>}
     {candidate && <section className="panel company-confirm" aria-label="核对联系人关联">
-      <div><h2>核对联系人关联</h2>
+      <div className="association-main"><h2>核对联系人关联</h2>
         {target.isPending && <p className="muted">正在读取联系人…</p>}
         {target.isError && <Problem error={target.error} />}
-        {member && <p><strong>{member.input.display_name}</strong> · {[member.input.company_name, member.input.country_region].filter(Boolean).join(' / ') || '公司与地区均待补充'}
-          {!profile && existingMember && ' · 已归属当前公司'}</p>}
-        {profile && member && <Field label="联系人分支"><input maxLength={150} value={branch} onChange={event => setBranch(event.target.value)} /></Field>}
+        {member && <AssociationReview key={member.id} member={member} anchor={record} profile={profile}
+          busy={!writable || target.isError || members.isError || members.isFetching || associate.isPending || membership.isPending}
+          confirm={branch => profile ? membership.mutate({ contact: revision(member), profile: companyTarget(profile), branch })
+            : associate.mutate({ company: record, member })} />}
         {associate.isError && <Problem error={associate.error} />}
         {membership.isError && <Problem error={membership.error} />}
       </div><div className="row-actions">
-        <button type="button" className="button" disabled={associate.isPending} onClick={() => { setCandidate(''); associate.reset() }}>关闭</button>
-        {member && <ConfirmButton key={JSON.stringify([revision(record), revision(member), profile && companyTarget(profile)])} primary disabled={!writable || (profile ? member.id === id : existingMember) || Boolean(member.archived_at) || associate.isPending || membership.isPending}
-          label={profile ? `将「${member.input.display_name}」关联到公司档案「${profile.name}」？` : `补齐「${member.input.display_name}」的公司和地区，并关联到「${company_name}」？`}
-          onConfirm={() => profile ? membership.mutate({ contact: revision(member), profile: companyTarget(profile), branch })
-            : associate.mutate({ company: record, member })}><Link2 aria-hidden="true" />确认关联</ConfirmButton>}
+        <button type="button" className="button" disabled={associate.isPending || membership.isPending} onClick={() => { setCandidate(''); associate.reset() }}>关闭</button>
       </div>
     </section>}
     <div className="ops-split crm-insight-grid">
-      <section className="panel ops-table crm-insight-table">
-        <div className="section-heading"><h2><UsersRound aria-hidden="true" />公司联系人</h2>
-          {members.data && <span className="muted">{members.data.total} 位联系人</span>}</div>
-        {members.isError && <Problem error={members.error} />}
-        {members.isPending && <Empty>正在读取联系人…</Empty>}
-        {members.data && !members.data.rows.length && <Empty>当前暂无在用联系人。</Empty>}
-        {members.data && members.data.rows.length > 0 && <div className="table-wrap"><table aria-label="公司联系人列表">
-          <thead><tr><th scope="col">联系人</th>{profile && <th scope="col">地区 / 分支</th>}<th scope="col">邮箱</th><th scope="col">客户阶段</th><th scope="col">邮件开发状态</th><th scope="col">最近联系</th><th scope="col">操作</th></tr></thead>
-          <tbody>{members.data.rows.map(row => <tr key={row.id} data-selected={row.id === id}>
-            <td><div className="company-contact-cell"><span className="company-initial" aria-hidden="true">{Array.from(row.display_name)[0]?.toUpperCase()}</span><div>
-              <button className="text-button" onClick={() => open(row.id)}>{row.display_name}</button></div></div></td>
-            {profile && <td>{row.country_region || '—'}{row.branch && <small>{row.branch}</small>}</td>}
-            <td><span className="company-email" title={row.email ?? undefined}>{row.email || '待补充'}</span></td>
-            <td><span className="stage-tag" data-stage={row.stage}>{stages[row.stage]}</span></td>
-            <td><span className="customer-status" data-status={row.mail_status}>{outreachLabels[row.mail_status]}</span></td>
-            <td><span className="company-contact-date" title={dateLabel(row.last_contact_at)}>{shortDate(row.last_contact_at)}</span></td>
-            <td><button className="text-button" title={'查看 ' + row.display_name + ' 的邮件往来'} onClick={() => history(row.id)}>
-              <Mail aria-hidden="true" />邮件</button></td>
-          </tr>)}</tbody>
-        </table></div>}
-        {members.data && (offset > 0 || members.data.has_more) && <Pagination offset={offset} more={members.data.has_more} change={setOffset} />}
-      </section>
-        <section className="panel crm-insight-context">
-          <h2><Building2 aria-hidden="true" />{profile ? '独立公司档案' : '公司资料与开发提醒'}</h2>
-          <dl><div><dt>公司或店铺</dt><dd>{profile?.name ?? (company_name || '待补充')}</dd></div>
-            <div><dt>{profile ? '联系人地区' : '国家或地区'}</dt><dd>{country_region || '待补充'}</dd></div>
-            <div><dt>网站</dt><dd>{(profile ? profile.website : website_url) || '待补充'}</dd></div>
-            <div><dt>当前联系人类型</dt><dd>{customer_type ? stateLabel(catalog, 'customer_type', customer_type) : '待补充'}</dd></div>
-            {profile && <><div><dt>公司别名</dt><dd>{profile.aliases.join('、') || '—'}</dd></div>
-              <div><dt>当前分支</dt><dd>{members.data?.branch || '—'}</dd></div>
-              {profile.notes && <div><dt>公司备注</dt><dd className="long-text">{profile.notes}</dd></div>}</>}
-            {members.data && <div><dt>在用联系人</dt><dd>{members.data.total} 位</dd></div>}</dl>
-          {!profile && <p className="muted">资料来自当前联系人「{record.input.display_name}」。</p>}
-          {active && members.data && !editor && <div className="row-actions company-profile-actions">
-            <button className="button" onClick={() => {
-              profileSave.reset(); setDirectoryPick(null); setBranchEditor(null); setEditor({ anchor: revision(record), profile })
-            }}><Pencil aria-hidden="true" />{profile ? '编辑公司档案' : '创建公司档案'}</button>
-            {!profile && <CompanyDirectory select={item => { membership.reset(); setCandidate(''); setBranch(''); setDirectoryPick(item) }} />}
-            {profile && <button className="button" onClick={() => {
-              membership.reset(); setCandidate(''); setBranch(members.data?.branch ?? ''); setBranchEditor({ contact: revision(record), profile: companyTarget(profile) })
-            }}><Link2 aria-hidden="true" />编辑当前分支</button>}
-          </div>}
-          {editor && <CompanyProfileEditor current={editor.profile} fallback={{ name: company_name, website: website_url, notes: '', aliases: [] }}
-            groupCount={members.data?.total ?? 0} busy={profileSave.isPending} changed={editorChanged} cancel={() => setEditor(null)}
-            save={(input, include_group) => profileSave.mutate({ anchor: editor.anchor, profile: editor.profile ? companyTarget(editor.profile) : null, input, include_group })} />}
-          {profileSave.isError && <Problem error={profileSave.error} />}
-          {directoryPick && <div className="quality-guidance"><h3>关联到 {directoryPick.name}</h3>
-            <Field label="当前联系人分支"><input value={branch} maxLength={150} onChange={event => setBranch(event.target.value)} /></Field>
-            <div className="row-actions company-profile-actions">
-              <button className="button" onClick={() => { setDirectoryPick(null); membership.reset() }}>取消</button>
-              <ConfirmButton key={JSON.stringify(revision(record))} primary label={`将当前联系人关联到「${directoryPick.name}」？`} disabled={membership.isPending}
-                onConfirm={() => membership.mutate({ contact: revision(record), profile: companyTarget(directoryPick), branch })}>确认选择档案</ConfirmButton>
-            </div>
-          </div>}
-          {branchEditor && <div className="quality-guidance">
-            <Field label="当前联系人分支"><input value={branch} maxLength={150} onChange={event => setBranch(event.target.value)} /></Field>
-            <div className="row-actions company-profile-actions">
-              <button className="button" onClick={() => { setBranchEditor(null); membership.reset() }}>取消</button>
-              <button className="button primary" disabled={membership.isPending}
-                onClick={() => membership.mutate({ ...branchEditor, branch })}><Save aria-hidden="true" />保存分支</button>
-              <ConfirmButton label="解除当前联系人与公司档案的关联？" disabled={membership.isPending}
-                onConfirm={() => membership.mutate({ contact: branchEditor.contact, profile: null, branch: '' })}>解除关联</ConfirmButton>
-            </div>
-          </div>}
-          {!candidate && membership.isError && <Problem error={membership.error} />}
-          <div className="quality-guidance crm-attention">
-            <h3><ShieldCheck aria-hidden="true" />邮件开发提醒</h3>
-            {members.data && <p><strong>{members.data.contacted}</strong> 位联系人已有开发发信记录。</p>}
-            <p>写信前可先查看同公司的邮件往来，再决定是否联系另一位联系人。</p>
-          </div>
+      <div className="company-members">
+        <section className="panel ops-table crm-insight-table" onKeyDown={moveCompanyFocus}>
+          <div className="section-heading"><h2><UsersRound aria-hidden="true" />公司联系人</h2>
+            {members.data && <span className="muted">{members.data.total} 位联系人</span>}</div>
+          {members.isError && <Problem error={members.error} />}
+          {members.isPending && <Empty>正在读取联系人…</Empty>}
+          {members.data && !members.data.rows.length && <Empty>当前暂无在用联系人。</Empty>}
+          {members.data && members.data.rows.length > 0 && <>
+            <CompanyFind label="本页查找联系人" hint="姓名、邮箱、地区、分支或状态" filter={filter} setFilter={setFilter} total={members.data.rows.length} count={people.length} />
+            {!people.length && <Empty>本页没有匹配的联系人。</Empty>}
+          </>}
+          {people.length > 0 && <div className="table-wrap"><table aria-label="公司联系人列表">
+            <thead><tr><th scope="col">联系人 / 邮箱</th>{profile && <th scope="col">地区 / 分支</th>}<th scope="col">客户阶段</th><th scope="col">邮件开发状态</th><th scope="col">最近联系</th><th scope="col">操作</th></tr></thead>
+            <tbody>{people.map(row => <tr key={row.id} data-selected={row.id === id}>
+              <td><div className="company-contact-cell"><span className="company-initial" aria-hidden="true">{Array.from(row.display_name)[0]?.toUpperCase()}</span><div>
+                <button className="text-button" data-company-person={row.id} onClick={() => open(row.id, people)}>{row.display_name}</button>
+                <small className="company-email" title={row.email ?? undefined}>{row.email || '邮箱待补充'}</small></div></div></td>
+              {profile && <td>{row.country_region || '—'}{row.branch && <small>{row.branch}</small>}</td>}
+              <td><span className="stage-tag" data-stage={row.stage}>{stages[row.stage]}</span></td>
+              <td><span className="customer-status" data-status={row.mail_status}>{outreachLabels[row.mail_status]}</span></td>
+              <td><span className="company-contact-date" title={dateLabel(row.last_contact_at)}>{shortDate(row.last_contact_at)}</span></td>
+              <td><div className="company-person-actions" role="group" aria-label={row.display_name + ' 的业务'}>
+                <button className="text-button" data-person-id={row.id} data-person-section="activity"
+                  onClick={() => open(row.id, people, 'activity')}>跟进</button>
+                <button className="text-button" data-person-id={row.id} data-person-section="orders"
+                  onClick={() => open(row.id, people, 'orders')}>单据</button>
+                <button className="text-button" title={'查看 ' + row.display_name + ' 的邮件往来'} onClick={() => history(row.id)}>邮件</button>
+              </div></td>
+            </tr>)}</tbody>
+          </table></div>}
+          {members.data && (offset > 0 || members.data.has_more) && <Pagination offset={offset} more={members.data.has_more} change={setOffset} />}
         </section>
+        {!embedded && <CompanyOrders anchor={id} open={openOrders} />}
+      </div>
+      <section className="panel crm-insight-context">
+        <h2><Building2 aria-hidden="true" />{profile ? '独立公司档案' : '公司资料与开发提醒'}</h2>
+        <dl><div><dt>公司或店铺</dt><dd>{profile?.name ?? (company_name || '待补充')}</dd></div>
+          <div><dt>{profile ? '联系人地区' : '国家或地区'}</dt><dd>{country_region || '待补充'}</dd></div>
+          <div><dt>网站</dt><dd>{(profile ? profile.website : website_url) || '待补充'}</dd></div>
+          <div><dt>联系人类型</dt><dd>{customer_type ? stateLabel(catalog, 'customer_type', customer_type) : '待补充'}</dd></div>
+          {profile && <><div><dt>公司别名</dt><dd>{profile.aliases.join('、') || '—'}</dd></div>
+            <div><dt>当前分支</dt><dd>{members.data?.branch || '—'}</dd></div>
+            {profile.notes && <div><dt>公司备注</dt><dd className="long-text">{profile.notes}</dd></div>}</>}
+          {members.data && <div><dt>在用联系人</dt><dd>{members.data.total} 位</dd></div>}</dl>
+        {!profile && <p className="muted">资料来自当前联系人「{record.input.display_name}」。</p>}
+        {active && members.data && !editor && <div className="row-actions company-profile-actions">
+          <button className="button" onClick={() => {
+            profileSave.reset(); setDirectoryPick(null); setBranchEditor(null); setEditor({ anchor: revision(record), profile })
+          }}><Pencil aria-hidden="true" />{profile ? '编辑公司档案' : '创建公司档案'}</button>
+          {!profile && <CompanyDirectory select={item => { membership.reset(); setCandidate(''); setBranch(''); setDirectoryPick(item) }} />}
+          {profile && <button className="button" onClick={() => {
+            membership.reset(); setCandidate(''); setBranch(members.data?.branch ?? ''); setBranchEditor({ contact: revision(record), profile: companyTarget(profile) })
+          }}><Link2 aria-hidden="true" />编辑当前分支</button>}
+        </div>}
+        {editor && <CompanyProfileEditor current={editor.profile} fallback={{ name: company_name, website: website_url, notes: '', aliases: [] }}
+          groupCount={members.data?.total ?? 0} busy={profileSave.isPending} changed={editorChanged} cancel={() => setEditor(null)}
+          save={(input, include_group) => profileSave.mutate({ anchor: editor.anchor, profile: editor.profile ? companyTarget(editor.profile) : null, input, include_group })} />}
+        {profileSave.isError && <Problem error={profileSave.error} />}
+        {directoryPick && <div className="quality-guidance"><h3>关联到 {directoryPick.name}</h3>
+          <Field label="当前联系人分支"><input value={branch} maxLength={150} onChange={event => setBranch(event.target.value)} /></Field>
+          <div className="row-actions company-profile-actions">
+            <button className="button" onClick={() => { setDirectoryPick(null); membership.reset() }}>取消</button>
+            <ConfirmButton key={JSON.stringify(revision(record))} primary label={`将当前联系人关联到「${directoryPick.name}」？`} disabled={membership.isPending}
+              onConfirm={() => membership.mutate({ contact: revision(record), profile: companyTarget(directoryPick), branch })}>确认选择档案</ConfirmButton>
+          </div>
+        </div>}
+        {branchEditor && profile && <div className="quality-guidance">
+          <Field label="当前联系人分支"><input value={branch} maxLength={150} onChange={event => setBranch(event.target.value)} /></Field>
+          <div className="row-actions company-profile-actions">
+            <button className="button" onClick={() => { setBranchEditor(null); membership.reset() }}>取消</button>
+            <button className="button primary" disabled={membership.isPending}
+              onClick={() => membership.mutate({ ...branchEditor, branch })}><Save aria-hidden="true" />保存分支</button>
+            <ConfirmButton label={`解除「${record.input.display_name}」与「${profile.name}」的档案关联？联系人资料会保留。`} disabled={membership.isPending}
+              onConfirm={() => membership.mutate({ contact: branchEditor.contact, profile: null, branch: '' })}>解除关联</ConfirmButton>
+          </div>
+        </div>}
+        {!candidate && membership.isError && <Problem error={membership.error} />}
+        <div className="quality-guidance crm-attention">
+          <h3><ShieldCheck aria-hidden="true" />邮件开发提醒</h3>
+          {members.data && <p><strong>{members.data.contacted}</strong> 位联系人已有开发发信记录。</p>}
+          <p>写信前可先查看同公司的邮件往来，再决定是否联系另一位联系人。</p>
+        </div>
+      </section>
     </div>
-    {!embedded && <CompanyOrders anchor={id} open={openOrders} />}
   </section>
 }
 

@@ -41,6 +41,13 @@ export async function orderCall<K extends OrderResult['kind']>(command: OrderCom
   return response.data as Extract<OrderResult, { kind: K }>
 }
 
+export function orderListOptions(contact: string, includeArchived: boolean) {
+  return {
+    queryKey: ['orders', contact, includeArchived],
+    queryFn: () => orderCall({ action: 'list', contact_id: contact, include_archived: includeArchived }, 'list'),
+  }
+}
+
 export const orderStates: Record<OrderKind, Record<string, string>> = {
   sample: { unknown: '待核对进度', not_sent: '未寄样', planned: '待安排寄样', in_progress: '样品推进中', in_transit: '样品在途', evaluating: '样品评估中', passed: '样品通过', complete: '样品已完成', failed: '样品未通过' },
   bulk: { inquiry: '初步询盘', discussing: '采购洽谈中', confirmed: '订单已确认', production: '生产中', quality: '质检中', shipping: '发货中', completed: '已完成', cancelled: '已取消' },

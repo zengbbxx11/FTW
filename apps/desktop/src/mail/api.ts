@@ -15,18 +15,25 @@ export const states = {
   draft: '草稿', pending_approval: '待人工审批', approved: '已批准',
   queued: '等待发送', sending: '发送中', smtp_accepted: 'SMTP 已接受', failed: '发送失败', delivery_unknown: '发送结果未知',
 } as const
-export type DraftFolder = 'drafts' | 'submissions' | 'accepted' | 'queue' | 'failed' | 'unknown' | 'bounced'
+export type DraftFolder = 'drafts' | 'returned' | 'trash' | 'submissions' | 'accepted' | 'queue' | 'failed' | 'unknown' | 'bounced'
 
 export type DraftRow = {
   id: string; contact_id: string; account_id: string; recipient: string; subject: string
   state: keyof typeof states; revision: number; source: string; updated_at: number; approval_expired: boolean
   purpose: string; job_id: string | null; task_id: string | null; agent_name: string | null
   business_purpose: Purpose | null; business_purpose_revision: number; business_purpose_source: string | null
+  data_epoch: string; trashed_at: number | null; manual_review_required: boolean
+}
+export type DraftEvent = {
+  operation: 'create' | 'edit' | 'attach_assets' | 'request_approval' | 'reject' | 'approve' | 'trash' | 'restore' | 'enqueue'
+  source: string; created_at: number
 }
 export type Draft = DraftRow & {
+  rejected_revision?: number | null; recent_events?: DraftEvent[]
   account_active: boolean; sender: string; body: string; attachments: { asset_id: string | null; filename: string; size: number; sha256: string }[]
   approval_attempt: { id: string; revision: number; state: 'waiting' | 'approved' | 'cancelled' | 'failed' | 'interrupted'; outcome: string | null } | null
   expires_at: number | null; outcome: string | null; thread_id: string | null; has_reply: boolean; reply_to_inbox_id?: string
+  rejection_reason: string | null; rejected_at: number | null
 }
 
 export type CustomerMailFile = {
@@ -90,12 +97,15 @@ export type MailCommand =
   | { action: 'set_default_sender'; id: string }
   | { action: 'set_account_preferences'; id: string; daily_limit: number; signature: string }
   | { action: 'replace_password'; id: string; password: string }
-  | { action: 'test_account' | 'get_draft' | 'request_approval' | 'open_approval' | 'send_approved'; id: string }
+  | { action: 'test_account' | 'get_draft' | 'open_approval' | 'send_approved'; id: string }
+  | { action: 'request_approval'; id: string; expected: { revision: number; data_epoch: string } }
+  | { action: 'reject_draft'; id: string; expected_revision: number; expected_epoch: string; reason: string }
+  | { action: 'set_draft_trashed'; id: string; expected_revision: number; expected_epoch: string; trashed: boolean }
   | { action: 'reply_purpose_suggestion'; inbox_message_id: string }
   | { action: 'set_business_purpose'; job_id: string; expected_revision: number; purpose: Purpose | null }
   | { action: 'list_drafts'; contact_id: string | null; offset: number; folder?: DraftFolder; keyword?: string }
   | { action: 'queue_summary'; contact_id: string | null }
-  | { action: 'file_workspace'; contact_id: string | null; keyword: string; direction: string; offset: number; document_id?: string }
+  | { action: 'file_workspace'; exact_filename?: boolean; contact_id: string | null; keyword: string; direction: string; offset: number; document_id?: string }
   | { action: 'preview_customer_image'; id: string; offset: number }
   | { action: 'save_draft'; id: string | null; input: DraftInput }
   | { action: 'create_reply_draft'; input: { inbox_message_id: string; subject: string | null; body: string; business_purpose?: Purpose | '' }; asset_ids: string[] }
@@ -189,6 +199,9 @@ const mailErrorLabels: Record<string, string> = {
   mail_account_changed: '发件账户已变更，原发送任务已停止，请重新核对邮件。',
   mail_account_removed: '发件账户已删除，原发送任务已停止。',
   mail_read_only: '当前邮件状态不允许修改。',
+  mail_draft_action_unavailable: '邮件状态已变化，请刷新后重试。',
+  invalid_rejection_reason: '驳回说明不能超过 2,000 字节。',
+  mail_human_review_required: '这封邮件曾被退回，需要重新提交并由人工批准。',
   approval_window_failed: 'Windows 审批窗口未能正常完成，可重新发起审批。',
   approval_interrupted: '审批过程被中断，可重新发起审批。',
   approval_required: '需在 FTW 工作台人工批准这封草稿。',

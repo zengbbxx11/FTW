@@ -3,13 +3,15 @@ import { useQuery } from '@tanstack/react-query'
 import { dateLabel, methodKinds, outreachLabels, request, stages, type Contact } from './api'
 import { Empty, Problem } from './components'
 import { CustomerEditorDialog } from './ContactEditor'
+import { CustomerLevel } from './CustomerLevel'
+import { useStateCatalog } from './contactState'
 import { CustomerIcon } from './CustomerIcon'
 import { useOrders } from './Orders'
 import { ActivityEditor } from './Timeline'
 import { IconButton } from '../ui/WorkbenchUI'
 import './contact-quick.css'
 
-export type ContactEntry = 'edit' | 'mail' | 'followup' | 'activity' | 'orders'
+export type ContactEntry = 'edit' | 'mail' | 'followup' | 'activity' | 'orders' | 'interests'
 
 export function ContactQuick({ id, openHome, compose, previous, next, close, busyChange }: {
   id: string; openHome: (id: string, entry?: ContactEntry) => void; compose: (contact: Contact) => void
@@ -17,6 +19,7 @@ export function ContactQuick({ id, openHome, compose, previous, next, close, bus
 }) {
   const [editor, setEditor] = useState<'followup' | 'contact' | null>(null)
   const [copy, setCopy] = useState('')
+  const catalog = useStateCatalog()
   const contact = useQuery({ queryKey: ['contact', id], queryFn: () => request({ action: 'get_contact', id }, 'contact') })
   const overview = useQuery({ queryKey: ['development-overview', id], queryFn: () => request({ action: 'development_overview', id }, 'development_overview') })
   const orders = useOrders(id)
@@ -41,7 +44,8 @@ export function ContactQuick({ id, openHome, compose, previous, next, close, bus
     <div className="contact-quick-body" role="region" aria-label="客户快捷资料" tabIndex={0}>
       <div className="contact-quick-identity"><span className="customer-avatar" aria-hidden="true">{Array.from(input.display_name)[0]?.toUpperCase()}</span>
         <div><h2>{input.display_name}</h2><p>{[input.company_name, input.country_region].filter(Boolean).join(' · ') || '尚未填写公司和地区'}</p>
-          <span className="stage-tag" data-stage={input.stage}>{stages[input.stage]}</span>{archived && <span className="muted">已归档</span>}</div></div>
+          <div className="contact-quick-states"><span className="stage-tag" data-stage={input.stage}>{stages[input.stage]}</span>
+          <CustomerLevel value={input.customer_level} catalog={catalog} />{archived && <span className="muted">已归档</span>}</div></div></div>
       <div className="contact-quick-actions">
         <button type="button" className="button" onClick={() => openHome(id)}><CustomerIcon name="arrow" />打开客户主页</button>
         {!archived && primary && <button type="button" className="button" onClick={() => compose(record)}><CustomerIcon name="send" />写邮件</button>}
@@ -58,6 +62,12 @@ export function ContactQuick({ id, openHome, compose, previous, next, close, bus
           <div><dt>邮件开发</dt><dd><span className="customer-status" data-status={record.mail_outreach.status}>{record.mail_outreach.status === 'not_started' ? '暂无主动开发记录' : outreachLabels[record.mail_outreach.status]}</span></dd></div>
         </dl>{copy && <small role="status">{copy}</small>}
       </section>
+      {input.main_need && <section className="panel contact-quick-card">
+        <div className="section-heading"><h3>采购需求</h3>
+          <button type="button" className="text-button" onClick={() => openHome(id, 'interests')}>查看需求</button>
+        </div>
+        <p className="quick-need">{input.main_need}</p>
+      </section>}
       <section className="panel contact-quick-card"><div className="section-heading"><h3><CustomerIcon name="activity" />最近跟进</h3><button type="button" className="text-button" onClick={() => openHome(id, 'activity')}>查看全部</button></div>
         {overview.isPending && <p className="muted" role="status">正在读取跟进…</p>}
         {overview.isError && <p className="alert warning" role="status">跟进概况暂不可用。</p>}

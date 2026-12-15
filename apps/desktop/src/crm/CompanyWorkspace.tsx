@@ -1,19 +1,23 @@
+import type { VisitOrder, VisitPerson } from './CompanyPager'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Building2, FileText, Globe, Link2, MessageSquare, Package, Pencil, Plus, Star, UsersRound } from 'lucide-react'
 import { send, type CompanyDirectoryRow } from '../data/api'
-import { request, dateLabel } from './api'
-import { ConfirmButton, Empty, Pagination, Problem } from './components'
+import { activityTypes, dateLabel, request, stages, type VisitFiles } from './api'
+import { AssociationReview } from './AssociationReview'
+import { Empty, Problem } from './components'
 import { CompanyAvatar, CompanyCounts, CompanyTags, type CompanySection } from './CompanyDirectory'
+import { CompanyRelated } from './CompanyRelated'
 import { CompanyContacts } from './CompanyContacts'
 import { CompanyRecordEditor } from './CompanyRecordEditor'
 import { ContactEditor } from './Contacts'
 import { CompanyOrders } from './Orders'
 import { FollowupCustomerPicker } from './Timeline'
 
-export function CompanyWorkspace({ row, initialSection = 'overview', back, openContact, openOrders, history, files }: {
-  row: CompanyDirectoryRow; initialSection?: CompanySection; back: () => void; openContact: (id: string) => void;
-  openOrders: (id: string) => void; history: (id: string) => void; files: (id: string) => void
+export function CompanyWorkspace({ row, initialSection = 'overview', back, openContact, openActivity, openOrders, history, files }: {
+  row: CompanyDirectoryRow; initialSection?: CompanySection; back: () => void; openContact: VisitPerson;
+  openActivity: (contact: string, activity: string) => void
+  openOrders: VisitOrder; history: (id: string) => void; files: VisitFiles
 }) {
   const [section, setSection] = useState<CompanySection>(initialSection === 'edit' ? 'overview' : initialSection)
   const [anchor, setAnchor] = useState(row.anchor_id)
@@ -32,10 +36,10 @@ export function CompanyWorkspace({ row, initialSection = 'overview', back, openC
   const current = summary.data?.row ?? row
   const activeAnchor = summary.data ? summary.data.row?.anchor_id ?? '' : anchor
   const membership = useMutation({
-    mutationFn: () => {
+    mutationFn: (branch: string) => {
       const member = contact.data!.record
       return request({ action: 'set_company_membership', contact: { id: member.id, revision: member.record_revision, epoch: member.data_epoch },
-        profile: { id: profile!.id, revision: profile!.revision, epoch: profile!.epoch }, branch: '' }, 'saved')
+        profile: { id: profile!.id, revision: profile!.revision, epoch: profile!.epoch }, branch }, 'saved')
     },
     onSuccess: async () => {
       if (!activeAnchor) setAnchor(candidate)
@@ -68,45 +72,80 @@ export function CompanyWorkspace({ row, initialSection = 'overview', back, openC
         {profile && <button className="button primary" onClick={() => setCreating(true)}><Plus />新增联系人</button>}</div></header>
     {!row.profile_id && <p className="relation-notice">这是一组同公司、同地区联系人。可在“联系人”中创建独立公司档案；不会自动合并其他客户。</p>}
     <nav className="company-record-tabs" aria-label="公司档案分区">{sections.map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={section === id || (id === 'orders' && (section === 'sample' || section === 'bulk')) ? 'page' : undefined} onClick={() => setSection(id)}><Icon />{label}</button>)}</nav>
-    {section === 'overview' && <><section className="panel company-overview-summary"><h2>关联业务</h2><CompanyCounts row={current} open={setSection} /></section>
+    {section === 'overview' && <><section className="panel company-overview-summary" aria-label="关联业务">
+      <CompanyCounts row={current} open={setSection} />
+      <div><span>最近联系</span><strong>{dateLabel(current.last_contact_at)}</strong></div>
+    </section>
       <div className="company-record-overview">
-      <section className="panel"><h2>企业资料</h2><dl className="company-profile-grid">
+      <div className="panel company-connections">
+        {activeAnchor ? <CompanyNetwork anchor={activeAnchor} openContact={openContact} openActivity={openActivity}
+          history={history} open={setSection} /> : <div className="company-empty-contacts">
+          <h2>联系人与沟通</h2><p className="muted">关联联系人后，可在这里查看各自的沟通记录。</p>
+          <button className="button" onClick={() => setSection('contacts')}>管理联系人</button>
+        </div>}
+      </div>
+      <div className="panel company-facts">
+      <section><h2>企业资料</h2><dl className="company-profile-grid">
         <div><dt>公司名称</dt><dd>{name}</dd></div><div><dt>品牌</dt><dd>{details?.brand || '—'}</dd></div>
         <div><dt>国家或地区</dt><dd>{region || '—'}</dd></div><div><dt>企业类型</dt><dd>{details?.company_type || '—'}</dd></div>
         <div><dt>官网</dt><dd>{website || '—'}</dd></div><div><dt>别名</dt><dd>{profile?.aliases.join('、') || '—'}</dd></div>
         <div><dt>主营产品</dt><dd>{details?.main_products || '—'}</dd></div><div><dt>销售渠道</dt><dd>{details?.sales_channels || '—'}</dd></div>
         <div><dt>主要市场</dt><dd>{details?.markets || '—'}</dd></div><div><dt>潜在合作方向</dt><dd>{details?.cooperation || '—'}</dd></div>
       </dl>{Boolean(details?.tags.length) && <CompanyTags tags={details!.tags} />}</section>
-      <div><section className="panel"><h2>公司简介</h2><p className="company-long-text">{details?.description || '暂无公司简介。'}</p></section>
-        <section className="panel"><h2>调查与备注</h2><p className="company-long-text">{profile?.notes || '暂无备注。'}</p>{details?.research_url && <p className="company-site"><Globe />{details.research_url}</p>}</section></div>
+      <section><h2>公司简介</h2><p className="company-long-text">{details?.description || '暂无公司简介。'}</p></section>
+        <section><h2>调查与备注</h2><p className="company-long-text">{profile?.notes || '暂无备注。'}</p>{details?.research_url && <p className="company-site"><Globe />{details.research_url}</p>}</section></div>
     </div></>}
     {section === 'contacts' && (activeAnchor ? <CompanyContacts id={activeAnchor} embedded back={back} open={openContact} history={history} openOrders={openOrders} />
       : <section className="panel company-empty-contacts"><h2>联系人</h2><p>暂时没有联系人，可以先保存公司资料，找到联系人后再关联。</p>
         {profile && <div className="row-actions"><button type="button" className="button primary" onClick={() => setCreating(true)}><Plus />新增联系人</button>
-          <FollowupCustomerPicker primary={false} icon={Link2} label="关联已有联系人" title="选择联系人" select={setCandidate} /></div>}
+          <FollowupCustomerPicker primary={false} icon={Link2} label="关联已有联系人" title="选择联系人" disabled={membership.isPending} select={id => { membership.reset(); setCandidate(id) }} /></div>}
         {candidate && <div className="company-link-confirm">{contact.isPending && <p>正在读取联系人…</p>}{contact.isError && <Problem error={contact.error} />}
-          {contact.data && <><p>将 <strong>{contact.data.record.input.display_name}</strong> 关联到这家公司？</p><div className="row-actions"><button className="button" onClick={() => setCandidate('')}>取消</button>
-            <ConfirmButton primary label="确认关联该联系人？" disabled={membership.isPending} onConfirm={() => membership.mutate()}>确认关联</ConfirmButton></div></>}
+          {contact.data && profile && <AssociationReview key={candidate} member={contact.data.record} profile={profile}
+            busy={membership.isPending || record.isError || contact.isError} confirm={branch => membership.mutate(branch)} />}
+          <button className="button" disabled={membership.isPending} onClick={() => setCandidate('')}>取消</button>
           {membership.isError && <Problem error={membership.error} />}</div>}</section>)}
     {(section === 'orders' || section === 'sample' || section === 'bulk') && (activeAnchor ? <CompanyOrders key={section} anchor={activeAnchor} open={openOrders}
       kind={section === 'orders' ? undefined : section} /> : <Empty>关联联系人后，这里会显示其样品单和订单。</Empty>)}
     {(section === 'activities' || section === 'documents') && (activeAnchor
-      ? <CompanyRelated key={section + activeAnchor} anchor={activeAnchor} category={section} openContact={openContact} files={files} />
+      ? <CompanyRelated openActivity={openActivity} key={section + activeAnchor} anchor={activeAnchor} category={section} openContact={openContact} files={files} />
       : <Empty>关联联系人后，这里会显示相关{section === 'activities' ? '沟通记录' : '文件'}。</Empty>)}
   </section>
 }
 
-function CompanyRelated({ anchor, category, openContact, files }: { anchor: string; category: 'activities' | 'documents'; openContact: (id: string) => void; files: (id: string) => void }) {
-  const [offset, setOffset] = useState(0)
-  const query = useQuery({ queryKey: ['contacts', 'company-records', anchor, category, offset],
-    queryFn: () => request({ action: 'company_records', anchor_id: anchor, category, offset }, 'company_records') })
-  return <section className="panel company-related"><h2>{category === 'activities' ? '沟通记录' : '相关文件'}</h2>
-    <p className="muted">按已关联联系人汇总，原始记录仍属于各自的联系人。</p>
-    {query.isError && <Problem error={query.error} />}{query.isPending && <Empty>正在读取…</Empty>}
-    {query.data && !query.data.rows.length && <Empty>暂无相关记录。</Empty>}
-    {query.data && <><ul>{query.data.rows.map(item => <li key={item.id}><span className="company-related-icon">{category === 'activities' ? <MessageSquare /> : <FileText />}</span>
-      <div><strong>{item.title}</strong><small>{item.contact_name} · {dateLabel(item.occurred_at)}</small></div>
-      <button className="text-button" onClick={() => category === 'documents' ? files(item.contact_id) : openContact(item.contact_id)}>{category === 'documents' ? '查看文件' : '查看联系人'}</button></li>)}</ul>
-      <Pagination offset={offset} more={query.data.has_more} change={setOffset} /></>}
-  </section>
+function CompanyNetwork({ anchor, openContact, openActivity, history, open }: {
+  anchor: string; openContact: VisitPerson; openActivity: (contact: string, activity: string) => void
+  history: (id: string) => void; open: (section: CompanySection) => void
+}) {
+  const members = useQuery({ queryKey: ['contacts', 'company-contacts', anchor, 0],
+    queryFn: () => request({ action: 'company_contacts', id: anchor, offset: 0 }, 'company_contacts') })
+  const events = useQuery({ queryKey: ['contacts', 'company-records', anchor, 'activities', 0],
+    queryFn: () => request({ action: 'company_records', anchor_id: anchor, category: 'activities', offset: 0 }, 'company_records') })
+  return <>
+    <section>
+      <div className="section-heading"><h2><UsersRound />联系人</h2>
+        <button type="button" className="text-button" onClick={() => open('contacts')}>管理全部联系人 →</button></div>
+      {members.isError && <Problem error={members.error} />}
+      {members.isPending && <p role="status">正在读取联系人…</p>}
+      {members.data && !members.data.rows.length && <p className="muted">暂无联系人。</p>}
+      {members.data?.rows.slice(0, 4).map(person => <div className="network-member" key={person.id}>
+        <span className="network-initial" aria-hidden="true">{Array.from(person.display_name)[0]?.toUpperCase()}</span>
+        <div><button className="text-button" data-company-person={person.id} onClick={() => openContact(person.id, members.data?.rows.slice(0, 4))}>{person.display_name}</button>
+          <small>{[person.branch, person.email].filter(Boolean).join(' · ') || '暂无邮箱'}</small></div>
+        <span className="stage-tag" data-stage={person.stage}>{stages[person.stage]}</span>
+        <button className="text-button" onClick={() => history(person.id)} aria-label={'查看 ' + person.display_name + ' 的邮件往来'}>邮件往来</button>
+      </div>)}
+    </section>
+    <section>
+      <div className="section-heading"><h2><MessageSquare />最近沟通</h2>
+        <button type="button" className="text-button" onClick={() => open('activities')}>全部沟通记录 →</button></div>
+      {events.isError && <Problem error={events.error} />}
+      {events.isPending && <p role="status">正在读取沟通…</p>}
+      {events.data && !events.data.rows.length && <p className="muted">暂无关联沟通记录。</p>}
+      {events.data?.rows.slice(0, 5).map(item => <div key={item.id} className="network-activity">
+        <time>{dateLabel(item.occurred_at)}</time>
+        <div><button className="text-button" onClick={() => openActivity(item.contact_id, item.id)}>{item.title || '查看跟进'}</button>
+          <small>{item.contact_name} · {activityTypes[item.category as keyof typeof activityTypes] ?? item.category}</small></div>
+      </div>)}
+    </section>
+  </>
 }

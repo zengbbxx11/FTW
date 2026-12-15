@@ -1,3 +1,4 @@
+import { previewKeys } from '../ui/previewKeys'
 import { Select } from '../ui/Select'
 import { useDeferredValue, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -37,27 +38,42 @@ function useAudit(filter: AuditFilter, offset: number) {
   return useQuery({ queryKey: ['audit', 'workspace', filter, offset], queryFn: () => send({ action: 'audit_workspace', offset, ...filter }, 'audit_workspace') })
 }
 
-export function RecentAudit({ open }: { open: () => void }) {
+export function RecentAudit({ open }: { open: (id?: string) => void }) {
   const query = useAudit(initial, 0)
   return <section className="panel ops-table data-recent-audit" aria-label="近期操作审计">
-    <div className="section-heading"><h2>操作审计记录</h2><button type="button" className="button" onClick={open}><Funnel aria-hidden="true" />筛选审计</button></div>
+    <div className="section-heading"><h2>操作审计记录</h2><button type="button" className="button" onClick={() => open()}><Funnel aria-hidden="true" />筛选审计</button></div>
     {query.isError && <DataError error={query.error} />}
     {query.isPending && <Empty>正在读取操作记录…</Empty>}
-    {query.data && <AuditTable rows={query.data.rows.slice(0, 5)} />}
+    {query.data && <AuditTable rows={query.data.rows.slice(0, 5)} pick={open} />}
   </section>
 }
 
-export function AuditWorkspace({ open }: { open: (target: AuditTarget) => void }) {
+export function AuditWorkspace({ open, initialId }: { initialId?: string; open: (target: AuditTarget) => void }) {
   const [filter, setFilter] = useState(initial)
   const [offset, setOffset] = useState(0)
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState(initialId ?? '')
+  const [origin, setOrigin] = useState<{ filter: AuditFilter; offset: number; selected: string } | null>(null)
   const deferred = useDeferredValue(filter.keyword.trim())
   const query = useAudit({ ...filter, keyword: deferred }, offset)
   const current = query.data?.rows.find(row => row.id === selected) ?? query.data?.rows[0]
   function change(patch: Partial<AuditFilter>) {
     setFilter(old => ({ ...old, ...patch })); setOffset(0); setSelected('')
   }
+  function trace(keyword: string, entity = '') {
+    setOrigin(previous => previous ?? { filter, offset, selected: current?.id ?? '' })
+    change({ ...initial, keyword, entity })
+  }
+
   return <>
+    {origin && <div className="audit-return" role="status">
+      <span>正在追查关联操作 · 编号按关键词匹配</span>
+      <button type="button" className="button" onClick={() => {
+        setFilter(origin.filter)
+        setOffset(origin.offset)
+        setSelected(origin.selected)
+        setOrigin(null)
+      }}>返回原筛选</button>
+    </div>}
     <div className="panel ops-controls data-audit-filters">
       <label className="followup-search"><Search aria-hidden="true" /><input type="search" maxLength={160} aria-label="搜索审计记录"
         placeholder="记录名称、编号、来源或操作代码" value={filter.keyword} onChange={event => change({ keyword: event.target.value })} /></label>
@@ -85,6 +101,12 @@ export function AuditWorkspace({ open }: { open: (target: AuditTarget) => void }
           {current.label && <div><dt>关联记录</dt><dd>{current.label}</dd></div>}
           <div><dt>对象编号</dt><dd><code>{current.entity_id}</code></dd></div>
           <div><dt>操作代码</dt><dd><code>{current.operation}</code></dd></div></dl>
+        <div className="row-actions audit-trace">
+          {current.task_id && current.task_id.length <= 160 &&
+            <button type="button" className="button" onClick={() => trace(current.task_id!)}><Search />按任务编号检索</button>}
+          {current.entity_id && current.entity_id.length <= 160 &&
+            <button type="button" className="button" onClick={() => trace(current.entity_id, current.entity)}><Search />按对象编号检索</button>}
+        </div>
         {current.target && <button type="button" className="button primary" onClick={() => open(current.target!)}><ArrowRight aria-hidden="true" />打开关联记录</button>}
       </section>}
     </div>
@@ -97,10 +119,10 @@ function SourceTag({ source }: { source: string }) {
 
 function AuditTable({ rows, current, pick }: { rows: AuditEntry[]; current?: string; pick?: (id: string) => void }) {
   if (!rows.length) return <Empty>没有符合条件的审计记录。</Empty>
-  return <div className="table-wrap"><table aria-label="操作审计记录"><thead><tr><th>时间</th><th>来源</th><th>操作</th><th>关联记录</th></tr></thead>
+  return <div className="table-wrap"><table onKeyDown={current ? previewKeys : undefined} aria-label="操作审计记录"><thead><tr><th>时间</th><th>来源</th><th>操作</th><th>关联记录</th></tr></thead>
     <tbody>{rows.map(row => <tr key={row.id} data-selected={row.id === current}>
       <td>{dateLabel(row.occurred_at)}</td><td><SourceTag source={row.source} /></td>
-      <td>{pick ? <button type="button" className="text-button" aria-pressed={row.id === current} onClick={() => pick(row.id)}>{operation(row)}</button> : <strong>{operation(row)}</strong>}</td>
+      <td>{pick ? <button type="button" className="text-button" data-preview="" aria-pressed={current ? row.id === current : undefined} onClick={() => pick(row.id)}>{operation(row)}</button> : <strong>{operation(row)}</strong>}</td>
       <td>{row.label || (row.entity === 'backup' ? row.entity_id : entities[row.entity] ?? row.entity)}</td>
     </tr>)}</tbody>
   </table></div>

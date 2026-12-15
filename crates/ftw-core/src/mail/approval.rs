@@ -514,12 +514,122 @@ mod tests {
 
     async fn submit_review(service: &MailService, draft: &str) -> (i64, String) {
         service
-            .request_approval(draft, super::super::agent_actor())
+            .request_approval(draft, None, super::super::agent_actor())
             .await
             .unwrap();
         let mut connection = service.pool.acquire().await.unwrap();
         let (snapshot, revision, _) = snapshot(&mut connection, draft).await.unwrap();
         (revision, snapshot.digest().unwrap())
+    }
+
+    #[tokio::test]
+    async fn rejected_draft_requires_new_human_approval_even_after_agent_edit_and_recycle() {
+        use ftw_ipc::{agent::Collaboration, mail::{DraftFolder, DraftInput, Secret}};
+
+        let (directory, service, contact) = setup().await;
+        let service = service.with_send_ledger(directory.path()).await;
+        let draft = new_draft(&service, contact.clone()).await;
+        let (old_revision, old_digest) = submit_review(&service, &draft).await;
+        let epoch: String = sqlx::query_scalar("SELECT epoch FROM app_change_epoch WHERE singleton=1")
+            .fetch_one(&service.pool).await.unwrap();
+        assert!(matches!(service.reject_draft(&draft, old_revision, &epoch, "revise", super::super::agent_actor()).await,
+            Err(Failure::Code("mail_read_only"))));
+        assert!(matches!(service.reject_draft(&draft, old_revision, "old-epoch", "revise", crate::crm::Actor::DESKTOP).await,
+            Err(Failure::Code("mail_revision_conflict"))));
+        service.reject_draft(&draft, old_revision, &epoch, "revise", crate::crm::Actor::DESKTOP).await.unwrap();
+        // A repeated delivery is harmless, and the old approval snapshot cannot be approved.
+        service.reject_draft(&draft, old_revision, &epoch, "revise", crate::crm::Actor::DESKTOP).await.unwrap();
+        assert!(matches!(service.record_approval(&draft, old_revision, &old_digest, None).await,
+            Err(Failure::Code("approval_snapshot_changed"))));
+        let Reply::Draft { record } = service.get(&draft).await.unwrap() else { panic!("draft") };
+        assert_eq!(record.rejection_reason.as_deref(), Some("revise"));
+        assert!(record.row.manual_review_required);
+        assert_eq!(record.rejected_revision, Some(old_revision));
+        assert_eq!(record.recent_events[0].operation, "reject");
+        assert_eq!(record.recent_events[0].source, "manual");
+        let returned_revision = record.row.revision;
+        for (revision, data_epoch) in [(old_revision, epoch.clone()), (returned_revision, "stale".into())] {
+            let seen = ftw_ipc::mail::DraftVersion { revision, data_epoch };
+            assert!(matches!(service.request_approval(&draft, Some(seen), crate::crm::Actor::DESKTOP).await,
+                Err(Failure::Code("mail_revision_conflict"))));
+        }
+        let Reply::Drafts { rows, .. } = service.drafts(None, 0, Some(DraftFolder::Returned), None).await.unwrap() else { panic!("returned") };
+        assert_eq!(rows.len(), 1);
+
+        let Reply::AgentMailSettings { mut policy, .. } = service.policy_settings().await.unwrap() else { panic!("policy") };
+        policy.mode = "automatic".into();
+        policy.accounts = vec!["acct".into()];
+        policy.purposes = vec!["first_outreach".into()];
+        service.change_policy(policy, Some(vec![ftw_ipc::agent::LOCAL_AGENT_ID.into()])).await.unwrap();
+        let send = |revision, request: &str| AgentCommand::SendAuthorized {
+            token: Secret(String::new()), id: draft.clone(), revision, purpose: "first_outreach".into(),
+            task_id: "fixture".into(), request_id: request.into(),
+        };
+        assert!(matches!(service.local_agent_session(send(returned_revision, "rejected-send")).await,
+            Response::Error { code, .. } if code == "mail_human_review_required"));
+        let edit = Collaboration::EditDraft { id: draft.clone(), expected_revision: returned_revision, input: DraftInput {
+            contact_id: contact, account_id: "acct".into(), recipient: "receiver@example.test".into(),
+            subject: "Revised".into(), body: "Revised body".into(), business_purpose: None,
+            attachments: vec![], replace_attachments: false,
+        }};
+        assert!(matches!(service.local_collaborate(edit).await, Response::Mail { .. }));
+        let edited_revision = returned_revision + 1;
+        assert!(matches!(service.local_agent_session(send(edited_revision, "edited-send")).await,
+            Response::Error { code, .. } if code == "mail_human_review_required"));
+        let trash = || Collaboration::SetDraftTrashed { request_id: "fixture-trash".into(), id: draft.clone(),
+            expected_revision: edited_revision, expected_epoch: epoch.clone(), trashed: true };
+        assert!(matches!(service.local_collaborate(trash()).await, Response::Mail { .. }));
+        let Reply::Drafts { rows, .. } = service.drafts(None, 0, Some(DraftFolder::Drafts), None).await.unwrap() else { panic!("drafts") };
+        assert!(rows.is_empty());
+        let Reply::Drafts { rows, .. } = service.drafts(None, 0, Some(DraftFolder::Trash), None).await.unwrap() else { panic!("trash") };
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(service.local_agent_session(send(edited_revision + 1, "trashed-send")).await,
+            Response::Error { code, .. } if code == "mail_not_found"));
+        assert!(matches!(service.local_collaborate(Collaboration::SetDraftTrashed { request_id: "fixture-restore".into(), id: draft.clone(),
+            expected_revision: edited_revision + 1, expected_epoch: epoch.clone(), trashed: false }).await, Response::Mail { .. }));
+        assert!(matches!(service.local_collaborate(trash()).await, Response::Mail { .. }));
+        let Reply::Draft { record } = service.get(&draft).await.unwrap() else { panic!("restored") };
+        assert!(record.row.trashed_at.is_none() && record.row.manual_review_required);
+        assert_eq!(record.rejected_revision, Some(old_revision));
+        let actions: Vec<_> = record.recent_events.iter().map(|e| e.operation.as_str()).collect();
+        assert_eq!(actions, ["restore", "trash", "edit", "reject", "request_approval", "create"]);
+        assert_eq!(record.recent_events[2].source, "agent");
+        assert!(matches!(service.local_agent_session(send(record.row.revision, "restored-send")).await,
+            Response::Error { code, .. } if code == "mail_human_review_required"));
+
+        let seen = ftw_ipc::mail::DraftVersion { revision: record.row.revision, data_epoch: epoch };
+        service.request_approval(&draft, Some(seen), crate::crm::Actor::DESKTOP).await.unwrap();
+        let (revision, digest) = submit_review(&service, &draft).await;
+        service.record_approval(&draft, revision, &digest, None).await.unwrap();
+        service.enqueue(&draft, crate::crm::Actor::DESKTOP).await.unwrap();
+        let (port, fake) = fake_server(false).await;
+        service.send_next_with(|_| Ok(test_transport(port))).await.unwrap();
+        let wire = tokio::time::timeout(Duration::from_secs(4), fake).await.unwrap().unwrap();
+        assert!(wire.contains("Revised body") && !wire.contains("Fixture body"));
+        let decisions: i64 = sqlx::query_scalar("SELECT count(*) FROM email_draft_decisions WHERE draft_id=?")
+            .bind(&draft).fetch_one(&service.pool).await.unwrap();
+        assert_eq!(decisions, 3);
+    }
+
+    #[tokio::test]
+    async fn draft_cannot_be_rejected_or_trashed_during_an_open_human_review() {
+        let (_directory, service, contact) = setup().await;
+        let draft = new_draft(&service, contact).await;
+        let (revision, _) = submit_review(&service, &draft).await;
+        let epoch: String = sqlx::query_scalar("SELECT epoch FROM app_change_epoch WHERE singleton=1")
+            .fetch_one(&service.pool).await.unwrap();
+        sqlx::query("INSERT INTO email_approval_attempts(id,draft_id,revision,state) VALUES ('fixture',?,?,'waiting')")
+            .bind(&draft).bind(revision).execute(&service.pool).await.unwrap();
+        let prompt = service.prompt.clone().lock_owned().await;
+        assert!(matches!(service.reject_draft(&draft, revision, &epoch, "", crate::crm::Actor::DESKTOP).await,
+            Err(Failure::Code("approval_already_open"))));
+        assert!(matches!(service.set_draft_trashed(&draft, revision, &epoch, true, crate::crm::Actor::DESKTOP).await,
+            Err(Failure::Code("approval_already_open"))));
+        drop(prompt);
+        service.set_draft_trashed(&draft, revision, &epoch, true, crate::crm::Actor::DESKTOP).await.unwrap();
+        let state: String = sqlx::query_scalar("SELECT state FROM email_approval_attempts WHERE id='fixture'")
+            .fetch_one(&service.pool).await.unwrap();
+        assert_eq!(state, "interrupted");
     }
 
     #[tokio::test]
@@ -844,7 +954,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let desktop = service.desktop(Command::GetDraft { id: first }, 0).await;
+        let desktop = service.desktop(Command::GetDraft { id: first.clone() }, 0).await;
         assert!(
             matches!(desktop, Response::Mail { data } if matches!(data.as_ref(), Reply::Draft { record }
             if record.row.state == "smtp_accepted" && record.thread_id.is_some()))
@@ -885,7 +995,7 @@ mod tests {
             panic!("desktop draft")
         };
         service
-            .request_approval(&manual, crate::crm::Actor::DESKTOP)
+            .request_approval(&manual, None, crate::crm::Actor::DESKTOP)
             .await
             .unwrap();
         let (snapshot, revision, _) = {
@@ -910,7 +1020,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let agent_view = service
-            .agent_session(&token, AgentCommand::GetDraft { id: manual })
+            .agent_session(&token, AgentCommand::GetDraft { id: manual.clone() })
             .await;
         assert!(
             matches!(agent_view, Response::Mail { data } if matches!(data.as_ref(), Reply::Draft { record }
@@ -932,7 +1042,8 @@ mod tests {
         )
         .await;
         assert!(
-            matches!(timeline, Response::Crm { data } if matches!(data.as_ref(), crm::Result::Activities { rows, .. } if rows.len() == 2))
+            matches!(timeline, Response::Crm { data } if matches!(data.as_ref(), crm::Result::Activities { rows, .. } if rows.len() == 2
+                && [&first, &manual].iter().all(|id| rows.iter().any(|row| row.mail_target_id.as_ref() == Some(*id)))))
         );
         service.pool.close().await;
     }
@@ -1106,7 +1217,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             service
-                .request_approval(&id, crate::crm::Actor::DESKTOP)
+                .request_approval(&id, None, crate::crm::Actor::DESKTOP)
                 .await,
             Err(Failure::Code("mail_unresolved_template"))
         ));

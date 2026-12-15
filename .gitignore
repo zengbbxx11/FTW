@@ -19,3 +19,7 @@ dist/
 *.pfx
 
 /exports/
+
+# Historical redesign screenshots remain local; publish the current 2.0 gallery.
+/docs/neo-phase1/screens/*.png
+/docs/ui-review/v1.2.[2-6][0-9]/*.png

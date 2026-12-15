@@ -166,6 +166,9 @@ impl MailService {
 async fn verify(db: &mut SqliteConnection, job: &Job) -> Result<(Snapshot, AccountRow)> {
     let (draft, revision, state) = snapshot(db, &job.draft_id).await?;
     if let (Some(revision), Some(agent)) = (job.policy_revision, &job.agent_id) {
+        let human_review: bool = sqlx::query_scalar("SELECT manual_review_required FROM email_drafts WHERE id=?")
+            .bind(&job.draft_id).fetch_one(&mut *db).await?;
+        if human_review { return Err(Failure::Code("mail_human_review_required")); }
         let config = policy::current(db).await?;
         authorized::check_scope(db, &config, revision, agent, &draft, &job.purpose).await?;
         authorized::check_outreach(

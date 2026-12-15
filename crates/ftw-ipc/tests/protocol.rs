@@ -52,3 +52,34 @@ fn status_color_commands_keep_the_existing_wire_format() {
     .unwrap();
     assert!(matches!(reset, Command::UpdateStatusColor { key, color: None } if key == "level.A"));
 }
+
+#[test]
+fn rejected_mail_guidance_and_old_draft_queries_are_compatible() {
+    use ftw_ipc::{mail::{AgentCommand, DraftFolder}, receipt};
+    use serde_json::json;
+    let guidance = receipt::guidance("mail_human_review_required");
+    assert!(guidance.requires_human && !guidance.retryable);
+    let old: AgentCommand = serde_json::from_value(json!({"action":"list_drafts","contact_id":null,"offset":0})).unwrap();
+    assert!(matches!(old, AgentCommand::ListDrafts { folder: None, .. }));
+    let returned: DraftFolder = serde_json::from_value(json!("returned")).unwrap();
+    let trash: DraftFolder = serde_json::from_value(json!("trash")).unwrap();
+    assert!(matches!(returned, DraftFolder::Returned));
+    assert!(matches!(trash, DraftFolder::Trash));
+}
+
+#[test]
+fn company_records_keep_legacy_shape_and_original_attachment_position() {
+    use ftw_ipc::crm::CompanyRelatedRecord;
+    use serde_json::json;
+
+    let mut row = json!({
+        "id": "draft:region:outbound:2", "contact_id": "customer", "contact_name": "A",
+        "title": "packing.pdf", "category": "outbound", "occurred_at": 42
+    });
+    let old: CompanyRelatedRecord = serde_json::from_value(row.clone()).unwrap();
+    assert!(old.file_source.is_none());
+    assert_eq!(serde_json::to_value(old).unwrap(), row);
+    row["file_source"] = json!({ "id": "draft:region", "index": 2 });
+    let current: CompanyRelatedRecord = serde_json::from_value(row.clone()).unwrap();
+    assert_eq!(serde_json::to_value(current).unwrap(), row);
+}

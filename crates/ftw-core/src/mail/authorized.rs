@@ -78,6 +78,9 @@ impl MailService {
         let agent = policy::resolve(&mut tx, submission.identity).await?;
         let config = policy::current(&mut tx).await?;
         let (draft, revision, state) = snapshot(&mut tx, &submission.id).await?;
+        let human_review: bool = sqlx::query_scalar("SELECT manual_review_required FROM email_drafts WHERE id=?")
+            .bind(&submission.id).fetch_one(&mut *tx).await?;
+        if human_review { return Err(Failure::Code("mail_human_review_required")); }
         if revision != submission.revision {
             return Err(Failure::Code("approval_snapshot_changed"));
         }

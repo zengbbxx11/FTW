@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>FTW NEO ｜ 同屏比较</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4fa;color:#19243b;font:14px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif}main{max-width:2000px;margin:auto;padding:30px 3vw}
+header,nav,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header{margin-bottom:24px}h1,h2,p{margin:0}h1{font-size:27px}h2{font-size:19px}small,em{color:#3455df;font:600 13px Consolas;letter-spacing:.08em}p{color:#53617b;margin:8px 0 18px}button,a{font:inherit;border:0;background:none;cursor:pointer;color:inherit;display:inline-block;text-decoration:none;padding:7px 13px;border-radius:6px}nav{justify-content:flex-start;border-bottom:1px solid #ccd5e5;padding:0 0 15px;gap:4px}button:hover,a:hover{color:#304fe2;background:#e0e7fd}button[aria-pressed=true],a{background:#233fbc;color:white}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1.6vw;margin:26px 0 20px}section{min-width:0}.shot{padding:0;overflow:hidden;width:100%;border-radius:8px;box-shadow:0 5px 15px #17203412;cursor:zoom-in}img{width:100%;display:block}section .row{margin-top:12px}footer{border-top:1px solid #ccd5e5;padding-top:18px}dialog{padding:0;border:0;max-width:95vw;max-height:97vh;border-radius:9px;background:white;color:inherit}dialog::backdrop{background:#101626bf}dialog img{width:auto;max-height:84vh;max-width:95vw}dialog .row{padding:6px 16px}button:focus-visible,a:focus-visible{outline:3px solid #6680ff;outline-offset:3px}
+@media(max-width:1050px){.grid{grid-template-columns:1fr}section{max-width:800px;margin:auto}}
+</style>
+<main><header><div><small>FTW NEO &nbsp; / &nbsp; 01</small><h1>同一项工作，三种处理方式</h1></div><span>全离线设计研究　·　模拟数据　·　1440 × 900</span></header>
+<nav aria-label="比较页"></nav><div class="grid"></div>
+<footer><span>点击截图放大，用 ← → 对照相同页面。进入原型后，可在右上角切换方案。</span><div><a href="screens/baseline-crm.png">现版客户清单</a> <a href="screens/baseline-mail.png">现版草稿审批</a></div></footer>
+</main><dialog aria-label="截图放大"><div class="row"><strong></strong><div><button id="prev">← 上一套</button><button id="next">下一套 →</button><button id="close">关闭 Esc</button></div></div><img alt="方案截图"></dialog>
+<script>
+const sections={home:'工作台',clients:'客户列表',profile:'客户档案',mail:'邮件中心',review:'来信核对',form:'驳回弹窗',agent:'Agent 协作'},names=['A 航线','B 刻度','C 折页'],why=['保留业务列表，右侧检查当前对象。适合在多个客户间切换。','用横向刻度安排跨区沟通。底部查看资料，邮件侧面核对交付条件。','左侧索引定位客户，右页阅读业务摘要。适合梳理长邮件和样品意见。']
+let view='home',i=0
+const el=q=>document.querySelector(q),dlg=el('dialog'),src=j=>'screens/'+'ABC'[j]+'-'+view+'.png'
+function zoom(j){i=(j+3)%3;el('dialog img').src=src(i);el('dialog strong').innerText=names[i]+'  /  '+sections[view];if(!dlg.open)dlg.showModal()}
+function show(){el('.grid').innerHTML=names.map((n,j)=>'<section><button class="shot" onclick="zoom('+j+')"><img src="'+src(j)+'" alt="'+n+' · '+sections[view]+'，点击放大"></button><div class="row"><h2>'+n+'</h2><a href="index.html#'+'ABC'[j]+'">体验 '+n[0]+' ↗</a></div><p>'+why[j]+'</p></section>').join('');document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.value===view))}
+Object.entries(sections).forEach(([v,l])=>{const b=document.createElement('button');b.value=v;b.innerText=l;b.onclick=()=>{view=v;show()};el('nav').appendChild(b)})
+el('#close').onclick=()=>dlg.close();el('#prev').onclick=()=>zoom(i-1);el('#next').onclick=()=>zoom(i+1)
+document.onkeydown=e=>{if(dlg.open&&['ArrowLeft','ArrowRight'].includes(e.key))zoom(i+(e.key==='ArrowLeft'?-1:1))}
+show()
+</script></html>

@@ -1,0 +1,56 @@
+.contact-review {
+  margin: auto; width: min(55rem, 95vw); max-width: none; max-height: 90dvh; padding: 0;
+  color: var(--ftw-ink); background: var(--ftw-surface); border: 1px solid var(--ftw-border);
+  border-radius: var(--ftw-radius); box-shadow: var(--ftw-elevated-shadow); overscroll-behavior: contain;
+}
+.contact-review[open] { display: flex; flex-direction: column; }
+.contact-review::backdrop { background: #0c172f66; }
+.contact-review > :not(.contact-review-list) { flex: none; }
+.contact-review header, .contact-review footer, .contact-review-tools, .contact-review nav {
+  display: flex; align-items: center; gap: .5rem; padding: .75rem 1rem;
+}
+.contact-review header { padding-bottom: .3rem; }
+.contact-review header h2 { font-size: 1rem; flex: none; font-weight: 650; }
+.contact-review header span { color: var(--ftw-muted); font-size: .84rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.contact-review header button { margin-inline-start: auto; }
+.contact-review-tools { gap: .25rem; padding-block: .55rem; }
+.contact-review-tools input { flex: 1; min-width: 0; margin-right: .5rem; }
+.contact-review nav { flex-wrap: wrap; gap: .15rem; padding: .1rem .8rem .6rem; }
+.contact-review :is(.contact-review-tools, nav) button {
+  padding: .37rem .55rem; border-radius: .35rem; color: var(--ftw-muted); font-size: .8rem; font-variant-numeric: tabular-nums;
+}
+.contact-review :is(.contact-review-tools, nav) button:hover { background: var(--ftw-subtle); }
+.contact-review :is(.contact-review-tools, nav) button[aria-pressed="true"] { color: var(--ftw-accent); background: var(--ftw-accent-soft); font-weight: 650; }
+.contact-review-labels, .contact-review-list button {
+  display: grid; grid-template-columns: minmax(7rem,.85fr) repeat(2, minmax(0,1.4fr)) 1rem; align-items: start;
+  gap: .8rem; padding: .72rem 1rem; width: 100%; text-align: left; overflow-wrap: anywhere; line-height: 1.5;
+}
+.contact-review-labels { padding-block: .48rem; color: var(--ftw-muted); font-size: .76rem; background: var(--ftw-subtle); border-block: 1px solid var(--ftw-border); }
+.contact-review-list { overflow: auto; min-height: 5rem; max-height: 50dvh; overscroll-behavior: contain; }
+.contact-review-list button { font-size: .85rem; }
+.contact-review-list button + button { border-top: 1px solid var(--ftw-border); }
+.contact-review-list button:hover, .contact-review-list button:focus-visible { background: var(--ftw-subtle); }
+.contact-review-list button:focus-visible { outline-offset: -3px; }
+.contact-review-list strong { font-weight: 600; }
+.contact-review-list small { display: block; font-size: .71rem; color: var(--ftw-accent); }
+.contact-review-list small[data-change="新增"] { color: var(--ftw-sage); }
+.contact-review-list small[data-change="移除"] { color: var(--ftw-error); }
+.contact-review-list span { white-space: pre-wrap; }
+.contact-review-list span:first-of-type, .contact-review-list svg { color: var(--ftw-muted); }
+.contact-review-list [data-modified="true"] span:last-of-type { color: var(--ftw-accent); font-weight: 550; }
+.contact-review-list p, .contact-review > p { margin: .5rem 1rem; color: var(--ftw-muted); font-size: .83rem; }
+.contact-review footer { justify-content: space-between; border-top: 1px solid var(--ftw-border); font-size: .76rem; color: var(--ftw-muted); }
+.contact-review footer button { flex: none; }
+@media (max-width: 620px) {
+  .contact-review { width: 97vw; max-height: 96dvh; }
+  .contact-review nav { padding: 0 .5rem .4rem; }
+  .contact-review :is(.contact-review-tools, nav) button { padding: .3rem .35rem; }
+  .contact-review header, .contact-review footer, .contact-review-tools { padding: .52rem .7rem; }
+  .contact-review-tools { flex-wrap: wrap; }
+  .contact-review-tools input { flex-basis: 9rem; }
+  .contact-review-labels, .contact-review-list button { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .36rem .75rem; padding: .5rem .75rem; }
+  .contact-review-labels span:first-child { display: none; }
+  .contact-review-list strong { grid-column: 1 / -1; }
+  .contact-review-list small { display: inline; margin-left: .45rem; }
+  .contact-review-list svg { display: none; }
+}

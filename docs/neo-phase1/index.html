@@ -1,0 +1,888 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;; script-src &#39;unsafe-inline&#39;; form-action &#39;none&#39;; base-uri &#39;none&#39;"><title>FTW NEO · 交互设计研究</title><style>*{box-sizing:border-box}
+:root{font:14px/1.55 "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums;--ease:cubic-bezier(.2,.72,.24,1);--mono:Consolas,monospace}
+body{margin:0;background:var(--base);color:var(--ink);--r:12px;--b:7px;--g:20px;--f:"Segoe UI Variable Display","Segoe UI","Microsoft YaHei UI",sans-serif;--rail:375px;--edge:1px solid var(--line);--wash:color-mix(in srgb,var(--accent) 9%,var(--paper));--hover:color-mix(in srgb,var(--accent) 5%,var(--paper))}
+.light{color-scheme:light;--base:#f0f3fa;--paper:#fff;--ink:#19243b;--muted:#5c6981;--line:#e0e6f0;--accent:#304fe2;--contrast:#fff;--green:#087960;--gold:#96540e;--purple:#7041c9;--blue:#285ad0;--red:#b33234;--mist:#e1eaff;--ocean:#91aef2;--shadow:0 3px 8px #21347504,0 1px 2px #23304a05}
+.dark{color-scheme:dark;--base:#0e1421;--paper:#171f30;--ink:#edf1ff;--muted:#a4b0c8;--line:#2d394e;--accent:#91aaff;--contrast:#10162a;--green:#52d6b7;--gold:#ffc17c;--purple:#be9fff;--blue:#95baff;--red:#ff9682;--mist:#1e304d;--ocean:#415e91;--shadow:none}
+.B{--r:2px;--b:3px;--g:16px;--shadow:none;--f:"Bahnschrift","Segoe UI","Microsoft YaHei UI",sans-serif}
+.B.dark{--base:#141718;--paper:#1b1f21;--line:#343b3d;--muted:#a4adae;--ink:#eef1f0;--accent:#ffbf57;--contrast:#1c1914;--green:#69d4ba;--gold:#ffc260;--purple:#b5abff;--blue:#89c6ef}
+.B.light{--base:#edeeea;--paper:#fcfdfa;--ink:#252820;--accent:#964208;--muted:#626658;--line:#daddd3}
+.C{--r:5px;--b:4px;--g:22px;--shadow:none;--f:Georgia,"Times New Roman","SimSun",serif}
+.C.light{--base:#f1f1e9;--paper:#fffffa;--ink:#17342f;--accent:#146354;--muted:#5a6b63;--line:#d9e0d7;--gold:#ad431b;--blue:#28645c;--purple:#7d4a93}
+.C.dark{--base:#10211f;--paper:#182c28;--ink:#edf4e8;--accent:#8bdebe;--line:#324b46;--gold:#ff906a;--muted:#adc3b9}
+button,input,select,textarea{font:inherit;color:inherit;outline-offset:3px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;line-height:1.35;min-height:34px;border:var(--edge);border-radius:var(--b);background:var(--paper);padding:6px 12px;font-size:13px;white-space:nowrap;cursor:pointer;font-weight:500;transition:background .13s,color .13s,box-shadow .13s,transform .13s var(--ease)}
+button:hover,.tr:not(.th):hover{background:var(--hover);color:var(--accent)}
+button:active{transform:translateY(1px)}
+:focus-visible{outline:2px solid var(--accent);z-index:3}
+button.primary{background:var(--accent);border-color:transparent;color:var(--contrast);font-weight:600}
+button.primary:hover{filter:brightness(1.1)}
+button.solo,.link,.person,.mark,.local,nav button,.result,.task,.stats button,.tabs button,.folders button,.docrow,.mailitem,.logs button{border:0;background:none}
+.solo{width:32px;height:32px;min-height:30px;padding:0;color:var(--muted);flex:none}
+.link{color:var(--accent);padding:4px}
+.link:hover,.solo:hover,.solo.on,.tabs button.on,.folders button.on,.modes button.on,.result:hover,.result:focus{background:var(--wash);color:var(--accent)}
+.ico{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+h1,h2,h3,p,article,dl{margin:0;overflow-wrap:anywhere}
+h1{font:650 26px/1.22 var(--f);letter-spacing:-.025em}
+h2{font-size:16px;line-height:1.45;font-weight:650}
+h3{font-size:14px}b,strong{font-weight:600}
+p{line-height:1.8;margin:8px 0 16px}
+small,.muted,.legend,.over,time,.th,.head,dt{color:var(--muted);font-size:12px;font-weight:400}
+small{display:block;margin-top:4px;line-height:1.5}
+code,kbd,time,.over,.num{font-family:var(--mono)}
+.over{letter-spacing:.09em;font-size:12px;margin-bottom:10px;font-weight:600}
+time{white-space:nowrap}
+.grow{flex:1;min-width:0}
+.ell,.ell small,.ell b,.mailitem small,.mailitem strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row,.line,.title,.bar,.readtop,.identity,.foot,.find,.person,header,.tabs,.folders,.crumb,.modes,.sender{display:flex;align-items:center;gap:9px;min-width:0}
+.line,.title,.readtop,.bar{justify-content:space-between}
+.line{min-height:45px;margin-bottom:8px}
+.line h2{flex:1}
+.line .num,.num{font-size:12px;color:var(--accent);font-weight:bold;margin-right:1px}
+.title{margin:2px 0 20px;flex-wrap:wrap}
+.box,.hero,.paper,.world{border:var(--edge);border-radius:var(--r);background:var(--paper);box-shadow:var(--shadow);min-width:0}
+.pad,.homegrid .box{padding:14px 22px 20px}
+#root{display:flex;height:100dvh;overflow:hidden}
+aside{width:184px;background:var(--paper);border-right:var(--edge);display:flex;flex-direction:column;flex:none;padding:0 13px 17px;gap:15px;overflow:auto}
+.mark{height:70px;justify-content:flex-start;min-height:60px;gap:6px;padding:0 10px}
+.logo{width:32px;height:32px;color:var(--accent)}
+.mark strong{font:800 21px "Segoe UI",sans-serif;letter-spacing:-.055em}
+.mark em{font:700 11px var(--mono);letter-spacing:.05em;color:var(--accent);margin-top:6px}
+nav{display:flex;flex-direction:column;gap:5px}
+nav button{height:43px;justify-content:flex-start;gap:12px;font-size:14px;color:var(--muted);padding:0 13px}
+nav button .ico{height:19px;width:19px}
+nav button:hover,.local:hover{background:var(--hover)}
+nav button.on{background:var(--wash);color:var(--accent);font-weight:650}
+nav button.on:before{content:"";position:absolute;left:0;width:4px;height:20px;border-radius:0 3px 3px 0;background:currentColor;animation:grow .18s var(--ease)}
+nav button{position:relative}
+nav sup{margin-left:auto;font:600 12px var(--mono);color:var(--accent)}
+.local{border-top:var(--edge);padding:16px 5px 6px;text-align:left;justify-content:flex-start;gap:12px;border-radius:0}
+.local .ico{color:var(--purple);width:22px;height:22px}
+.sim{font-size:11px;font-weight:550;letter-spacing:.08em;color:var(--muted);display:flex;align-items:center;gap:8px;white-space:nowrap}
+.sim:before{content:"";display:block;width:7px;height:7px;border:1.5px solid var(--green);border-radius:50%}
+aside .sim{margin-left:6px}
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+header{padding:0 26px;height:62px;flex:none;border-bottom:var(--edge);background:var(--paper);gap:20px}
+.crumb{font-weight:600;white-space:nowrap}
+.crumb i{color:var(--muted);opacity:.5;margin:0 2px;font-weight:400}
+.crumb span{color:var(--muted);font-size:13px;font-weight:400}
+.tools{margin-left:auto;gap:6px}
+.search{color:var(--muted);min-width:220px;background:var(--base);justify-content:flex-start;border-color:transparent;padding:5px 9px}
+kbd{margin-left:auto;font-size:11px;border:var(--edge);background:var(--paper);padding:1px 5px;border-radius:4px}
+.modes{margin:0 10px;gap:1px;border:var(--edge);padding:2px;border-radius:var(--b)}
+.modes button{border:0;font-weight:600;font-size:12px;min-height:27px;border-radius:calc(var(--b) - 1px);padding:2px 10px;color:var(--muted)}
+.work{flex:1;overflow:auto;min-width:0;padding:22px 26px 26px;container:workspace / inline-size;scrollbar-gutter:stable}
+.work>*{max-width:1680px;margin-inline:auto}
+.work:focus{outline:none}
+.hero{isolation:isolate;position:relative;overflow:hidden;height:clamp(194px,24vh,272px);display:flex;align-items:center;background:linear-gradient(107deg,var(--paper) 26%,var(--mist));margin-bottom:var(--g)}
+.atlas{position:absolute;right:0;height:122%;bottom:-15%;color:var(--accent);z-index:-1}
+.intro{padding:20px 34px}
+.intro .over{color:var(--accent)}
+.intro h1{font-size:34px;letter-spacing:.025em}
+.stats{display:flex;gap:0;margin:25px 0 0 -22px}
+.stats button{padding:0 22px;flex-direction:column;align-items:flex-start;gap:4px;border-radius:0}
+.stats button+button{border-left:var(--edge)}
+.stats button span{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}
+.stats button .ico{width:14px}
+.stats strong,.summary strong{font:600 31px/1 var(--f);letter-spacing:-.035em}
+.stats button:hover span{color:inherit}
+.homegrid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(310px,1fr);gap:var(--g)}
+.stack{display:flex;flex-direction:column;gap:var(--g)}
+.stack section:nth-child(2){flex:1}
+.stack .actions button{flex:1}
+.summary{font-size:13px;margin:14px 0 20px;color:var(--muted)}
+.summary strong{margin-right:4px;color:var(--ink)}
+.bands{display:flex;gap:4px;margin:10px 0 3px;font-size:12px;color:var(--muted)}
+.bands>div{white-space:nowrap}
+.bands>div div{height:10px;border-radius:2px;transform:skewX(-16deg);background:var(--accent);margin-bottom:8px}
+.bands>div:nth-child(2) div{background:var(--purple)}
+.bands>div:nth-child(3) div{background:#1aba9b}
+.bands>div:nth-child(4) div{background:#f5b560}
+.tabs,.folders{gap:3px;flex-wrap:wrap}
+.tabs button,.folders button{min-height:31px;color:var(--muted);padding:4px 11px}
+.task{display:grid;grid-template-columns:42px 36px minmax(0,1fr) 90px 18px;gap:13px;text-align:left;width:100%;align-items:center;padding:11px 4px;min-height:clamp(64px,7.2vh,88px);border-top:var(--edge);border-radius:0}
+.task b{font-size:14px;white-space:normal;overflow-wrap:anywhere}
+.task .who{display:none}
+.task>.ico,.docrow>.ico:last-child{color:var(--muted);width:15px}
+.task:hover,.logs button:hover,.docrow:hover,.mailitem:hover,.person:hover{background:var(--hover);color:var(--accent)}
+.tile,.tag,.av,.grade,.tinted{color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,var(--paper));border-color:transparent;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.tile{width:34px;height:34px;border-radius:9px}
+.tile .ico{width:18px;height:18px}
+.tag{justify-self:start;white-space:nowrap;font-size:12px;line-height:1.5;padding:3px 8px;font-weight:550;border-radius:5px}
+.gold,.av3{--tone:var(--gold)}
+.purple,.av1,.tinted{--tone:var(--purple)}
+.green,.av2,.av5{--tone:var(--green)}
+.blue,.av0{--tone:var(--blue)}
+.av4{--tone:var(--red)}
+.logs button,.docrow,.result{display:flex;width:100%;padding:12px 6px;gap:14px;text-align:left;justify-content:flex-start}
+.logs button>.ico,.docrow>.ico{color:var(--purple)}
+.logs button+button,.docrow+.docrow{border-top:var(--edge);border-radius:0}
+.logs b{font-size:13px}
+.empty{font-size:14px;color:var(--muted);display:flex;justify-content:center;gap:10px;align-items:center;padding:40px 10px}
+.B header{height:58px;padding:0 20px;gap:24px}
+.B .mark{height:48px;padding:0}
+.B .logo{transform:skewX(-9deg)}
+.B nav{height:100%;flex-direction:row;gap:0}
+.B nav button{height:100%;padding:0 15px;gap:6px;border-radius:0;font-size:13px}
+.B nav button.on{background:none}
+.B nav button.on:before{inset:auto 10px 0;width:auto;height:3px}
+.B nav .ico{display:none}
+.B .search{min-width:auto;background:none}
+.B .work{padding:22px 32px}
+.B h1{letter-spacing:.02em}
+.B .over{color:var(--accent)}
+.world{display:flex;padding:22px 26px 16px;align-items:center;gap:34px;border-left:4px solid var(--accent)}
+.timebig{padding-right:32px;border-right:var(--edge)}
+.timebig strong{font:58px/1.1 var(--mono);letter-spacing:-.07em;display:block;margin-bottom:16px}
+.timebig .row{gap:6px}
+.timebig .row button{border:var(--edge);min-height:28px;height:28px;font-size:12px;color:var(--muted)}
+.zones{flex:1}
+.zones>div:not(.ticks){display:grid;gap:3px;grid-template-columns:62px 58px repeat(24,1fr);align-items:center;height:29px}
+.zones b,.zones time{font-size:13px}
+.zones button{height:16px;min-height:0;border:0;background:var(--line);border-radius:1px;padding:0}
+.zones button.biz{background:color-mix(in srgb,var(--green) 67%,var(--paper))}
+.zones button.now,.zones button:hover{background:var(--accent);height:21px}
+.ticks{display:grid;grid-template-columns:repeat(6,1fr);margin-left:126px;font:11px var(--mono);color:var(--muted);margin-top:4px}
+.ticks i{display:none}
+.legend{text-align:right;margin:7px 0 12px}
+.B .manifest .line{margin-bottom:10px}
+.B .task{grid-template-columns:76px 26px minmax(0,1fr) 15% 18% 24px;gap:10px;padding:7px 14px;min-height:46px}
+.B .task.head{background:var(--paper);min-height:32px}
+.B .task.head b{font-weight:400;font-size:12px}
+.B .task .who{display:block}
+.B .tasktext{display:flex;align-items:center;gap:20px;justify-content:space-between;padding-right:6%}
+.B .tasktext small{margin:0}
+.B .tile{border-radius:0;background:none;height:auto;width:auto}
+.B .tag{border-radius:1px;background:none;padding:0;gap:8px}
+.B .tag:before{content:"";width:7px;height:7px;background:currentColor}
+.B .stats{margin:14px 0;gap:22px;border-top:var(--edge);padding-top:14px}
+.B .stats button{flex-direction:row;align-items:center;padding:0 16px;gap:12px}
+.B .stats strong{font:22px var(--mono);color:var(--accent)}
+.C aside{width:83px;align-items:center;background:#133c34;color:#f4f7eb;padding:0 8px;border:0}
+.C aside .mark .logo{color:#b3ebca;width:40px;height:40px}
+.C aside .mark strong,.C aside .mark em,.C .local span{display:none}
+.C aside nav{width:100%;gap:12px}
+.C aside nav button{color:#d1dfd6;flex-direction:column;gap:4px;font-size:11px;height:58px;padding:7px 0}
+.C aside nav .ico{width:21px;height:21px}
+.C aside nav button.on,.C aside nav button:hover,.C .local:hover{background:#2d564d;color:white}
+.C aside nav button:before{background:#ff8d60}
+.C aside sup{position:absolute;right:5px;top:2px;color:#ffa986}
+.C .local{border:0}
+.C .local .ico,.C .sim{color:#cfe7d9}
+.C aside .sim{font-size:10px;margin:0}
+.C aside .sim:before{display:none}
+.C header{background:transparent;padding:0 30px}
+.C .work{padding:26px 30px}
+.C .crumb{font-family:var(--f);font-size:17px}
+.C .journal{display:grid;grid-template-columns:minmax(150px,.53fr) minmax(307px,1fr) minmax(390px,1.35fr);gap:clamp(20px,2.7vw,56px);min-height:100%}
+.index{padding-top:15px}
+.date{font:110px/.96 Georgia;letter-spacing:-.085em;color:var(--gold);margin:22px 0}
+.date sup{font:14px "Microsoft YaHei UI";letter-spacing:0;margin-left:18px}
+.C .stats{flex-direction:column;margin:38px 0}
+.C .stats button{border-left:none;border-top:var(--edge);padding:13px 0;flex-direction:row;align-items:center;justify-content:space-between}
+.C .stats strong{font:23px Georgia}
+.C .agenda{padding-top:2px}
+.C .agenda .line{border-bottom:1px solid var(--ink);height:48px}
+.C .task{grid-template-columns:55px 1fr;align-items:start;padding:17px 8px;gap:6px}
+.C .task time{padding-top:3px}
+.C .task .tile,.C .task>.ico,.C .task .tag{display:none}
+.C .task b{font-size:15px;font-weight:550;line-height:1.65}
+.C .task small{font-size:13px}
+.C .agenda .picked{background:var(--paper);box-shadow:inset 3px 0 var(--gold);color:var(--ink)}
+.paper{align-self:start;padding:12px 32px 32px;box-shadow:0 5px 0 -2px var(--base),0 6px 0 -2px var(--line),0 12px 30px #1a352c08}
+.paper>.line{border-bottom:var(--edge);margin-bottom:28px}
+.paper .num{color:var(--gold)}
+.sheet h1{font:clamp(30px,3vw,54px)/1.16 Georgia;letter-spacing:-.05em;margin-bottom:10px}
+.sheet .person{padding-left:0}
+.sheet h2{font-size:19px}
+.lamp{display:block;width:100%;height:clamp(185px,29vh,345px);margin:16px auto 24px;background:var(--base)}
+.quote{padding:32px;font:23px/1.8 var(--f);color:var(--accent);margin:24px 0;background:var(--base)}
+
+.bar{background:var(--paper);padding:9px 12px;border:var(--edge);border-radius:var(--r);margin-bottom:12px;flex-wrap:wrap}
+.find{padding:0 9px;border-radius:var(--b);background:var(--base);color:var(--muted);gap:4px}
+.find:focus-within{outline:2px solid var(--accent)}
+input,textarea,select{border:var(--edge);border-radius:var(--b);padding:9px 11px;background:var(--paper);width:100%;color:var(--ink);min-width:0}
+textarea{resize:vertical;line-height:1.65}
+.find input{background:transparent;border:0;padding:7px;width:180px;outline:none;font-size:13px}
+.clientpage,.mailpage{display:flex;flex-direction:column;height:100%;min-height:460px}
+.crm,.mailbody{display:flex;min-height:0;flex:1;position:relative}
+.tablebox{flex:1;min-width:0;overflow:hidden;container:table / inline-size}
+.tableScroll,.quick,.reader,.mailitems{overflow:auto;height:100%;scrollbar-width:thin}
+.table{display:table;width:100%}
+.tr{display:grid;grid-template-columns:minmax(205px,1fr) 80px 100px 50px 116px 86px 108px;gap:6px;align-items:center;min-height:57px;padding:5px 14px 5px 9px;border-bottom:var(--edge);font-size:13px;cursor:pointer;white-space:nowrap}
+.tr.th,.dense .tr.th{position:sticky;top:0;background:var(--paper);min-height:41px;cursor:default;font-size:12px;z-index:2}
+.tr.th span:first-child{padding-left:36px}
+.dense .tr{min-height:40px;padding-block:1px}
+.dense .tr .av,.dense small{display:none}
+.tr .row{gap:3px}
+.tr .row .solo{width:30px}
+.tr .solo .ico{width:15px}
+.tr .row:last-child{justify-content:flex-start}
+.picked,.tr.picked,.docrow.picked,.mailitem.picked{background:var(--wash);box-shadow:inset 3px 0 var(--accent)}
+.grade{width:23px;height:23px;font-size:12px;border-radius:4px}
+.starred .ico{fill:#ecaa2f;stroke:#b77504}
+.av{font:600 13px var(--mono);width:34px;height:34px;border-radius:10px}
+.person{justify-content:flex-start;text-align:left;padding:2px;gap:10px;min-width:0}
+.person b{font-size:14px}
+.person small{margin-top:0}
+.split{cursor:col-resize;width:14px;display:grid;place-items:center;touch-action:none;flex:none}
+.split:before{content:"";background:var(--muted);opacity:.4;width:3px;height:36px;border-radius:2px}
+.split:hover:before,.split:focus:before{background:var(--accent);opacity:1}
+.quick{flex:none;width:clamp(310px,var(--rail),47%);padding:10px 21px 16px;animation:slide .22s var(--ease)}
+.quick>.line{border-bottom:var(--edge);padding-bottom:8px}
+.qbody>div{padding:14px 0}
+.qbody>div+div,.qbody>dl+div{border-top:var(--edge)}
+.qbody>div>.row button{flex:1}
+.identity{margin-bottom:17px;gap:12px}
+.identity h2{font-size:21px}
+.identity .av{width:48px;height:48px;font-size:17px}
+.identity small{overflow-wrap:anywhere}
+dl{display:grid;grid-template-columns:92px minmax(0,1fr);gap:13px 10px;padding:18px 0;font-size:13px;align-items:baseline}
+dt{font-size:13px}
+dd{margin:0;overflow-wrap:anywhere}
+.qbody .over{margin:0}
+.stories{margin:12px 0 4px 4px}
+.stories>div{position:relative;padding:0 0 12px 20px;border-left:1px solid var(--line)}
+.stories>div:before{position:absolute;top:6px;left:-4px;content:"";width:7px;height:7px;background:var(--accent);border-radius:50%}
+.stories>div:last-child{border-color:transparent}
+.stories p{font-size:13px;margin:4px 0 8px;color:var(--muted)}
+.stories small{float:right}
+.stories b{font-size:13px}
+.B .tr{min-height:44px}
+.B .tr .av,.B .tr .person small{display:none}
+.B .tr .person b{font:500 14px var(--mono)}
+.B .tr>div .person{flex:1}
+.B .dense .tr{min-height:36px}
+.B .crm{flex-direction:column;gap:12px}
+.B .quick{width:100%;height:auto;max-height:38%;padding:8px 20px 12px}
+.B .quick>.line{min-height:35px;margin:0}
+.B .quick .qbody{display:grid;grid-template-columns:minmax(230px,1fr) minmax(230px,1.1fr) 1fr 1fr}
+.B .qbody>div,.B .qbody>dl{padding:12px 18px;border:0;border-right:var(--edge);gap:6px}
+.B .qbody>div:first-child{padding-left:0}
+.B .qbody>dl{grid-template-columns:68px minmax(0,1fr)}
+.B .qbody .line{min-height:24px}
+.B .qbody .stories>div:not(:first-child){display:none}
+.B .qbody .av{display:none}
+.B .identity{margin:6px 0 16px}
+.C .crm .quick{width:clamp(340px,var(--rail),48%)}
+.C .opened .tablebox{background:none;border:0}
+.C .opened .tr{min-height:73px;grid-template-columns:minmax(200px,1fr) 15% 22% 120px}
+.C .opened .tr>:is(:nth-child(4),:nth-child(5),:nth-child(6)){display:none}
+.C .opened .tr.picked{background:var(--paper);box-shadow:inset 3px 0 var(--gold)}
+.C .opened .tr.th{min-height:42px;background:var(--base);border-bottom:1px solid var(--ink)}
+.C .opened .dense .tr{min-height:44px}
+.C .opened .tr b,.C .identity h2{font-family:Georgia;font-weight:400;font-size:20px}
+.C .identity h2{font-size:26px}
+.C .av{border-radius:50%}
+.C .quick{padding:16px 26px}
+.C .tag{border-radius:1px}
+@container table (max-width:820px){
+.tr{grid-template-columns:minmax(198px,1fr) 72px 89px 44px 106px 99px}
+.tr>:nth-child(6){display:none}
+}
+@container table (max-width:665px){
+.tr{grid-template-columns:minmax(176px,1fr) 65px 81px 43px 99px}
+.tr>:nth-child(5){display:none}
+.C .opened .tr{grid-template-columns:minmax(176px,1fr) 65px 83px 99px}
+}
+@container table (max-width:515px){
+.tr,.C .opened .tr{grid-template-columns:minmax(155px,1fr) 82px 98px}
+.tr>:nth-child(2),.tr>:nth-child(4),.tr .person .av{display:none}
+.C .opened .tr b{font-size:16px}
+}
+@container table (max-width:380px){
+.tr,.C .opened .tr{grid-template-columns:minmax(148px,1fr) 96px}
+.tr>:nth-child(3){display:none}
+}
+.record>.title{margin-top:16px}
+.record .tabs,.folders{border-bottom:var(--edge);padding-bottom:10px;margin-bottom:15px}
+.spread{display:grid;grid-template-columns:minmax(340px,.83fr) minmax(0,1.25fr);gap:var(--g)}
+.spread .pad{padding:20px 26px}
+.spread .line{padding-bottom:10px;border-bottom:var(--edge);margin:0 0 16px}
+.spread .line:not(:first-child){margin-top:22px}
+.spread h1{font-size:23px;margin-bottom:20px}
+.spread h3{margin-top:12px}
+.docrow{min-height:64px;padding:10px;white-space:normal;overflow-wrap:anywhere;gap:12px}
+.folders{gap:7px}
+.folders code{font-size:12px}
+.mailbody{gap:16px}
+.mailitems{width:clamp(285px,30%,395px);flex:none}
+.mailitem{text-align:left;width:100%;align-items:stretch;flex-direction:column;gap:6px;padding:17px 20px;border-bottom:var(--edge);border-radius:0}
+.mailitem .row{justify-content:space-between}
+.mailitem b{overflow:hidden;text-overflow:ellipsis}
+.mailitem strong{font-size:14px}
+.mailitem small{margin:0}
+.mailitem .row b{color:var(--accent)}
+.reader{flex:1;display:flex;flex-direction:column}
+.reading .mailitems{display:none}
+.readtop,.foot{padding:14px 24px;border-bottom:var(--edge);flex-wrap:wrap}
+.readtop small{margin-top:0}
+.letter{padding:26px 32px;flex:1;overflow:auto;min-height:100px}
+.letter h2{font-size:23px}
+.sender{color:var(--muted);margin-top:12px;font-size:13px;overflow-wrap:anywhere;flex-wrap:wrap}
+article{font-size:16px;line-height:1.65;margin:27px 0 14px;white-space:pre-wrap;max-width:75ch}
+.foot{border-top:var(--edge);border-bottom:0;justify-content:flex-end;gap:9px}
+.foot .solo{margin-right:auto}
+.notice{background:var(--wash);border-left:3px solid var(--accent);padding:14px 18px;margin-bottom:18px;overflow-wrap:anywhere;font-size:13px}
+.letter .notice{margin-top:26px}
+.diff{margin:25px 0}
+.diff p{border-left:2px solid var(--line);padding:12px 18px;background:var(--base)}
+.diff p:last-child{background:var(--wash);border-color:var(--accent)}
+.B .folders,.B .record .tabs{border:0;margin:0;padding:0;gap:0}
+.B .folders button,.B .record .tabs button{padding:11px 20px;border-radius:0}
+.B .folders button.on,.B .record .tabs button.on{background:var(--paper);box-shadow:inset 0 2px var(--accent)}
+.B .mailbody{gap:0}
+.B .mailitem{padding:12px 16px}
+.B .mailitem small{display:none}
+.B .reader .foot{order:-1;border:0;border-bottom:var(--edge);padding:10px 20px}
+.B .reader .readtop{border-bottom:0;padding-bottom:0}
+.B .letter h2{font:500 21px var(--mono)}
+.C .mailitems{background:transparent;border:0}
+.C .mailitem{padding:18px 12px}
+.C .mailitem.picked{background:var(--paper);box-shadow:inset 3px 0 var(--gold)}
+.C .mailitem strong{font:18px Georgia}
+.C .letter{padding:28px 8%}
+.C .letter h2{font:30px Georgia}
+.C article{font:18px/1.65 Georgia}
+.C .reader{border-top:3px solid var(--accent)}
+.prefs{max-width:760px;margin-left:0}
+.prefs .line{border-bottom:var(--edge);padding:12px 0}
+dialog{width:min(540px,94vw);padding:0;background:var(--paper);color:var(--ink);border:var(--edge);box-shadow:0 22px 86px #0f203544;border-radius:var(--r)}
+dialog::backdrop{background:#0c172953}
+dialog[open]{animation:pop .18s var(--ease)}
+dialog .line{padding:13px 23px;margin:0;border-bottom:var(--edge)}
+form{display:flex;flex-direction:column;max-height:89dvh}
+.formbody{overflow:auto;padding:18px 24px}
+form label{display:block;font-size:13px;font-weight:500;margin-bottom:14px}
+form label>*{display:block;margin-top:5px;font-size:14px;font-weight:400}
+form .notice{margin-bottom:16px}
+form article{font-size:14px}
+.error{color:var(--red)}
+#results{margin-top:12px;overflow:auto;max-height:50vh;padding:4px}
+.result{padding:10px}
+.result small{margin:0 0 0 auto;max-width:48%;overflow:hidden;text-overflow:ellipsis}
+#toast:not(:empty){position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:11px 20px;border-radius:var(--b);z-index:10;box-shadow:var(--shadow);pointer-events:none}
+@keyframes slide{from{opacity:.65;transform:translateX(9px)}}
+@keyframes pop{from{opacity:.6;transform:translateY(6px)}}
+@keyframes grow{from{opacity:0;scale:.7}}
+@keyframes appear{from{opacity:.66}}
+.letter,.sheet,.record .spread{animation:appear .16s var(--ease)}
+@media(prefers-reduced-motion:reduce){*,:before,:after{animation:none!important;transition:none!important}}
+.reduce *,.reduce :before,.reduce :after{animation:none!important;transition:none!important}
+
+.B .tr .person small{display:block;flex:1;text-align:left;margin:0}
+.B .tr .person b{min-width:140px;width:23%}
+.B .tr .person .grow{display:flex;align-items:center;gap:10px}
+.B .tr .person .blurb{flex:1.5}
+.B .tr.th>span:first-child{display:flex;align-items:center}
+.B .tr.th>span:first-child span:first-child{width:23%;min-width:150px}
+.B .tr.th>span:first-child span:nth-child(2){flex:1}
+.B .tr.th>span:first-child span:last-child{flex:1.5}
+.B .world{padding-block:18px 12px}
+.B .task .who,.B .tasktext small{font-size:13px}
+@container table (max-width:1150px){.B .tr .person .blurb,.B .tr.th>span:first-child span:last-child{display:none}}
+@container table (max-width:940px){.B .tr .person small,.B .tr.th>span:first-child span:not(:first-child){display:none}}
+@media(max-width:1290px){
+.B header{gap:10px}
+.B nav button{padding:0 9px}
+.B .search span,.B .search kbd{display:none}
+.A aside{width:150px;padding-inline:8px}
+.A nav button{gap:9px}
+.work,.C .work,.B .work{padding:18px}
+header,.C header{padding:0 18px}
+}
+@media(max-width:1120px){
+.A aside{width:72px;align-items:center}
+.A .mark strong,.A .mark em,.A .local span,.A aside .sim:before{display:none}
+.A nav button{flex-direction:column;gap:4px;padding:5px 0;width:62px;height:56px;font-size:11px}
+.A nav sup{position:absolute;top:0;right:4px}
+.A .sim{margin:0}
+.B .sim,.B .mark em{display:none}
+.B .modes{margin:0}
+.B .modes button{padding-inline:6px}
+.B .qbody>div:last-child{display:none}
+.B .quick .qbody{grid-template-columns:1fr 1fr 1fr}
+}
+@media(max-width:960px){
+.B header{gap:5px;padding-inline:10px}
+.B .mark strong,.B .modes span{display:none}
+.B nav button{padding-inline:7px;font-size:12px}
+.B .tools{gap:1px}
+.search{min-width:auto}
+.search span,.search kbd{display:none}
+}
+@media(max-width:800px){
+.B header{height:92px;flex-wrap:wrap;padding-top:4px}
+.B nav{width:100%;order:3;height:40px;justify-content:space-around}
+.B .mark{height:36px;min-height:0}
+.B .mark strong,.B .modes span{display:block}
+.B .sim{display:flex;margin-left:8px}
+.crumb span,.crumb i{display:none}
+.C aside{width:68px}
+.C aside nav{gap:4px}
+.C aside nav button{width:58px}
+}
+@container workspace (max-width:1110px){
+.atlas{height:auto;width:61%;bottom:-2%;right:-4%}
+.intro{padding:15px 22px}
+.stats button{padding-inline:13px}
+.stats{margin-left:-13px}
+.C .journal{grid-template-columns:1fr 1.25fr;gap:20px}
+.C .index{grid-column:1/-1;display:flex;align-items:center;gap:20px;padding:0}
+.C .index .over{display:none}
+.C .date{font-size:46px;margin:0}
+.C .stats{margin:0 0 0 auto;flex-direction:row;gap:16px}
+.C .stats button{border:0;gap:6px}
+.C .date sup{margin-left:8px}
+.B .tasktext small{display:none}
+}
+@container workspace (max-width:970px){
+.homegrid{grid-template-columns:1fr}
+.stack{display:grid;grid-template-columns:1fr 1fr}
+.stack .actions{grid-column:1/-1}
+.B .quick .qbody{grid-template-columns:1fr 1fr}
+.B .qbody>div:nth-child(3){display:none}
+.mailitems{width:260px}
+.letter{padding:20px}
+.readtop,.foot{padding:10px 14px}
+.folders{gap:1px}
+.folders button{padding-inline:8px}
+.B .folders button{padding-inline:11px}
+.spread{grid-template-columns:minmax(288px,.9fr) 1.2fr}
+.spread .pad{padding:14px 18px}
+}
+@container workspace (max-width:850px){
+.atlas{width:57%;bottom:0}
+.intro h1{font-size:27px}
+.intro .stats strong{font-size:24px}
+.intro .stats button span{font-size:12px}
+.intro .stats button .ico{display:none}
+.C .index h1{font-size:22px}
+.C .index>.primary,.C .stats button .ico{display:none}
+.C .paper{padding:10px 20px 18px}
+.B .world{gap:14px;padding:14px}
+.timebig{padding-right:15px}
+.timebig strong{font-size:44px}
+.zones>div:not(.ticks){grid-template-columns:48px 48px repeat(24,1fr);gap:2px}
+.ticks{margin-left:100px}
+.bar{padding:6px}
+.bar .row{gap:4px}
+.bar .tabs button{padding-inline:7px}
+.find input{width:150px}
+.crm .quick,.C .crm .quick{width:310px;padding:8px 14px}
+.B .crm .quick{width:100%}
+.B .stats{gap:8px}
+}
+@container workspace (max-width:735px){
+.hero{height:170px}
+.atlas{width:52%;right:-6%}
+.intro{padding:12px}
+.intro .over{font-size:10px}
+.A .stats button{padding-inline:9px}
+.stack,.spread{display:flex;flex-direction:column}
+.C .journal{grid-template-columns:minmax(198px,.85fr) minmax(250px,1.15fr);gap:10px}
+.C .index h1,.C .task time{display:none}
+.C .task{grid-template-columns:1fr}
+.C .task b{font-size:13px}
+.C .sheet h1{font-size:25px}
+.C .sheet .row{flex-wrap:wrap}
+.C .lamp{height:180px}
+.C .stats{gap:10px}
+.C .stats button{font-size:12px}
+.B .task{grid-template-columns:46px 20px 1fr 86px 18px;padding:7px 4px}
+.B .task .who{display:none}
+.A .task{gap:8px;grid-template-columns:38px 34px minmax(0,1fr) 78px 16px}
+.B .stats button{padding:0 4px;gap:5px}
+.B .stats button .ico{display:none}
+.B .quick .qbody{grid-template-columns:1fr 1fr}
+.crm:not(.narrow) .split{display:none}
+.A .crm .quick,.C .crm .quick{position:absolute;right:0;top:0;z-index:4;box-shadow:-10px 0 25px #0f162618}
+.A .crm:not(.manual) .quick,.C .crm:not(.manual) .quick{display:none}
+.mailbody{gap:9px}
+.mailitems{width:190px}
+.mailitem,.C .mailitem,.B .mailitem{padding:12px}
+.letter,.C .letter{padding:16px}
+.letter h2,.C .letter h2,.B .letter h2{font-size:18px}
+.readtop .row{flex-wrap:wrap}
+.readtop,.foot{padding:7px 10px}
+.bar{flex-wrap:nowrap}
+.find input{width:97px}
+.bar .tabs{gap:0}
+.bar .tabs button{font-size:12px;padding-inline:5px}
+.bar .row{gap:0}
+.tabs button,.folders button,.B .record .tabs button,.B .folders button{font-size:12px;padding:5px 7px}
+.folders{gap:0}
+.folders button{gap:4px}
+.clientpage,.mailpage{min-height:370px}
+.title{margin-bottom:12px}
+.B .qbody>div,.B .qbody>dl{padding:6px}
+.B .quick .qbody>dl{grid-template-columns:58px 1fr}
+.B .qbody dd,.B .qbody dt{font-size:12px}
+.C .opened .tr{min-height:56px}
+.docrow{gap:6px}
+}
+@media(max-height:800px){
+.hero{height:175px}
+.intro h1{font-size:27px}
+.stats{margin-top:18px}
+.stats strong{font-size:26px}
+.homegrid .box{padding:10px 16px}
+.homegrid .task{padding:8px 2px;min-height:54px}
+.logs button{padding-block:7px}
+.stack,.homegrid{gap:14px}
+.A .work,.B .work,.C .work{padding-block:14px}
+.C .task{padding:12px 8px}
+.C .lamp{margin-block:10px;height:21vh}
+.paper>.line{margin-bottom:14px}
+.B .title{margin-bottom:12px}
+.B .world{padding-block:10px}
+.zones>div:not(.ticks){height:24px}
+.B .task{min-height:38px}
+.B .quick{max-height:41%}
+}
+@media(max-width:650px){
+.crumb{display:none}
+.work,.C .work,.B .work{padding:10px}
+.modes{margin:0}
+.B nav{overflow:auto;justify-content:flex-start}
+.A aside,.C aside{width:60px}
+.A nav button,.C aside nav button{font-size:10px;width:55px}
+.bar{flex-wrap:wrap}
+.atlas{opacity:.28}
+.A .task{grid-template-columns:36px 1fr 70px}
+.A .task .tile,.A .task>.ico{display:none}
+.C .journal{display:flex;flex-direction:column}
+.C .agenda{max-height:210px;overflow:auto}
+.C .index .date{display:none}
+.C .stats{margin:0}
+.B .world{display:block}
+.timebig{display:flex;align-items:center;justify-content:space-between;border:0}
+.timebig .over{display:none}
+.mailbody{flex-direction:column}
+.mailitems{height:100px;width:100%}
+.mailitem{padding:6px}
+.readtop small{display:none}
+.B .quick .qbody{display:block}
+.B .quick .qbody>dl{display:none}
+}
+
+.sidecontext{width:25%;padding:10px 20px;overflow:auto;border-left:0}
+.sidecontext .line{border-bottom:var(--edge);padding-bottom:6px;margin-bottom:14px}
+.sidecontext .docrow{border-top:var(--edge);border-bottom:var(--edge);padding:10px 0;font-size:12px}
+.sidecontext .docrow>.ico:first-child{display:none}
+.sidecontext dl{grid-template-columns:65px minmax(0,1fr)}
+.B .mailitems{width:25%}
+.B .tr.th>span:first-child{padding-left:35px;gap:10px}
+.B .tr.th>span:first-child span:first-child{min-width:140px}
+.B .mailitems{min-width:225px}
+@container workspace (max-width:1100px){.sidecontext{display:none}.B .mailitems{width:32%}}
+@container workspace (max-width:735px){.B .mailitems{width:185px;min-width:0}.B .reader .foot{padding:7px 10px}}
+@media(max-width:650px){.B .mailitems{width:100%}}
+</style></head><body><div id="root"></div><dialog aria-labelledby="dialogTitle"></dialog><div role="status" id="toast"></div><script>const icons={"LayoutDashboard":"<rect width=\"7\" height=\"9\" x=\"3\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"5\" x=\"14\" y=\"3\" rx=\"1\"/><rect width=\"7\" height=\"9\" x=\"14\" y=\"12\" rx=\"1\"/><rect width=\"7\" height=\"5\" x=\"3\" y=\"16\" rx=\"1\"/>","UsersRound":"<path d=\"M18 21a8 8 0 0 0-16 0\"/><circle cx=\"10\" cy=\"8\" r=\"5\"/><path d=\"M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3\"/>","Mail":"<path d=\"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7\"/><rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/>","Inbox":"<polyline points=\"22 12 16 12 14 15 10 15 8 12 2 12\"/><path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\"/>","Package":"<path d=\"M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z\"/><path d=\"M12 22V12\"/><polyline points=\"3.29 7 12 12 20.71 7\"/><path d=\"m7.5 4.27 9 5.15\"/>","Boxes":"<path d=\"M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z\"/><path d=\"m7 16.5-4.74-2.85\"/><path d=\"m7 16.5 5-3\"/><path d=\"M7 16.5v5.17\"/><path d=\"M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z\"/><path d=\"m17 16.5-5-3\"/><path d=\"m17 16.5 4.74-2.85\"/><path d=\"M17 16.5v5.17\"/><path d=\"M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z\"/><path d=\"M12 8 7.26 5.15\"/><path d=\"m12 8 4.74-2.85\"/><path d=\"M12 13.5V8\"/>","Settings":"<path d=\"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>","Search":"<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>","ArrowRight":"<path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/>","ArrowUpRight":"<path d=\"M7 7h10v10\"/><path d=\"M7 17 17 7\"/>","ArrowLeft":"<path d=\"m12 19-7-7 7-7\"/><path d=\"M19 12H5\"/>","ChevronLeft":"<path d=\"m15 18-6-6 6-6\"/>","ChevronRight":"<path d=\"m9 18 6-6-6-6\"/>","ChevronDown":"<path d=\"m6 9 6 6 6-6\"/>","Check":"<path d=\"M20 6 9 17l-5-5\"/>","CheckCheck":"<path d=\"M18 6 7 17l-5-5\"/><path d=\"m22 10-7.5 7.5L13 16\"/>","Clock3":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6h4\"/>","Sun":"<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2\"/><path d=\"M12 20v2\"/><path d=\"m4.93 4.93 1.41 1.41\"/><path d=\"m17.66 17.66 1.41 1.41\"/><path d=\"M2 12h2\"/><path d=\"M20 12h2\"/><path d=\"m6.34 17.66-1.41 1.41\"/><path d=\"m19.07 4.93-1.41 1.41\"/>","Moon":"<path d=\"M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401\"/>","Plus":"<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>","X":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","Star":"<path d=\"M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z\"/>","Send":"<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>","PenLine":"<path d=\"M13 21h8\"/><path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/>","FileText":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>","Paperclip":"<path d=\"m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551\"/>","History":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/><path d=\"M12 7v5l4 2\"/>","PanelsTopLeft":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M3 9h18\"/><path d=\"M9 21V9\"/>","SlidersHorizontal":"<path d=\"M10 5H3\"/><path d=\"M12 19H3\"/><path d=\"M14 3v4\"/><path d=\"M16 17v4\"/><path d=\"M21 12h-9\"/><path d=\"M21 19h-5\"/><path d=\"M21 5h-7\"/><path d=\"M8 10v4\"/><path d=\"M8 12H3\"/>","ListFilter":"<path d=\"M2 5h20\"/><path d=\"M6 12h12\"/><path d=\"M9 19h6\"/>","List":"<path d=\"M3 5h.01\"/><path d=\"M3 12h.01\"/><path d=\"M3 19h.01\"/><path d=\"M8 5h13\"/><path d=\"M8 12h13\"/><path d=\"M8 19h13\"/>","ChevronsUpDown":"<path d=\"m7 15 5 5 5-5\"/><path d=\"m7 9 5-5 5 5\"/>","PanelRight":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M15 3v18\"/>","PanelLeft":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M9 3v18\"/>","PanelBottom":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M3 15h18\"/>","Columns2":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M12 3v18\"/>","Table2":"<path d=\"M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18\"/>","Bot":"<path d=\"M12 8V4H8\"/><rect width=\"16\" height=\"12\" x=\"4\" y=\"8\" rx=\"2\"/><path d=\"M2 14h2\"/><path d=\"M20 14h2\"/><path d=\"M15 13v2\"/><path d=\"M9 13v2\"/>","Sparkles":"<path d=\"M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z\"/><path d=\"M20 2v4\"/><path d=\"M22 4h-4\"/><circle cx=\"4\" cy=\"20\" r=\"2\"/>","ScanLine":"<path d=\"M3 7V5a2 2 0 0 1 2-2h2\"/><path d=\"M17 3h2a2 2 0 0 1 2 2v2\"/><path d=\"M21 17v2a2 2 0 0 1-2 2h-2\"/><path d=\"M7 21H5a2 2 0 0 1-2-2v-2\"/><path d=\"M7 12h10\"/>","ShieldCheck":"<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/><path d=\"m9 12 2 2 4-4\"/>","CircleAlert":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\"/><line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\"/>","CircleCheck":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m9 12 2 2 4-4\"/>","CircleDashed":"<path d=\"M10.1 2.182a10 10 0 0 1 3.8 0\"/><path d=\"M13.9 21.818a10 10 0 0 1-3.8 0\"/><path d=\"M17.609 3.721a10 10 0 0 1 2.69 2.7\"/><path d=\"M2.182 13.9a10 10 0 0 1 0-3.8\"/><path d=\"M20.279 17.609a10 10 0 0 1-2.7 2.69\"/><path d=\"M21.818 10.1a10 10 0 0 1 0 3.8\"/><path d=\"M3.721 6.391a10 10 0 0 1 2.7-2.69\"/><path d=\"M6.391 20.279a10 10 0 0 1-2.69-2.7\"/>","CircleDot":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><circle cx=\"12\" cy=\"12\" r=\"1\"/>","SquareDashedMousePointer":"<path d=\"M12.034 12.681a.498.498 0 0 1 .647-.647l9 3.5a.5.5 0 0 1-.033.943l-3.444 1.068a1 1 0 0 0-.66.66l-1.067 3.443a.5.5 0 0 1-.943.033z\"/><path d=\"M5 3a2 2 0 0 0-2 2\"/><path d=\"M19 3a2 2 0 0 1 2 2\"/><path d=\"M5 21a2 2 0 0 1-2-2\"/><path d=\"M9 3h1\"/><path d=\"M9 21h2\"/><path d=\"M14 3h1\"/><path d=\"M3 9v1\"/><path d=\"M21 9v2\"/><path d=\"M3 14v1\"/>","MessagesSquare":"<path d=\"M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z\"/><path d=\"M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1\"/>","Layers":"<path d=\"M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z\"/><path d=\"M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12\"/><path d=\"M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17\"/>","Globe2":"<path d=\"M21.54 15H17a2 2 0 0 0-2 2v4.54\"/><path d=\"M7 3.34V5a3 3 0 0 0 3 3a2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17\"/><path d=\"M11 21.95V18a2 2 0 0 0-2-2a2 2 0 0 1-2-2v-1a2 2 0 0 0-2-2H2.05\"/><circle cx=\"12\" cy=\"12\" r=\"10\"/>","Building2":"<path d=\"M10 12h4\"/><path d=\"M10 8h4\"/><path d=\"M14 21v-3a2 2 0 0 0-4 0v3\"/><path d=\"M6 10H4a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2\"/><path d=\"M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16\"/>","BookOpen":"<path d=\"M12 7v14\"/><path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/>","CalendarDays":"<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/><path d=\"M8 14h.01\"/><path d=\"M12 14h.01\"/><path d=\"M16 14h.01\"/><path d=\"M8 18h.01\"/><path d=\"M12 18h.01\"/><path d=\"M16 18h.01\"/>","CornerDownLeft":"<path d=\"M20 4v7a4 4 0 0 1-4 4H4\"/><path d=\"m9 10-5 5 5 5\"/>","RotateCcw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>","Archive":"<rect width=\"20\" height=\"5\" x=\"2\" y=\"3\" rx=\"1\"/><path d=\"M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8\"/><path d=\"M10 12h4\"/>","Trash2":"<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M3 6h18\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>","UserRound":"<circle cx=\"12\" cy=\"8\" r=\"5\"/><path d=\"M20 21a8 8 0 0 0-16 0\"/>","MapPin":"<path d=\"M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/>","Command":"<path d=\"M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3\"/>","Link2":"<path d=\"M9 17H7A5 5 0 0 1 7 7h2\"/><path d=\"M15 7h2a5 5 0 1 1 0 10h-2\"/><line x1=\"8\" x2=\"16\" y1=\"12\" y2=\"12\"/>","Unlink":"<path d=\"m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71\"/><path d=\"m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71\"/><line x1=\"8\" x2=\"8\" y1=\"2\" y2=\"5\"/><line x1=\"2\" x2=\"5\" y1=\"8\" y2=\"8\"/><line x1=\"16\" x2=\"16\" y1=\"19\" y2=\"22\"/><line x1=\"19\" x2=\"22\" y1=\"16\" y2=\"16\"/>","Activity":"<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\"/>","ClipboardCheck":"<rect width=\"8\" height=\"4\" x=\"8\" y=\"2\" rx=\"1\" ry=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2\"/><path d=\"m9 14 2 2 4-4\"/>","Orbit":"<path d=\"M20.341 6.484A10 10 0 0 1 10.266 21.85\"/><path d=\"M3.659 17.516A10 10 0 0 1 13.74 2.152\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/><circle cx=\"19\" cy=\"5\" r=\"2\"/><circle cx=\"5\" cy=\"19\" r=\"2\"/>","Truck":"<path d=\"M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2\"/><path d=\"M15 18H9\"/><path d=\"M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14\"/><circle cx=\"17\" cy=\"18\" r=\"2\"/><circle cx=\"7\" cy=\"18\" r=\"2\"/>","Reply":"<path d=\"M20 18v-2a4 4 0 0 0-4-4H4\"/><path d=\"m9 17-5-5 5-5\"/>","ArrowDownUp":"<path d=\"m3 16 4 4 4-4\"/><path d=\"M7 20V4\"/><path d=\"m21 8-4-4-4 4\"/><path d=\"M17 4v16\"/>","ArrowUpDown":"<path d=\"m21 16-4 4-4-4\"/><path d=\"M17 20V4\"/><path d=\"m3 8 4-4 4 4\"/><path d=\"M7 4v16\"/>","NotebookText":"<path d=\"M2 6h4\"/><path d=\"M2 10h4\"/><path d=\"M2 14h4\"/><path d=\"M2 18h4\"/><rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\"/><path d=\"M9.5 8h5\"/><path d=\"M9.5 12H16\"/><path d=\"M9.5 16H14\"/>","Keyboard":"<path d=\"M10 8h.01\"/><path d=\"M12 12h.01\"/><path d=\"M14 8h.01\"/><path d=\"M16 12h.01\"/><path d=\"M18 8h.01\"/><path d=\"M6 8h.01\"/><path d=\"M7 16h10\"/><path d=\"M8 12h.01\"/><rect width=\"20\" height=\"16\" x=\"2\" y=\"4\" rx=\"2\"/>","Menu":"<path d=\"M4 5h16\"/><path d=\"M4 12h16\"/><path d=\"M4 19h16\"/>","BriefcaseBusiness":"<path d=\"M12 12h.01\"/><path d=\"M16 6V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2\"/><path d=\"M22 13a18.15 18.15 0 0 1-20 0\"/><rect width=\"20\" height=\"14\" x=\"2\" y=\"6\" rx=\"2\"/>","Factory":"<path d=\"M12 16h.01\"/><path d=\"M16 16h.01\"/><path d=\"M3 19a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5a.5.5 0 0 0-.769-.422l-4.462 2.844A.5.5 0 0 1 15 10.5v-2a.5.5 0 0 0-.769-.422L9.77 10.922A.5.5 0 0 1 9 10.5V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z\"/><path d=\"M8 16h.01\"/>","Split":"<path d=\"M16 3h5v5\"/><path d=\"M8 3H3v5\"/><path d=\"M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3\"/><path d=\"m15 9 6-6\"/>","SquarePen":"<path d=\"M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7\"/><path d=\"M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z\"/>","Dot":"<circle cx=\"12.1\" cy=\"12.1\" r=\"1\"/>","Maximize2":"<path d=\"M15 3h6v6\"/><path d=\"m21 3-7 7\"/><path d=\"m3 21 7-7\"/><path d=\"M9 21H3v-6\"/>","Minimize2":"<path d=\"m14 10 7-7\"/><path d=\"M20 10h-6V4\"/><path d=\"m3 21 7-7\"/><path d=\"M4 14h6v6\"/>","FileCheck2":"<path d=\"M10.5 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.706.706l3.588 3.588A2.4 2.4 0 0 1 20 8v6\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"m14 20 2 2 4-4\"/>","Timer":"<line x1=\"10\" x2=\"14\" y1=\"2\" y2=\"2\"/><line x1=\"12\" x2=\"15\" y1=\"14\" y2=\"11\"/><circle cx=\"12\" cy=\"14\" r=\"8\"/>","ArrowUp":"<path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/>","ArrowDown":"<path d=\"M12 5v14\"/><path d=\"m19 12-7 7-7-7\"/>","Monitor":"<rect width=\"20\" height=\"14\" x=\"2\" y=\"3\" rx=\"2\"/><line x1=\"8\" x2=\"16\" y1=\"21\" y2=\"21\"/><line x1=\"12\" x2=\"12\" y1=\"17\" y2=\"21\"/>","Pause":"<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/><rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/>","Play":"<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\"/>","MoveRight":"<path d=\"M18 8L22 12L18 16\"/><path d=\"M2 12H22\"/>","Sunrise":"<path d=\"M12 2v8\"/><path d=\"m4.93 10.93 1.41 1.41\"/><path d=\"M2 18h2\"/><path d=\"M20 18h2\"/><path d=\"m19.07 10.93-1.41 1.41\"/><path d=\"M22 22H2\"/><path d=\"m8 6 4-4 4 4\"/><path d=\"M16 18a4 4 0 0 0-8 0\"/>","ExternalLink":"<path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>","FolderOpen":"<path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\"/>"};
+'use strict';
+const $=q=>document.querySelector(q), root=$('#root'), dlg=$('dialog')
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
+const ic=n=>n?'<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">'+icons[n]+'</svg>':''
+const btn=(a,t,i='',c='',label='')=>`<button type="button" data-a="${a}" class="${c}" ${label?'aria-label="'+esc(label)+'" title="'+esc(label)+'"':''}>${ic(i)}${t}</button>`
+const solo=(a,i,l,c='')=>btn(a,'',i,'solo '+c,l)
+const tag=(t,c='')=>`<span class="tag ${c}">${t}</span>`, sub=t=>`<small>${t}</small>`, pad=n=>('0'+n).slice(-2)
+const stub='sales@arc.example', now='16:40'
+const data=[
+['Lena Vogt','Nordform Studio','德国','柏林','报价跟进','已回复','S','展会','需要 3000 K 暖白光和两种磨砂样片。','16:32','需要 3000 K 暖白光和两种磨砂样片。'],
+['Theo Park','Form Assembly','英国','伦敦','商务谈判','已回复','A','AI 寻客','补充 480 套轨道灯的分批交付方案','15:18','伦敦旗舰店希望首批先到 120 套。'],
+['Emi Sato','Kado Living','日本','东京','需求沟通','—','A','转介绍','发送便携式阅读灯的日文说明书','14:36','重点确认充电接口和包装尺寸。'],
+['Maya Chen','Westbay Objects','加拿大','温哥华','已成交','—','S','阿里国际站','核实 Nova 线性灯第二批交期','13:05','第二批改用海运，需要更新装箱单。'],
+['Noah Reed','Arco Projects','澳大利亚','悉尼','报价跟进','回复待同步','B','AI 寻客','跟进阳极氧化铝吊灯样品','11:24','索取银白色灯罩实物照片。'],
+['Liv Berg','Vika Retail','瑞典','斯德哥尔摩','已联系','暂未发现回复','B','AI 寻客','跟进零售包装规格','10:38','确认最小包装单位。'],
+['Hugo Martin','Maison Oriel','法国','里昂','需求沟通','已回复','A','展会','确认壁灯防护等级','昨天','需要户外版 IP65 测试报告。'],
+['Milo Costa','Estudo Sul','葡萄牙','波尔图','报价跟进','—','B','转介绍','核对户外灯具图纸','昨天','需要黄铜色版本。'],
+['Anna Wolf','Nordform Studio','德国','柏林','已联系','暂未发现回复','C','AI 寻客','核对酒店项目采购联系人','12/09','负责工程采购，与 Lena 分工不同。'],
+['Eli Kim','Atelier One','韩国','首尔','待开发','—','C','展会','整理展会选品目录','12/08','感兴趣的产品为氛围夜灯。'],
+['Eva Diaz','Claro Casa','西班牙','马德里','需求沟通','已回复','B','AI 寻客','询问橱柜灯长度','12/07','需要 60 cm 和 90 cm 两款。'],
+['Owen Wells','Line Workshop','美国','纽约','已成交','已回复','A','展会','反馈首批安装效果','12/05','等候现场照片。']
+].map(([name,co,country,city,stage,dev,grade,source,need,time,note],id)=>({id,name,co,country,city,stage,dev,grade,source,need,time,note,star:[0,1,3,6].includes(id),email:name.split(' ')[0].toLowerCase()+'@'+co.split(' ')[0].toLowerCase()+'.example',logs:[]}))
+let docs=[
+[0,'S-2612-08','Luma 01 · 旋臂台灯','样品评估中','02','已送达','DHL','12/09'],
+[1,'B-2612-04','Rail 24 · 磁吸轨道灯','订单已确认','480','待发出','空运','12/18'],
+[3,'B-2611-27','Nova 80 · 线性灯','发货中','320','运输中','海运','12/10'],
+[4,'S-2612-11','Halo 42 · 铝制吊灯','样品在途','03','运输中','UPS','12/11'],
+[0,'S-2611-16','Luma 02 · 夹灯','样品通过','01','已送达','DHL','11/28']
+].map(([id,ref,item,state,qty,batch,ship,date],k)=>({id,ref,item,state,qty,batch,ship,date,k,sample:ref.startsWith('S')}))
+let inbox=[
+[0,'Luma 01 / Sample finish & CCT','Hi,\n\nThe two Luma samples arrived safely. We like the balance of the arm and the compact base.\n\nCould you confirm if 3000 K is available for both finishes? Please send the matte silver and graphite swatches before we sign off.\n\nBest regards,\nLena Vogt'],
+[1,'Rail 24 — Split delivery to London','Hello,\n\nCan you confirm a first shipment of 120 sets for the opening? We can receive the remaining 360 sets in January.\n\nMany thanks,\nTheo'],
+[2,'Reading light / User manual','Hi,\n\nWould it be possible to send us the Japanese manual and the final dimensions of the packaging?\n\nRegards,\nEmi'],
+[3,'Nova 80 · Packing list','Hi,\n\nPlease update the packing list for the second shipment. Sea freight is fine for this batch.\n\nThanks,\nMaya'],
+[6,'IP65 report for the garden collection','Hello,\n\nCould you share the outdoor wall lamp test report?\n\nThank you,\nHugo']
+].map(([id,title,body],m)=>({id,title,body,m,at:data[id].time}))
+let drafts=[{id:1,title:'Re: Rail 24 — Split delivery to London',body:'Hi Theo,\n\nWe can split the 480 sets into two shipments. The first 120 sets will be ready on 18 December. We will confirm the balance of 360 sets once production is scheduled.\n\nBest,\nArc Lighting',status:'待审核',rev:2,by:'本机 Agent',purpose:'普通业务邮件'}]
+let claim=null, decision='', paused=false, field='需要 3000 K 暖白光和两种磨砂样片。',suggest='3000 K 暖白光，哑银与石墨灰两色各寄一份样片。'
+const routes={home:['工作台','LayoutDashboard'],clients:['客户','UsersRound'],mail:['邮件中心','Mail'],orders:['样品与订单','Package'],agent:['Agent 协作','Orbit'],history:['跟进记录','History'],settings:['偏好设置','Settings']}
+const names={A:'航线',B:'刻度',C:'折页'},theme={A:'light',B:'dark',C:'light'}
+let v=Object.hasOwn(names,location.hash.slice(1))?location.hash.slice(1):'A',page='home',id=0,filter='全部',q='',tab='概况',folder='收件箱',m=0,d=0,k=0,focus=0,zone=16,rev=false,compact=false,reduce=false,split=375,show=true,reading=false,orderFilter='全部',taskFilter='全部',back='clients',lastFocus
+const customer=()=>data[id],pending=()=>drafts.filter(x=>x.status==='待审核').length
+const logo=`<svg class="logo" viewBox="0 0 36 36" aria-hidden="true"><path d="M2 7 34 3 27 12 10 14 17 17 25 16 19 23 14 23 7 33 7 16Z" fill="currentColor"/><path d="M16 31 31 14 25 30Z" fill="currentColor" opacity=".54"/></svg>`
+const people=x=>`<span class="av av${x.id%6}">${esc(x.name.split(' ').map(n=>n[0]).join('').slice(0,2))}</span>`
+const person=x=>people(x)+`<span class="grow ell"><b>${esc(x.name)}</b>${sub(esc(x.co))}</span>`
+const state=x=>tag(x,/已回复|已成交|通过|已送达|已批准|已确认|已采纳|已保留/.test(x)?'green':/待|退回|运输|在途|报价/.test(x)?'gold':/需求|评估|Agent/.test(x)?'purple':'blue')
+function shell(){
+const active=page==='detail'?'clients':page, nav=Object.keys(routes).slice(0,-1).map((r,i)=>btn('go:'+r,`<span>${routes[r][0]}</span>${r==='mail'&&pending()?'<sup>'+pending()+'</sup>':''}`,routes[r][1],r===active?'on':'',routes[r][0])).join('')
+const mark=btn('go:home',logo+'<strong>FTW</strong><em>NEO</em>','','mark','工作台')
+const modes=`<div class="modes" aria-label="设计方案">${Object.entries(names).map(([a,n])=>btn('mode:'+a,a+(v===a?'<span> '+n+'</span>':''),'',v===a?'on':'','方案 '+a+' '+n)).join('')}</div>`
+const tools=`<div class="tools row">${btn('command','<span>搜索与命令</span><kbd>Ctrl K</kbd>','Search','search','搜索与命令 Ctrl K')}${modes}${solo('theme',theme[v]==='light'?'Moon':'Sun','切换明暗主题')}${solo('go:settings','Settings','偏好设置')}</div>`
+const badge=`<span class="sim">隔离演示</span>`
+return `${v!=='B'?`<aside>${mark}<nav>${nav}</nav><div class="grow"></div>${btn('go:agent',`<span>本机 Agent${sub(paused?'已暂停接入':'最近活动 16:28')}</span>`,'Bot','local','本机 Agent')}${badge}</aside>`:''}
+<main><header>${v==='B'?mark+'<nav>'+nav+'</nav>'+badge:`<div class="crumb">${v==='C'?'FTW <i>/</i> ':''}${(routes[page]||['客户档案'])[0]} <i>/</i> <span>${{home:'今日',clients:'联系人',detail:esc(customer().name),mail:folder,orders:orderFilter,agent:'本机 Agent',history:'时间线',settings:'界面'}[page]}</span></div>`}${tools}</header><div class="work" id="work" tabindex="-1">${({home:home,clients:clients,detail:detail,mail:mail,agent:agent,orders:orders,history:historyPage,settings:settings})[page]()}</div></main>`
+}
+const line=(title,end='',n='')=>`<div class="line">${n?'<span class="num">'+n+'</span>':''}<h2>${title}</h2>${end}</div>`
+const title=(t,a='',over='')=>`<div class="title"><div>${over?'<div class="over">'+over+'</div>':''}<h1>${t}</h1></div><div class="row">${a}</div></div>`
+const tabs=(arr,current,act)=>`<div class="tabs">${arr.map(t=>btn(act+':'+t,t,'',current===t?'on':'')).join('')}</div>`
+const empty=t=>`<div class="empty">${ic('CircleCheck')}${t}</div>`
+const tasks=()=>[
+[0,'确认样品色温与两款表面处理','客户来信','message:0','Mail','blue','16:32'],
+...drafts.flatMap((x,j)=>x.status==='待审核'?[[x.id,j?'审核 · '+esc(x.title):'审核分批交付回复','发信审核','draft:'+j,'ClipboardCheck','purple','16:28']]:[]),
+...(!claim?[[2,'核对新邮箱与客户的关联','来信核对','folder:待核对','Link2','gold','16:10']]:[]),
+[3,'跟踪 Nova 80 第二批海运','批量订单','order:2','Package','green','13:05'],
+...(!decision?[[0,'核实 Agent 补充的采购需求','资料核对','go:agent','Orbit','purple','11:45']]:[]),
+[4,'查看 Halo 42 样品运输状态','样品单','order:3','Truck','blue','11:24'],
+[6,'回复户外灯具测试报告请求','客户来信','message:4','Mail','blue','昨天']
+]
+const queue=(list,mode='')=>list.map(([j,t,l,a,i,c,time],index)=>btn(mode==='folio'?'focus:'+index:a,`<time>${time}</time><span class="tile ${c}">${ic(i)}</span><span class="tasktext"><b>${t}</b>${sub(esc(data[j].co+'  ·  '+data[j].city))}</span>${tag(l,c)}<span class="who">${esc(data[j].name)}</span>${ic('ChevronRight')}`,'','task '+(mode==='folio'&&focus===index?'picked':''))).join('')
+
+// Orthographic atlas, drawn from simplified continental outlines for the prototype.
+function atlas(){
+const land=[[[-10,36],[-9,44],[1,44],[-5,48],[8,54],[14,57],[5,60],[18,70],[31,71],[40,65],[50,69],[60,69],[70,73],[90,74],[105,78],[120,71],[141,73],[169,69],[178,62],[158,55],[145,58],[139,49],[130,42],[126,35],[120,37],[122,30],[115,22],[108,21],[109,13],[105,9],[99,16],[102,2],[98,7],[93,21],[87,22],[78,7],[72,19],[60,25],[55,25],[58,20],[44,12],[35,30],[28,37],[17,41],[10,45],[6,42],[2,42],[-1,36]],[[-17,15],[-8,30],[10,37],[32,31],[44,11],[51,12],[42,-1],[38,-17],[28,-34],[18,-34],[13,-18],[9,2],[-12,5]],[[-8,50],[-5,59],[1,52]],[[-12,52],[-10,56],[-6,54]],[[130,32],[143,45],[141,36]],[[105,1],[120,7],[118,-6],[111,-8]],[[113,-22],[132,-13],[140,-19],[145,-12],[154,-28],[145,-38],[131,-32],[115,-35]]]
+const inside=(x,y,p)=>p.reduce((a,[u,v],i)=>{let [u1,v1]=p[(i+1)%p.length];return a!==((v>y)!=(v1>y)&&x<(u1-u)*(y-v)/(v1-v)+u)},false)
+let r=Math.PI/180,proj=(x,y)=>[300+244*Math.cos(y*r)*Math.sin((x-68)*r),258-244*(Math.cos(.22)*Math.sin(y*r)-Math.sin(.22)*Math.cos(y*r)*Math.cos((x-68)*r))]
+let dots='',grid=''
+for(let y=-30;y<80;y+=1.42)for(let x=-20;x<158;x+=1.42/Math.cos(y*r)){let [a,b]=proj(x,y);if(b<253&&land.some(l=>inside(x,y,l)))dots+='M'+a.toFixed(1)+' '+b.toFixed(1)+'h.1'}
+for(let j=-10;j<=80;j+=15)grid+='M'+Array.from({length:91},(_,i)=>proj(i*2-22,j)).join('L')
+for(let j=-20;j<=158;j+=15)grid+='M'+Array.from({length:61},(_,i)=>proj(j,i*2-30)).join('L')
+let [a,b]=proj(121,31)
+return `<svg class="atlas" viewBox="0 0 600 245" role="img" aria-label="上海与柏林、伦敦和东京的业务联系示意"><defs><linearGradient id="sea" x2=".4" y2="1"><stop stop-color="var(--paper)"/><stop offset=".55" stop-color="var(--mist)"/></linearGradient></defs><circle cx="300" cy="258" r="244" fill="url(#sea)" stroke="var(--ocean)"/><path d="${grid}" stroke="var(--ocean)" opacity=".34" stroke-width=".65" fill="none"/><path d="${dots}" stroke="var(--ocean)" stroke-width="2.15" stroke-linecap="round"/>${[[0,51,'伦敦',-56,0],[13,52,'柏林',5,-18],[140,36,'东京',12,-9],[121,31,'上海',-40,25]].map(([x,y,n,dx,dy],i)=>{let [u,h]=proj(x,y);return `<path d="M${u} ${h} Q${(u+a)/2+30} ${h-100+i*24} ${a} ${b}" fill="none" stroke="currentColor" stroke-width="1.8" ${i===3?'visibility="hidden"':''}/><circle cx="${u}" cy="${h}" r="10" fill="currentColor" opacity=".16"/><circle cx="${u}" cy="${h}" r="5" fill="currentColor" stroke="var(--paper)" stroke-width="2"/><text x="${u+dx}" y="${h+dy}" font-size="13" font-weight="600" fill="var(--ink)" stroke="var(--paper)" stroke-width="4" paint-order="stroke">${n}</text>`}).join('')}</svg>`
+}
+const globe=atlas()
+function lamp(){
+return `<svg class="lamp" viewBox="0 0 360 238" role="img" aria-label="Luma 旋臂台灯样品示意图">
+<defs><linearGradient id="alu"><stop stop-color="#657372"/><stop offset=".3" stop-color="#d3d7d3"/><stop offset=".9" stop-color="#8e9c99"/><stop offset="1" stop-color="#42524f"/></linearGradient><linearGradient id="en" x1=".1" y1=".1" x2=".7" y2="1"><stop stop-color="#ffb998"/><stop offset=".3" stop-color="#ff7445"/><stop offset=".78" stop-color="#e6431e"/><stop offset="1" stop-color="#9d2a17"/></linearGradient></defs>
+<g stroke="currentColor" opacity=".35" stroke-width=".75" fill="none"><path d="M20 202H330M49 24V214M43 32H56M43 202H56M235 24H327M235 115H327M316 18V121"/><path d="M30 32H240V201M60 116H316" stroke-dasharray="3 5"/></g>
+<g transform="translate(0 -6)"><ellipse cx="179" cy="210" rx="107" ry="12" fill="#152e27" opacity=".12"/><ellipse cx="140" cy="203" rx="59" ry="13" fill="#263a35"/><path d="M81 195H199V202Q140 225 81 202Z" fill="url(#alu)"/><ellipse cx="140" cy="195" rx="59" ry="12" fill="#bfc8c4"/><ellipse cx="140" cy="195" rx="13" ry="4" fill="#50635b"/>
+<path d="M140 194 98 93 219 43" stroke="#30433e" stroke-width="12" fill="none"/><path d="M139 194 97 92 218 42" stroke="#9ca9a2" stroke-width="6" fill="none"/><path d="M151 191 113 98 220 54" stroke="#617570" stroke-width="4" fill="none"/><circle cx="102" cy="95" r="14" fill="url(#en)"/><circle cx="102" cy="95" r="5" fill="#31453e"/>
+<g transform="rotate(15 235 82)"><rect x="206" y="41" width="39" height="21" rx="6" fill="#374641"/><path d="M176 101 Q177 48 235 48 Q289 49 293 101Z" fill="url(#en)"/><ellipse cx="234.5" cy="101" rx="58.5" ry="10" fill="#792b18"/><ellipse cx="234" cy="102" rx="53" ry="7" fill="#ffe5bc"/></g></g>
+<g font-family="Consolas" font-size="11" fill="currentColor"><text x="14" y="112">420</text><text x="260" y="222">L–01 / MM</text></g></svg>`
+}
+const stats=()=>`<div class="stats">${[['发信待审',pending(),'folder:待审核'],['来信待核对',claim?0:1,'folder:待核对'],['资料待核对',decision?0:1,'go:agent']].map(([l,n,a])=>btn(a,`<strong>${pad(n)}</strong><span>${l}${ic('ArrowUpRight')}</span>`)).join('')}</div>`
+const agentLog=()=>`<div class="logs">${[['起草分批交付回复','Theo Park','draft:0','16:28'],[decision?'采购需求 · '+decision:'提交采购需求建议','Lena Vogt','go:agent','11:45'],['补充企业资料','Maison Oriel','detail:6','09:06']].map(([l,n,a,t],i)=>btn(a,`<div class="grow"><b>${l}</b>${sub(n)}</div><time>${t}</time>`,['FileText','Split','Building2'][i])).join('')}</div>`
+function world(){
+return `<section class="world"><div class="timebig"><div class="over">SHANGHAI &nbsp; / &nbsp; UTC +08</div><strong>${pad(zone)}:40</strong><div class="row">${solo('zone:-1','ChevronLeft','前一小时')+btn('zone:0','回到现在')+solo('zone:1','ChevronRight','后一小时')}</div></div><div class="zones">${[['上海',0],['东京',1],['柏林',-7],['伦敦',-8],['温哥华',-16]].map(([city,z])=>`<div><b>${city}</b><time>${pad((zone+z+24)%24)}:40</time>${Array.from({length:24},(_,h)=>btn('hour:'+h,'','',(h===zone?'now ':'')+((h+z+24)%24>=9&&(h+z+24)%24<18?'biz':''),'上海 '+pad(h)+':40 · '+city+' '+pad((h+z+24)%24)+':40')).join('')}</div>`).join('')}<div class="ticks">${[0,4,8,12,16,20].map(n=>'<span>'+pad(n)+'</span>').join('')}</div></div></section>`
+}
+const showTask=y=>taskFilter==='全部'||(taskFilter==='邮件'?['客户来信','发信审核','来信核对'].includes(y[2]):y[2].includes('单'))
+function home(){
+let l=tasks(),a=btn('new','新增客户','Plus','primary')
+if(v==='A')return `<section class="hero"><div class="intro"><div class="over">SAT &nbsp; / &nbsp; 2026.12.12 &nbsp; · &nbsp; 上海 ${now}</div><h1>今日工作</h1>${stats()}</div>${globe}</section>
+<div class="homegrid"><section class="box">${line('工作清单',tabs(['全部','邮件','单据'],taskFilter,'task'),'01')}${queue(l.filter(showTask))}</section>
+<div class="stack"><section class="box">${line('客户分布',btn('go:clients','全部客户','ArrowUpRight','link'),'02')}<div class="summary"><strong>${data.length}</strong> 位联系人 · ${new Set(data.map(x=>x.country)).size} 个国家</div><div class="bands">${['欧洲','亚洲','北美','大洋洲',...(data.length>12?['新增']:[])].map((n,i)=>{let num=i===4?data.length-12:data.slice(0,12).filter(x=>[['德国','法国','英国','瑞典','葡萄牙','西班牙'],['韩国','日本'],['加拿大','美国'],['澳大利亚']][i].includes(x.country)).length;return `<div style="flex:${num}"><div></div>${n} ${num}</div>`}).join('')}</div></section><section class="box">${line('Agent 动态',solo('go:agent','ArrowUpRight','查看 Agent 协作'),'03')}${agentLog()}</section><div class="row actions">${btn('compose','写邮件','PenLine')+btn('log','记跟进','Plus')+a}</div></div></div>`
+if(v==='B')return `${title('跨区工作台',btn('compose','写邮件','PenLine')+a,'SAT 12 DEC  /  2026')}${world()}<div class="legend">参考工作时段 09–18 时 · 固定冬季时差 · 点击刻度换算当地时间</div>
+<section class="manifest">${line('处理队列 &nbsp; <code>'+pad(l.filter(y=>showTask(y)).length)+'</code>',tabs(['全部','邮件','单据'],taskFilter,'task'))}
+<div class="task head"><time>时间</time><span></span><b class="tasktext">事项 / 公司</b><span>类别</span><span class="who">联系人</span><span></span></div>
+${queue(l.filter(showTask))}</section>${stats()}`
+focus=Math.min(focus,l.length-1)
+let [j,t,h,act]=l[focus],x=data[j]
+return `<div class="journal"><div class="index"><div class="over">DECEMBER &nbsp; / &nbsp; 2026</div><div class="date">12<sup>周六</sup></div><h1>工作日志</h1>${stats()}${btn('log','新增跟进','Plus','primary')}</div>
+<section class="agenda">${line('今日索引',sub(l.length+' 项'))}${queue(l,'folio')}</section>
+<section class="paper">${line('业务摘要',solo(act,'ArrowUpRight','打开对应事项'),'0'+(focus+1))}<div class="sheet"><div class="over">${esc(x.country+' / '+x.city)} · ${h}</div><h1>${esc(x.co)}</h1>${btn('detail:'+j,person(x),'','person')}${j===0?lamp():`<div class="quote">${esc(x.note)}</div>`}<h2>${t}</h2><p>${esc(x.need)}</p><div class="row">${btn(act,'打开'+h,'ArrowUpRight','primary')+btn('log:'+j,'记跟进','PenLine')}</div></div></section></div>`
+}
+
+const actions=x=>btn('compose:'+x.id,'写邮件','Mail')+btn('log:'+x.id,'记跟进','Plus','primary')
+const star=x=>solo('star:'+x.id,'Star',x.star?'取消重点':'标记重点',x.star?'starred':'')
+const doclist=x=>docs.filter(o=>o.id===x.id)
+const pairs=arr=>`<dl>${arr.map(([l,t])=>`<dt>${l}</dt><dd>${t}</dd>`).join('')}</dl>`
+const brief=x=>pairs([['客户阶段',state(x.stage)],['邮件开发',x.dev==='—'?'暂无开发记录':x.dev],['客户来源',esc(x.source)],['邮箱',esc(x.email)]])
+const story=x=>`<div class="stories">${[...x.logs,...(x.note?[[x.time,'沟通记录',x.note]]:[]),...(x.id===0?[['12/09','样品签收','DHL · Luma 01 两套已送达。'],['12/03','展会跟进','确认阅读区照明项目用灯。']]:[])].map(([time,t,b])=>`<div>${sub(esc(time))}<b>${esc(t)}</b><p>${esc(b)}</p></div>`).join('')||empty('还没有跟进记录')}</div>`
+const splitbar=()=>`<div role="separator" aria-label="调整详情宽度" aria-orientation="vertical" aria-valuemin="310" aria-valuemax="520" aria-valuenow="${split}" tabindex="0" class="split"></div>`
+const headerPerson=x=>`<div class="identity">${people(x)}<div class="grow"><h2>${esc(x.name)}</h2>${sub(esc(x.co+' · '+x.country))}</div>${star(x)}</div>`
+const quick=x=>`<section class="quick box">${line(v==='C'?'联系人档案':'快捷资料',`<div class="row">${solo('step:-1','ChevronLeft','上一位')+solo('step:1','ChevronRight','下一位')+solo('detail:'+x.id,'Maximize2','打开完整主页')+solo('toggle','X','收起资料')}</div>`)}
+<div class="qbody"><div>${headerPerson(x)}<div class="row">${actions(x)}</div></div>${brief(x)}<div><div class="over">采购需求</div><p>${esc(x.need)||'未填写'}</p>${x.id===0&&!decision?btn('go:agent','核对 Agent 建议','Orbit','tinted'):''}</div>
+<div>${line('最近跟进',btn('detail:'+x.id,'完整主页','ArrowUpRight','link'))}${story(x)}</div></div></section>`
+const filtered=()=>{let a=data.filter(x=>(filter==='全部'||(filter==='重点'?x.star:filter==='有样品'?doclist(x).some(y=>y.sample):x.dev==='已回复'))&&[x.name,x.co,x.email,x.city,x.country].join(' ').toLowerCase().includes(q.toLowerCase().trim()));return rev?a.reverse():a}
+function clients(){
+let rows=filtered()
+if(rows.length&&!rows.includes(customer()))id=rows[0].id
+let open=show&&rows.length,x=customer()
+return `<div class="clientpage">${title(v==='C'?'客户名录':'客户工作区',btn('new','新增客户','Plus','primary'),v==='C'?'DIRECTORY   /   '+pad(data.length):'')}
+<div class="bar">${tabs(['全部','重点','有样品','开发已回复'],filter,'filter')}<div class="row"><label class="find">${ic('Search')}<input type="search" id="q" placeholder="姓名、公司、地区" aria-label="搜索客户" value="${esc(q)}"></label>${solo('sort','ArrowUpDown','反转当前顺序',rev?'on':'')+solo('compact','List','切换行密度',compact?'on':'')+solo('toggle',v==='B'?'PanelBottom':'PanelRight','显示或收起快捷资料',open?'on':'')}</div></div>
+<div class="crm ${manual?'manual':''} ${open?'opened':''}"><div class="tablebox box"><div class="tableScroll"><div class="table ${compact?'dense':''}">
+<div class="tr th"><span>${v==='B'?'<span>联系人 · '+rows.length+'</span><span>公司</span><span>采购需求</span>':'联系人 · '+rows.length}</span><span>地区</span><span>客户阶段</span><span>等级</span><span>邮件开发</span><span>最近联系</span><span>操作</span></div>
+${rows.map(z=>`<div class="tr ${z===x&&open?'picked':''}" data-a="select:${z.id}"><div class="row">${star(z)}${btn('detail:'+z.id,v==='B'?person(z).replace('</small>','</small><small class="blurb">'+esc(z.need)+'</small>'):person(z),'','person','打开 '+z.name+' 主页')}</div><span>${esc(z.country)||'—'}</span><span>${state(z.stage)}</span><span><b class="grade av${Math.max(0,'SABC'.indexOf(z.grade))}">${z.grade}</b></span><span>${z.dev}</span><time>${z.time}</time><div class="row">${solo('select:'+z.id,'PanelRight','预览 '+z.name)+solo('compose:'+z.id,'Mail','给 '+z.name+' 写邮件')+solo('log:'+z.id,'Plus','为 '+z.name+' 记跟进')}</div></div>`).join('')}</div>${!rows.length?empty('没有匹配客户')+btn('clear','清空条件','RotateCcw'):''}</div></div>${open?(v!=='B'?splitbar():'')+quick(x):''}</div></div>`
+}
+const docrow=o=>btn('order:'+o.k,`<div class="grow"><b>${o.item}</b>${sub(o.ref+' · '+data[o.id].co)}</div>${state(o.state)}${ic('ChevronRight')}`,o.sample?'Package':'Boxes','docrow')
+function detail(){
+let x=customer(),co=data.filter(y=>y!==x&&y.co&&y.co===x.co),messages=inbox.filter(y=>y.id===id&&!y.unlinked)
+return `<div class="record">${btn('back','返回','ArrowLeft','link')}${title(esc(x.name),star(x)+actions(x),esc(x.co+'   /   '+x.country))}
+${tabs(['概况','跟进记录','邮件往来','样品与订单','公司联系人'],tab,'tab')}
+<div class="spread"><section class="box pad">${line('客户资料',state(x.stage))}${brief(x)}${pairs([['客户等级',x.grade],['首次沟通',x.id===0?'展会':x.id<9?'邮件':'未记录'],['地区',esc(x.city)||'—']])}<h3>采购需求</h3><p>${esc(x.need)||'未填写'}</p>${id===0?btn('go:agent',decision||'核对 Agent 建议','Orbit','tinted'):''}</section><section class="box pad">${tab==='概况'||tab==='跟进记录'?line('沟通时间线',btn('log','新增跟进','Plus','link'))+story(x):''}
+${tab==='邮件往来'?line('关联邮件',btn('compose','写邮件','Mail','link'))+(messages.map(y=>btn('message:'+y.m,esc(y.title),'Mail','docrow')).join('')+drafts.flatMap((y,i)=>y.id===id?[btn('draft:'+i,esc(y.title)+state(y.status),'FileText','docrow')]:[]).join('')||empty('暂无关联邮件')):''}
+${tab==='样品与订单'||tab==='概况'?line('样品与订单')+(doclist(x).map(docrow).join('')||empty('暂无关联单据')):''}
+${tab==='公司联系人'?line('同公司联系人')+(co.map(z=>btn('detail:'+z.id,person(z),'','docrow')).join('')||empty('暂无其他联系人')):''}</section></div></div>`
+}
+function orders(){
+let list=docs.filter(y=>orderFilter==='全部'||y.sample===(orderFilter==='样品单'))
+if(!list.includes(docs[k]))k=list[0].k
+let o=docs[k],x=data[o.id]
+return `${title('样品与订单',tabs(['全部','样品单','批量订单'],orderFilter,'orderFilter'))}<div class="spread"><section class="box pad">${line('关联单据',sub(list.length+' 笔'))}${list.map(y=>docrow(y).replace('class="docrow','class="docrow '+(y===o?'picked':''))).join('')}</section><section class="box pad">${line(o.ref,state(o.state))}<h1>${o.item}</h1>${btn('detail:'+x.id,person(x),'','person')}${pairs([['单据类型',o.sample?'样品单':'批量订单'],['数量',o.qty+' 套'],['客户阶段',state(x.stage)]])}${line(o.sample?'寄送批次':'发货批次')}${o.id===3?pairs([['01 / 空运','120 套 · 已送达']]):''}${pairs([[o.id===3?'02 / 海运':'01 / '+o.ship,(o.id===3?200:o.id===1?120:o.qty)+' 套 · '+o.date],['批次状态',state(o.batch)]])}${btn('batch','修改本批次','PenLine','primary')}<p class="muted">只更新选中的批次，单据进度和客户阶段保持独立。</p></section></div>`
+}
+function historyPage(){return `${title('跟进记录',btn('log','记跟进','Plus','primary'))}<section class="box pad">${data.flatMap(x=>[...x.logs,...(x.note?[[x.time,'沟通记录',x.note]]:[])].map(([time,t,body])=>({x,time,t,body}))).sort((a,b)=>Number(b.time===now)-Number(a.time===now)).map(({x,time,t,body})=>btn('detail:'+x.id,`<time>${time}</time>${person(x)}<span class="grow">${esc(t)}${sub(esc(body))}</span>${ic('ChevronRight')}`,'','docrow')).join('')}</section>`}
+const folders=['收件箱','待核对','待审核','草稿','已退回','已批准','回收站']
+const listFor=f=>f==='收件箱'?inbox:f==='待核对'?claim?[]:[{id:2,title:'Re: Kado / New purchasing address',unknown:true}]:drafts.filter(y=>y.status===f)
+const unknown={id:2,title:'Re: Kado / New purchasing address',body:'Hello,\n\nPlease use this new purchasing address for future correspondence. Could you send the reading lamp manual again?\n\nBest,\nEmi',unknown:true}
+function contextPanel(y){
+let x=data[y.id]
+if(!y||y.unlinked)return ''
+return `<section class="sidecontext box">${line(y.unknown?'建议关联':'业务上下文',sub('J / K 切换'))}${btn('detail:'+x.id,person(x),'','person')}${brief(x)}
+${doclist(x).map(docrow).join('')}${story(x)}${!y.unknown?btn('log:'+x.id,'记跟进','Plus'):''}</section>`
+}
+function mail(){
+let list=listFor(folder),obj=folder==='待核对'?unknown:folder==='收件箱'?inbox[m]:drafts[d]
+let choices=`<div class="folders">${folders.map(f=>btn('folder:'+f,f+' <code>'+listFor(f).length+'</code>','',folder===f?'on':'')).join('')}</div>`
+return `<div class="mailpage">${title('邮件中心',btn('compose','写邮件','PenLine','primary'),v==='C'?'CORRESPONDENCE':'')}${choices}
+<div class="mailbody ${reading?'reading':''}"><div class="mailitems box">${list.map(y=>{let x=data[y.id];return btn(y.unknown?'folder:待核对':y.status?'draft:'+drafts.indexOf(y):'message:'+y.m,`<div class="row"><b>${y.unlinked?'buy@kado.example':y.unknown?'Emi · 新地址':esc(x.name)}</b><time>${y.unknown?'16:10':y.status?'r'+y.rev:y.at}</time></div><strong>${esc(y.title)}</strong>${sub(y.unknown?'外部发件线索':y.status?y.by+' · '+y.purpose:esc(y.body.slice(0,75)))}`,'','mailitem '+(obj===y||y.unknown?'picked':''))}).join('')||empty('此分组为空')}</div>
+<section class="reader box">${list.length?letter(obj):empty(folder==='待核对'&&claim?'核对完成 · '+claim:'没有可显示的邮件')+btn('folder:收件箱','返回收件箱','ArrowLeft')}</section>${v==='B'&&list.length&&!reading?contextPanel(obj):''}</div></div>`
+}
+function letter(y){
+let x=data[y.id],out=y.status,u=y.unknown,from=u||y.external?'buy@kado.example':out?stub:x.email
+return `<div class="readtop"><div class="row">${solo('reading',reading?'Minimize2':'Maximize2',reading?'返回列表':'展开阅读')}${state(out|| (u?'待核对':y.unlinked?'未关联':'客户来信'))}${sub(out?y.by+' · 修订 '+y.rev+' · '+y.purpose:u?'外部已发送线索':y.at)}</div>${!u&&!y.unlinked?btn('detail:'+x.id,'客户档案','ArrowUpRight','link'):''}</div><div class="letter"><h2>${esc(y.title)}</h2><div class="sender">${esc(from)} ${ic('ArrowRight')} ${esc(out?y.to||x.email:stub)}</div><article>${esc(y.body)}</article>
+${u?`<div class="notice"><h3>核对发件人</h3><p>引用头与 12/08 外部已发邮件相符，原收件地址为 emi@kado.example。当前地址不同，请核对后再关联。</p>${btn('detail:2',person(x),'','person')}</div>`:y.reason?`<div class="notice">曾被驳回 · ${esc(y.reason)}<br>${out==='已批准'?'当前修订已模拟重新批准。':'修改或恢复后仍需人工重新批准。'}</div>`:''}</div>
+<div class="foot row">${u?btn('rejectLink','拒绝建议')+btn('link','核对并关联','Link2','primary') :y.unlinked?sub('已拒绝建议 · 保留原邮件'):!out?btn('log:'+x.id,'记跟进','Plus')+btn('reply','回复','Reply','primary'):out==='回收站'?btn('restore','恢复草稿','RotateCcw','primary'):solo('trash','Trash2','移到回收站')+btn('edit','编辑','PenLine')+(['待审核','已批准'].includes(out)?btn('reject','驳回'):'')+(out==='待审核'?btn('approve','人工批准','ShieldCheck','primary'):out==='已批准'?tag('仅模拟批准 · 未入队','green'):btn('submit','提交审核','Send','primary'))}</div>`
+}
+function agent(){
+return `${title('Agent 协作',btn('pause',paused?'恢复接入':'暂停接入',paused?'Play':'Pause'),'LOCAL AGENT  /  MCP')}
+<div class="notice row">${ic('ShieldCheck')}本机 Agent · ${paused?'接入已暂停，仍可人工处理已有记录':'共享身份 · 最近活动 16:28'} · 本例采用逐封审批</div>
+<div class="spread"><section class="box pad">${line('执行记录',sub('12 / 12'))}${agentLog()}${line('发信任务',state(drafts[0].status))}${btn('draft:0',esc(drafts[0].title),'FileText','docrow')}<p>人工审核只针对当前修订。模拟批准不会进入发送队列。</p></section>
+<section class="box pad">${line('采购需求变更',state(decision||'待核对'))}${btn('detail:0',person(data[0]),'','person')}<div class="diff">${sub('工作台原值 · 人工')}<p>${field}</p>${sub('本机 Agent · 建议值')}<p>${suggest}</p></div>${decision?tag('人工 · '+decision+' · 16:40','green'):`<div class="row">${btn('keep','保留原值')+btn('accept','采纳建议','Check','primary')}</div>`}</section></div>`
+}
+function settings(){return `${title('偏好设置')}<section class="box pad prefs">${line('外观',btn('theme',theme[v]==='light'?'切换深色':'切换浅色','Sun'))}${line('减少动效',btn('motion',reduce?'已开启':'跟随系统','Activity'))}${line('客户列表',btn('compact',compact?'紧凑':'标准','List'))}${line('快捷键')}<p>Ctrl K　搜索客户、邮件、跟进和页面　　Ctrl F　客户筛选　　B 方案下 J / K 切换客户或邮件</p><p>Alt 1 / 2 / 3　切换方案　　Esc　关闭对话框　　← →　调整分栏</p>${line('模拟数据',btn('reset','重新开始','RotateCcw'))}<p>所有操作仅保留在当前页面。刷新会还原示例，不会连接工作台或邮箱。时钟固定在 2026-12-12 16:40。</p></section>`}
+
+let timer,dialogFn,searching=false,scrolls={}
+function toast(t){clearTimeout(timer);$('#toast').textContent=t;timer=setTimeout(()=>$('#toast').textContent='',2400)}
+const input=(l,n,val='',type='text',req=true)=>`<label>${l}<input name="${n}" value="${esc(val)}" type="${type}" maxlength="150" ${req?'required':''}></label>`
+const area=(l,n,val='',req=true)=>`<label>${l}<textarea name="${n}" maxlength="4000" rows="5" ${req?'required':''}>${esc(val)}</textarea></label>`
+const select=(l,n,arr,chosen)=>`<label>${l}<select name="${n}">${arr.map((t,i)=>`<option value="${i}" ${chosen===i?'selected':''}>${esc(t)}</option>`).join('')}</select></label>`
+function modal(t,body,ok,fn){
+dialogFn=fn;searching=!ok
+dlg.innerHTML=`<form>${line('<span id="dialogTitle">'+t+'</span>',solo('close','X','关闭'))}<div class="formbody">${body}<div class="error" role="alert"></div></div>${ok?`<div class="foot row">${btn('close','取消')}<button type="submit" class="primary">${ok}</button></div>`:''}</form>`
+dlg.showModal();(dlg.querySelector('input,textarea,select')||dlg.querySelector('button')).focus()
+}
+dlg.addEventListener('submit',e=>{e.preventDefault();if(searching){$('#results button')?.click();return}
+let form=e.target,values=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,v.trim()]))
+if(Array.from(form.querySelectorAll('[required]')).some(z=>!values[z.name])){$('.error').textContent='请填写必填项';return}
+let err=dialogFn(values);if(err){$('.error').textContent=err;return}
+dlg.close();render()})
+function compose(j,edit,reply){
+let draft=edit?drafts[d]:null,x=data[j],orig=reply?inbox[m]:null
+modal(edit?'编辑草稿':reply?'回复来信':'写邮件',`<div class="notice">${stub} · 演示账户</div>`+(reply||edit?sub('收件人 · '+esc(draft?.to||(orig?.external?'buy@kado.example':x.email))):select('收件人','toIndex',data.map(z=>z.name+' · '+z.email),j))+select('邮件用途','purpose',['普通业务邮件','主动开发'],draft?.purpose==='主动开发'?1:0)+input('主题','title',draft?.title||(reply?'Re: '+orig.title:''))+area('正文','body',draft?.body||(reply?'Hi '+x.name.split(' ')[0]+',\n\n':''))+sub('仅保存在本页。编辑后原批准失效。'),'保存草稿',values=>{
+if(!edit&&!reply)j=+values.toIndex
+if(draft){Object.assign(draft,values,{rev:draft.rev+1,status:'草稿',by:'人工'})}
+else {d=drafts.length;drafts.push({...values,id:j,to:orig?.external?'buy@kado.example':data[j].email,rev:1,status:'草稿',by:'人工'})}
+drafts[d].purpose=+values.purpose?'主动开发':'普通业务邮件'
+page='mail';folder='草稿';reading=false;toast('模拟草稿已保存')
+})
+}
+function results(str){
+let needle=str.trim().toLowerCase()
+let entries=[...Object.entries(routes).map(([r,[l,i]])=>['go:'+r,l,i,'前往']),['new','新增客户','Plus','操作'],['compose','写邮件 · '+customer().name,'Mail','操作'],['log','记跟进 · '+customer().name,'PenLine','操作'],...folders.map(f=>['folder:'+f,f,'Inbox','邮件']),...data.map(x=>['detail:'+x.id,x.name+' · '+x.co,'UsersRound',x.email]),...inbox.map(x=>['message:'+x.m,x.title,'Mail',x.unlinked?'未关联':data[x.id].name]),...drafts.map((x,i)=>['draft:'+i,x.title,'FileText',x.status]),...docs.map(o=>['order:'+o.k,o.item,'Package',o.ref]),...data.flatMap(x=>[...x.logs,...(x.note?[[x.time,'沟通记录',x.note]]:[])].map(([t,l,b])=>['detail:'+x.id,l+' · '+b,'History',x.name]))]
+$('#results').innerHTML=entries.filter(([,l,,n])=>(l+n).toLowerCase().includes(needle)).map(([a,l,i,n])=>btn(a,'<span class="ell">'+esc(l)+'</span>'+sub(esc(n)),i,'result')).join('')||empty('无匹配记录')
+}
+function chooseFolder(f){folder=f;page='mail';reading=false;let y=listFor(f)[0];if(y?.status)d=drafts.indexOf(y);if(f==='收件箱')m=0}
+function changeStatus(s){drafts[d].status=folder=s;toast('模拟记录 · '+s)}
+function act(a){
+let [action,b]=a.split(':'),j=b===undefined?id:+b,x=data[j],y=drafts[d],o=docs[k]
+if(action==='close'){dlg.close();return}
+if(dlg.open)dlg.close()
+switch(action){
+case 'mode':v=b;history.replaceState(null,'','#'+v);break
+case 'go':manual=false;page=b;reading=false;break
+case 'theme':theme[v]=theme[v]==='dark'?'light':'dark';break
+case 'motion':reduce=!reduce;break
+case 'compact':compact=!compact;break
+case 'reset':return modal('还原演示','将清空本页模拟操作，恢复初始案例。','还原',()=>{location.reload()})
+case 'zone':zone=j?(zone+j+24)%24:16;break
+case 'hour':zone=j;break
+case 'task':taskFilter=b;break
+case 'focus':focus=j;break
+case 'command':modal('搜索与命令','<input id="cmd" aria-label="搜索与命令" placeholder="输入客户、主题、单据或操作…" autocomplete="off"><div id="results"></div>');results('');return
+case 'filter':manual=false;filter=b;show=true;break
+case 'sort':rev=!rev;break
+case 'clear':q='';filter='全部';break
+case 'step':{let a=filtered();if(!a.length)break;id=a[(a.indexOf(customer())+j+a.length)%a.length].id;break}
+case 'select':manual=true;id=j;show=true;break
+case 'toggle':show=window.innerWidth<870&&v!=='B'&&!manual?true:!show;manual=show;break
+case 'star':x.star=!x.star;toast(x.star?'已标记重点':'已取消重点');break
+case 'detail':if(page!=='detail')back=page;page='detail';id=j;tab='概况';break
+case 'back':page=back;break
+case 'tab':tab=b;break
+case 'order':page='orders';if(orderFilter!=='全部'&&(orderFilter==='样品单')!==docs[j].sample)orderFilter='全部';k=j;break
+case 'orderFilter':orderFilter=b;break
+case 'batch':{let list=['待发出','运输中','已送达','异常','已取消'];return modal('修改批次状态',sub(o.ref+' · '+o.ship)+select('状态','batch',list,list.indexOf(o.batch)),'保存本批次',z=>{o.batch=list[z.batch];toast('批次已更新 · 单据与阶段未改动')})}
+case 'new':return modal('新增客户',input('联系人','name')+input('公司','co')+input('邮箱','email','','email')+input('国家或地区','country')+area('采购需求（选填）','need','',false),'保存模拟客户',z=>{
+if(data.some(x=>x.email.toLowerCase()===z.email.toLowerCase()))return '已有相同邮箱，请先查看对应客户。'
+id=data.length;data.push({...z,id,time:now,dev:'—',grade:'—',stage:'待开发',note:'',source:'未记录',city:'',logs:[]});filter='全部';q='';page='detail';tab='概况';back='clients';toast('客户已添加到本页')})
+case 'log':return modal('新增跟进',select('客户','client',data.map(x=>x.name),j)+select('沟通方式','by',['邮件','电话','WhatsApp','展会'],0)+area('沟通详情','body')+input('客户反馈（选填）','feedback','','text',false),'保存跟进',z=>{let c=data[z.client];c.logs.unshift([now,['邮件','电话','WhatsApp','展会'][z.by],z.body+(z.feedback?' ｜ 反馈 · '+z.feedback:'')]);c.time=now;toast('跟进已记录 · '+c.name)})
+case 'message':page='mail';folder='收件箱';m=j;id=inbox[m].id;reading=false;break
+case 'draft':page='mail';d=j;folder=drafts[d].status;id=drafts[d].id;reading=false;break
+case 'folder':chooseFolder(b);break
+case 'reading':reading=!reading;break
+case 'reply':return compose(inbox[m].id,false,true)
+case 'edit':return compose(y.id,true,false)
+case 'compose':return compose(page==='mail'&&b===undefined?(folder==='收件箱'?inbox[m].id:folder==='待核对'?id:listFor(folder).length?drafts[d].id:id):j)
+case 'submit':changeStatus('待审核');break
+case 'trash':return modal('移到回收站','保留正文与审核记录，原批准将失效。','移到回收站',()=>{changeStatus('回收站')})
+case 'restore':changeStatus('草稿');break
+case 'approve':return modal('人工批准 · 模拟',pairs([['账户',stub],['收件人',esc(y.to||data[y.id].email)],['修订',y.rev],['主题',esc(y.title)]])+'<article>'+esc(y.body)+'</article>'+sub('只标记当前模拟修订，无发送能力。'),'确认模拟批准',()=>{changeStatus('已批准')})
+case 'reject':return modal('驳回草稿',area('驳回说明（选填）','reason','',false)+sub('重新编辑或恢复后，仍需人工批准。'),'确认驳回',z=>{y.reason=z.reason||'未填写说明';changeStatus('已退回')})
+case 'link':case 'rejectLink':{let yes=action==='link';return modal(yes?'核对并关联':'拒绝关联建议',yes?select('将 buy@kado.example 的本封邮件关联至','client',data.map(y=>y.name+' · '+y.co),2)+sub('不会覆盖原联系邮箱。'):'此建议将退出待核对列表，保留原始邮件。',yes?'确认关联':'拒绝建议',z=>{
+claim=yes?'已关联 '+data[z.client].name:'已拒绝建议';inbox.push({...unknown,unknown:false,id:yes?+z.client:2,m:inbox.length,external:true,at:'16:10',unlinked:!yes});toast(claim)})}
+case 'pause':paused=!paused;toast(paused?'模拟接入已暂停':'模拟接入已恢复');break
+case 'keep':decision='已保留原值';break
+case 'accept':return modal('采纳采购需求建议',pairs([['原值',field],['建议值',suggest]]),'确认采纳',()=>{data[0].need=suggest;decision='已采纳';toast('Lena Vogt · 采购需求已更新')})
+}
+render(action)
+}
+let prior='',manual=false
+function render(action){
+let old=document.activeElement?.dataset.a
+if(prior)scrolls[prior]=['.work','.tableScroll','.mailitems','.agenda','.reader'].map(q=>$(q)?.scrollTop||0)
+document.body.className=v+' '+theme[v]+(reduce?' reduce':'')
+root.innerHTML=shell()
+root.querySelectorAll('nav .on').forEach(t=>t.setAttribute('aria-current','page'))
+root.querySelectorAll('.modes button,.tabs button,.folders button,.mailitem,.task[data-a^="focus:"],.starred').forEach(t=>t.setAttribute('aria-pressed',t.matches('.on,.picked,.starred')))
+root.querySelectorAll('.zones button').forEach(t=>t.tabIndex=-1)
+let here=v+page
+let restore=scrolls[here]||[]
+;['.work','.tableScroll','.mailitems','.agenda','.reader'].forEach((q,i)=>{let el=$(q);if(el)el.scrollTop=(q==='.reader'&&['folder','draft','message'].includes(action))?0:restore[i]||0})
+if(old)root.querySelector('button[data-a="'+CSS.escape(old)+'"]')?.focus({preventScroll:true})
+if(action==='step')$('.tr.picked')?.scrollIntoView({block:'nearest'})
+if(prior!==here&&page==='clients')$('.tr.picked')?.scrollIntoView({block:'nearest'})
+prior=here
+}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-a]');if(t)act(t.dataset.a)})
+document.addEventListener('input',e=>{let t=e.target;if(t.id==='cmd')results(t.value);if(t.id==='q'){q=t.value;let pos=t.selectionStart;render();$('#q').focus();$('#q').setSelectionRange(pos,pos)}})
+addEventListener('hashchange',()=>{let a=location.hash.slice(1);if(Object.hasOwn(names,a)&&v!==a){v=a;render()}})
+function resize(n){split=Math.min(520,Math.max(310,n));root.style.setProperty('--rail',split+'px');$('.split')?.setAttribute('aria-valuenow',split)}
+document.addEventListener('pointerdown',e=>{if(!e.target.matches('.split'))return
+let t=e.target,start=e.clientX,before=split;t.setPointerCapture(e.pointerId);t.onpointermove=ev=>resize(before+start-ev.clientX);t.onlostpointercapture=()=>t.onpointermove=null})
+document.addEventListener('keydown',e=>{
+if(e.isComposing)return
+let key=e.key.toLowerCase()
+if(dlg.open){if(searching&&['arrowup','arrowdown'].includes(key)){e.preventDefault();let all=[$('#cmd'),...document.querySelectorAll('.result')];all[(all.indexOf(document.activeElement)+(key==='arrowup'?-1:1)+all.length)%all.length].focus()}return}
+if(v==='B'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&['j','k'].includes(key)&&!e.target.matches('input,textarea,select')){
+let step=key==='j'?1:-1
+if(page==='clients'&&filtered().length)act('step:'+step)
+if(page==='mail'){let items=listFor(folder);if(items.length>1){let next=items[(items.indexOf(folder==='收件箱'?inbox[m]:drafts[d])+step+items.length)%items.length];act(next.status?'draft:'+drafts.indexOf(next):'message:'+next.m);$('.mailitem.picked')?.scrollIntoView({block:'nearest'})}}
+return}
+if(e.ctrlKey&&key==='k'){e.preventDefault();act('command')}
+if(e.ctrlKey&&key==='f'&&$('#q')){e.preventDefault();$('#q').focus()}
+if(e.altKey&&['1','2','3'].includes(key)){e.preventDefault();act('mode:'+'ABC'[+key-1])}
+if(e.target.matches('.split')&&['arrowleft','arrowright','home','end','enter'].includes(key)){e.preventDefault();if(key==='enter')act('toggle');else resize(key==='home'?310:key==='end'?520:split+(key==='arrowleft'?16:-16))}
+if(key==='escape'&&manual&&page==='clients')act('toggle');if(key==='escape'&&reading)act('reading')
+})
+render()
+</script></body></html>

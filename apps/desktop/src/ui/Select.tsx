@@ -4,7 +4,7 @@ import * as RadixSelect from '@radix-ui/react-select'
 import * as Popover from '@radix-ui/react-popover'
 import { Command } from 'cmdk'
 import { Check, ChevronDown, ChevronUp, Search } from 'lucide-react'
-import { colorStyle, levelStatusStyle } from './colors'
+import { colorStyle, levelStatusStyle, statusSurface } from './colors'
 import './select.css'
 
 type Choice = { value: string; label: string; disabled: boolean; group?: string }
@@ -52,7 +52,9 @@ export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ chi
     if (typeof forwardedRef === 'function') forwardedRef(node)
     else if (forwardedRef) forwardedRef.current = node
   }
-  const buttonProps = { ...props, id, disabled, autoFocus, ref: assign, className: `ftw-select-trigger ${className}`,
+  const centerStatus = statusField === 'level' || statusField === 'stage'
+  const surface = statusSurface(statusField, selected?.value)
+  const buttonProps = { ...props, style: surface ? { ...props.style, ...surface } : props.style, 'data-tinted': surface ? true : undefined, 'data-center-status': centerStatus || undefined, id, disabled, autoFocus, ref: assign, className: `ftw-select-trigger ${className}`,
     'aria-required': required, 'data-empty': !current }
   const mirror = <select hidden aria-hidden="true" tabIndex={-1} ref={native} value={current} disabled={disabled} required={required} name={name}
     onInvalid={event => { event.preventDefault(); trigger.current?.focus(); toggle(true) }}
@@ -67,11 +69,11 @@ export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ chi
   if (search) return <span className="ftw-select-control">
     <Popover.Root open={open} onOpenChange={toggle}>
       <Popover.Trigger asChild><button {...buttonProps} type="button" role="combobox" aria-expanded={open} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); toggle(true) } }}>{content}</button></Popover.Trigger>
-      <Popover.Portal container={container}><Popover.Content className="ftw-select-popup ftw-combobox" align="start" sideOffset={5} collisionPadding={10}>
+      <Popover.Portal container={container}><Popover.Content data-center-status={centerStatus || undefined} className="ftw-select-popup ftw-combobox" align="start" sideOffset={5} collisionPadding={10}>
         <Command label={props['aria-label'] ?? '选择选项'}>
           <div className="ftw-select-search"><Search aria-hidden="true" /><Command.Input placeholder="搜索选项…" autoFocus /></div>
           <Command.List><Command.Empty>没有匹配的选项</Command.Empty>
-            {choices.map(choice => <Command.Item key={choice.value} value={choice.value || empty} keywords={[choice.label, choice.group ?? '']} disabled={choice.disabled} onSelect={() => choose(choice.value)}>
+            {choices.map(choice => <Command.Item style={statusSurface(statusField, choice.value)} key={choice.value} value={choice.value || empty} keywords={[choice.label, choice.group ?? '']} disabled={choice.disabled} onSelect={() => choose(choice.value)}>
               <span>{optionLabel(choice)}</span>{current === choice.value && <Check aria-hidden="true" />}
             </Command.Item>)}
           </Command.List>
@@ -83,9 +85,9 @@ export const Select = forwardRef<HTMLButtonElement, Props>(function Select({ chi
   return <span className="ftw-select-control">
     <RadixSelect.Root value={current || empty} onValueChange={next => choose(next === empty ? '' : next)} open={open} onOpenChange={toggle} disabled={disabled}>
       <RadixSelect.Trigger {...buttonProps}>{content}</RadixSelect.Trigger>
-      <RadixSelect.Portal container={container}><RadixSelect.Content className="ftw-select-popup" position="popper" align="start" sideOffset={5} collisionPadding={10}>
+      <RadixSelect.Portal container={container}><RadixSelect.Content data-center-status={centerStatus || undefined} className="ftw-select-popup" position="popper" align="start" sideOffset={5} collisionPadding={10}>
         <RadixSelect.ScrollUpButton className="ftw-select-scroll"><ChevronUp aria-hidden="true" /></RadixSelect.ScrollUpButton>
-        <RadixSelect.Viewport>{choices.map(choice => <RadixSelect.Item className="ftw-select-item" key={choice.value} value={choice.value || empty} disabled={choice.disabled}>
+        <RadixSelect.Viewport>{choices.map(choice => <RadixSelect.Item style={statusSurface(statusField, choice.value)} className="ftw-select-item" key={choice.value} value={choice.value || empty} disabled={choice.disabled}>
           <RadixSelect.ItemText>{optionLabel(choice)}</RadixSelect.ItemText><RadixSelect.ItemIndicator><Check aria-hidden="true" /></RadixSelect.ItemIndicator>
         </RadixSelect.Item>)}</RadixSelect.Viewport>
         <RadixSelect.ScrollDownButton className="ftw-select-scroll"><ChevronDown aria-hidden="true" /></RadixSelect.ScrollDownButton>

@@ -97,6 +97,12 @@ async fn query_contacts(
          COALESCE((SELECT product_text FROM customer_interests i WHERE i.contact_id=c.id ORDER BY position LIMIT 1),'') primary_interest,
          (SELECT value FROM contact_methods WHERE contact_id = c.id AND kind = 'email'
             ORDER BY is_primary DESC, position LIMIT 1) AS email,
+         (SELECT value FROM contact_methods WHERE contact_id = c.id AND kind = 'phone'
+            ORDER BY is_primary DESC, position LIMIT 1) AS phone,
+         (SELECT value FROM contact_methods WHERE contact_id = c.id AND kind = 'whatsapp'
+            ORDER BY is_primary DESC, position LIMIT 1) AS whatsapp,
+         (SELECT value FROM contact_methods WHERE contact_id = c.id AND kind = 'linkedin'
+            ORDER BY is_primary DESC, position LIMIT 1) AS linkedin,
          outreach.*, {GENERAL_SYNC_COLUMNS}", display_state_sql("sample_status"),
     ));
     if preview {
@@ -150,6 +156,9 @@ async fn query_contacts(
             sample_status: row.get("sample_status"),
             sample_order_count: row.get("sample_order_count"),
             email: row.get("email"),
+            phone: row.get("phone"),
+            whatsapp: row.get("whatsapp"),
+            linkedin: row.get("linkedin"),
             last_contact_at: row.get("effective_last"),
             archived_at: row.get("archived_at"),
             source: row.get("source"),

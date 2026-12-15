@@ -42,6 +42,7 @@ export type AgentRunRecord =
 export type AgentRun = { record: AgentRunRecord; state: Exclude<AgentRunFilter, 'all'>; occurred_at: number }
 export type AgentMailJob = { id: string; draft_id: string; contact_id: string; contact_name: string; subject: string;
   purpose: string; state: string; outcome: string | null; occurred_at: number; can_cancel: boolean; can_reopen: boolean }
+export type MailJobReceipt = { kind: 'mail_job_updated'; job_id: string; draft_id: string; draft_revision: number; state: 'cancelled' | 'draft_ready' }
 export type MailJobAction = 'cancel' | 'reopen'
 export type MailAnalytics = {
   days: number; include_legacy: boolean
@@ -59,7 +60,7 @@ type Reply = DashboardData
   | { kind: 'search'; counts: Record<SearchCategory, number>; rows: SearchHit[] }
   | { kind: 'agent_runs'; counts: Record<AgentRunFilter, number>; rows: AgentRun[] }
   | { kind: 'agent_run_mail'; rows: AgentMailJob[]; has_more: boolean }
-  | { kind: 'mail_job_updated'; job_id: string; draft_id: string; draft_revision: number; state: 'cancelled' | 'draft_ready' }
+  | MailJobReceipt
   | { kind: 'mail_analytics'; data: MailAnalytics }
   | { kind: 'backups'; directory: string; rows: Backup[] }
   | { kind: 'backup_inspection'; filename: string; schema_version: number; customers: number; mail_records: number; objects: number }

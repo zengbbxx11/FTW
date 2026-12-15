@@ -1,15 +1,18 @@
 import { Select } from '../ui/Select'
-import { useState, type CSSProperties } from 'react'
+import { usePendingEdit } from '../ui/LeaveGuard'
+import { mailCall, mailError } from '../mail/api'
+import { FlightMap } from './FlightMap'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowRight, ArrowUp, Bot, Check, ClipboardCheck, Clock, FileText, History, Inbox, Mail,
-  MessageSquare, Package, Plus, RotateCcw, Send, SlidersHorizontal, TriangleAlert, Upload, UsersRound, X } from 'lucide-react'
+  MessageSquare, Package, Plus, RefreshCw, UserSearch, RotateCcw, Send, SlidersHorizontal, TriangleAlert, Upload, UsersRound, X } from 'lucide-react'
 import { activityTypes, dateLabel, sourceLabel } from '../crm/api'
 import { Empty } from '../crm/components'
 import { IconButton } from '../ui/WorkbenchUI'
 import { DataError } from './DataError'
 import { send, type DashboardData } from './api'
 
-export type DashboardLink = 'customers' | 'sent' | 'waiting' | 'replied' | 'mail' | 'activities' | 'agent' | 'analytics' | 'new' | 'csv' | 'review' | 'approvals' | 'sync'
+export type DashboardLink = 'customers' | 'sent' | 'waiting' | 'replied' | 'mail' | 'activities' | 'agent' | 'analytics' | 'new' | 'csv' | 'review' | 'approvals' | 'sync' | 'changes' | 'queue' | 'unknown' | 'failed' | 'candidates' | 'samples'
 type Widget = 'metrics' | 'recent' | 'progress' | 'trend' | 'agent' | 'quick'
 type Period = 7 | 14 | 30
 type Layout = { order: Widget[]; hidden: Widget[]; compact: boolean; period: Period }
@@ -38,12 +41,29 @@ const agentOperations: Record<string, string> = { create: '新建', update: '更
   enqueue: '入队', edit: '编辑', request_approval: '提交审核', save_company_record: '保存公司档案',
   set_company_membership: '调整公司归属', create_company_contact: '新增公司联系人' }
 
+function LocalClock() {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 15000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return <time className="dashboard-eyebrow" dateTime={now.toISOString()}>
+    {now.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' })}
+    {' · '}{now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}
+  </time>
+}
+
 export function Dashboard({ navigate, openActivity }: { navigate: (link: DashboardLink) => void; openActivity: (id: string) => void }) {
   const [layout, setLayout] = useState(readLayout)
   const [editing, setEditing] = useState<Layout | null>(null)
   const [period, setPeriod] = useState<Period>(layout.period)
   const [storageError, setStorageError] = useState(false)
   const query = useQuery({ queryKey: ['dashboard'], queryFn: () => send({ action: 'dashboard' }, 'dashboard') })
+  usePendingEdit('工作台布局', !!editing && editing !== layout)
+  const queue = useQuery({
+    queryKey: ['mail-queue-summary', null],
+    queryFn: () => mailCall({ action: 'queue_summary', contact_id: null }, 'queue_summary'),
+  })
   const current = editing ?? layout
   function saveLayout() {
     if (!editing) return
@@ -90,7 +110,12 @@ export function Dashboard({ navigate, openActivity }: { navigate: (link: Dashboa
       case 'progress': return <Progress data={data} open={() => navigate('analytics')} />
       case 'trend': return <Trend data={data} period={editing?.period ?? period} setPeriod={setPeriod} editing={Boolean(editing)} />
       case 'agent': return <section className="panel dashboard-panel">
-        <PanelHeading label={widgetLabels.agent} action="任务中心" onClick={() => navigate('agent')} />
+        <div className="section-heading"><h2>{widgetLabels.agent}</h2>
+          <div className="row-actions">
+            <button type="button" className="text-button" onClick={() => navigate('changes')}>核对数据变更</button>
+            <button type="button" className="button" onClick={() => navigate('agent')}>任务中心</button>
+          </div>
+        </div>
         {data.agent.length ? <ul className="dashboard-agent">{data.agent.slice(0, current.compact ? 2 : 3).map((event, index) =>
           <li key={`${event.entity_id}:${event.occurred_at}:${index}`}><Bot aria-hidden="true" /><div>
             <strong>{agentOperations[event.operation] ?? event.operation} · {agentEntities[event.entity] ?? event.entity}</strong>
@@ -99,6 +124,8 @@ export function Dashboard({ navigate, openActivity }: { navigate: (link: Dashboa
       case 'quick': return <section className="panel dashboard-panel">
         <PanelHeading label={widgetLabels.quick} />
         <div className="dashboard-quick">
+          <button type="button" className="button" onClick={() => navigate('candidates')}><UserSearch aria-hidden="true" />候选客户</button>
+          <button type="button" className="button" onClick={() => navigate('samples')}><Package aria-hidden="true" />样品与订单</button>
           <button type="button" className="button" onClick={() => navigate('new')}><Plus aria-hidden="true" />新增客户</button>
           <button type="button" className="button" onClick={() => navigate('csv')}><Upload aria-hidden="true" />导入客户 CSV</button>
           <button type="button" className="button" onClick={() => navigate('mail')}><Inbox aria-hidden="true" />打开收件箱</button>
@@ -111,8 +138,10 @@ export function Dashboard({ navigate, openActivity }: { navigate: (link: Dashboa
   const defaultArrangement = visible.length === defaults.order.length && visible.every((widget, index) => widget === defaults.order[index])
   const renderWidget = (widget: Widget) => <div key={widget} className="dashboard-widget" data-widget={widget}>{panel(widget)}</div>
   return <div className="dashboard-workspace" data-density={current.compact ? 'compact' : 'standard'}>
-    <header className="page-heading dashboard-heading">
-      <div><span className="dashboard-eyebrow">你的本地工作空间</span><h1>{editing ? '自定义工作台布局' : '工作台'}</h1><p>{editing ? '调整卡片的显示、顺序和默认邮件趋势范围' : '客户开发、邮件待办与近期业务动态'}</p></div>
+    <header className="page-heading dashboard-heading" data-editing={Boolean(editing)}>
+      {!editing && <FlightMap />}
+      <div>{editing ? <><h1>自定义工作台布局</h1><p>调整卡片的显示、顺序和默认邮件趋势范围</p></> :
+        <><LocalClock /><h1>今日工作</h1></>}</div>
       <div className="row-actions">{editing ? <>
         <button type="button" className="button" onClick={() => { setEditing(null); setStorageError(false) }}><X aria-hidden="true" />取消</button>
         <button type="button" className="button" onClick={() => setEditing(defaults)}><RotateCcw aria-hidden="true" />恢复默认布局</button>
@@ -121,15 +150,44 @@ export function Dashboard({ navigate, openActivity }: { navigate: (link: Dashboa
         <button type="button" className="button" onClick={() => setEditing(layout)}><SlidersHorizontal aria-hidden="true" />自定义布局</button>
         <button type="button" className="button primary" onClick={() => navigate('new')}><Plus aria-hidden="true" />新增客户</button>
       </>}</div>
+      {!editing && data && <div className="dashboard-attention" aria-label="待办和同步异常">
+        <button type="button" onClick={() => navigate('approvals')}>
+          <strong>{data.pending}</strong><span><ClipboardCheck aria-hidden="true" />待审核邮件</span>
+        </button>
+        <button type="button" onClick={() => navigate('review')}>
+          <strong>{data.unmatched}</strong><span><Inbox aria-hidden="true" />客户来信待核对</span>
+        </button>
+        <button type="button" data-warning={data.issues.length > 0} onClick={() => navigate('sync')}>
+          <strong>{data.issues.length === 8 ? '8+' : data.issues.length}</strong><span><TriangleAlert aria-hidden="true" />邮箱同步异常</span>
+        </button>
+      </div>}
     </header>
+    {!editing && <section className="dashboard-dispatch" aria-label="邮件发送和同步">
+      <div className="dashboard-dispatch-line">
+        <h2><Send aria-hidden="true" />邮件发送</h2>
+        {([['queue','发送队列'], ['failed','提交失败'], ['unknown','结果未知']] as const).map(([key, label]) =>
+          <button type="button" key={key} data-alert={key !== 'queue' && !!queue.data?.[key]} onClick={() => navigate(key)}>
+            {label}<strong>{queue.data?.[key] ?? '—'}</strong><ArrowRight aria-hidden="true" />
+          </button>)}
+        <button type="button" className="dashboard-refresh" disabled={query.isFetching || queue.isFetching}
+          onClick={() => { void query.refetch(); void queue.refetch() }}>
+          <RefreshCw aria-hidden="true" />{query.isFetching || queue.isFetching ? '刷新中' : '刷新概况'}
+        </button>
+      </div>
+      {queue.isError && <p role="alert">发送统计暂不可用，请打开发送队列核对。</p>}
+      {!!queue.data?.unknown && <p role="status">有邮件提交结果未知，请先核对邮箱和业务记录，避免重复发送。</p>}
+      {!!data?.issues.length && <details>
+        <summary>查看同步异常 · 最多显示最近 8 条</summary>
+        {data.issues.map((issue, index) => <div key={index}>
+          <strong>{issue.title}</strong><span>{mailError(issue.detail)}</span>
+          <time>{issue.occurred_at ? dateLabel(issue.occurred_at) : '暂无同步时间'}</time>
+          <button type="button" className="text-button" onClick={() => navigate('sync')}>收件设置</button>
+        </div>)}
+      </details>}
+    </section>}
     {query.isPending && <Empty>正在读取工作台…</Empty>}
     {query.isError && <DataError error={query.error} />}
     {data && <>
-      {!editing && <div className="dashboard-attention" aria-label="待办和同步异常">
-        <button type="button" className="button" onClick={() => navigate('approvals')}><ClipboardCheck aria-hidden="true" />待审核邮件 <strong>{data.pending}</strong></button>
-        <button type="button" className="button" onClick={() => navigate('review')}><Inbox aria-hidden="true" />客户来信待核对 <strong>{data.unmatched}</strong></button>
-        {data.issues.length > 0 && <button type="button" className="button" onClick={() => navigate('sync')}><TriangleAlert aria-hidden="true" />邮箱同步异常 <strong>{data.issues.length}</strong></button>}
-      </div>}
       <div className={editing ? 'dashboard-settings' : undefined}>
         <div className="dashboard-widgets" data-editing={Boolean(editing)} aria-label="工作台卡片" inert={editing !== null}>
           {defaultArrangement ? <>

@@ -38,7 +38,9 @@ async function fixture(page, testColors = false) {
         customer_source: 'agent_research', customer_level: testColors ? ['重点客户', 'level-fixture-custom', 'level-fixture-old'][index] : '', stage: 'prospect', first_contact_channel: '', primary_language: '',
         main_need: '隔离测试采购需求', sample_status: '', bulk_order_status: '', first_contact_at: null,
         last_contact_at: null, website_url: '', alibaba_buyer_id: '', notes: '',
-        methods: [{ id: 'method-' + index, kind: 'email', value: `fixture${index}@example.test`, label: '', is_primary: true, is_verified: false }],
+        methods: [{ id: 'method-' + index, kind: 'email', value: `fixture${index}@example.test`, label: '', is_primary: true, is_verified: false },
+          { id: 'extra-email-' + index, kind: 'email', value: `other${index}@example.test`, label: '', is_primary: false, is_verified: false },
+          ...['phone', 'whatsapp', 'linkedin'].map((kind, position) => ({ id: kind + index, kind, value: `${kind}-fixture-${position}`, label: '', is_primary: true, is_verified: false }))],
         interests: [{ id: 'interest-' + index, product_text: '测试产品', intent_quantity: 12, quantity_is_estimate: false, requirement: '' }] },
     }))
     const rows = records.map(record => ({
@@ -99,6 +101,18 @@ async function fixture(page, testColors = false) {
       const command = payload.command ?? {}
       const action = command.action
       counters.push({ channel, action, id: command.id, query: command.query, nested: command.command, key: command.key, color: command.color })
+      if (action === 'company_directory' || action === 'company_directory_item') {
+        const row = { anchor_id: 'contact-0', profile_id: null, name: 'Nordform Studio', regions: '英国', contacts: 3,
+          contacted: 2, last_contact_at: 1797033600, favorite: false, sample_orders: 2, sample_active: 2, bulk_orders: 1, bulk_active: 1,
+          recent_activity: null, recent_activity_at: null }
+        return action === 'company_directory_item' ? { kind: action, row }
+          : { kind: action, rows: [row], total: 1, has_more: false, stats: { all: 1, favorite: 0, sample: 1, bulk: 1 } }
+      }
+      if (channel === 'data_request' && action === 'search') return {
+        kind: 'search', counts: { all: 1, customer: 1, mail: 0, file: 0, activity: 0 },
+        rows: [{ category: 'customer', target: { record_type: 'customer', id: 'contact-0' },
+          title: '示例客户甲', detail: '示例公司 0', preview: '示例', occurred_at: 1797033600 }],
+      }
       if (action === 'get_status_colors') return { kind: 'status_colors', colors: window.fixture.savedColors() }
       if (action === 'update_status_color' || action === 'save_status_colors') {
         if (colorDelay) await new Promise(resolve => setTimeout(resolve, colorDelay))
@@ -113,6 +127,9 @@ async function fixture(page, testColors = false) {
       }
       if (action === 'orders') return { kind: 'orders', data: { kind: 'list', orders: [], unassigned_sample_activities: 0 } }
       if (action === 'list_views') return { kind: 'views', views: structuredClone(views) }
+      if (action === 'customer_quality') return { kind: 'customer_quality', counts: [['duplicate', 1]], active_customers: 3,
+        rows: [{ category: 'duplicate', contact_id: 'contact-0', other_id: 'contact-1', contact_name: names[0],
+          other_name: names[1], detail: 'domain', draft_id: null }], has_more: false }
       if (action === 'list_contacts') {
         const query = command.query || {}
         const matching = rows.filter(row => (!query.keyword || row.display_name.includes(query.keyword)) &&
@@ -206,6 +223,90 @@ async function run() {
   try {
     browser = await chromium.launch({ headless: true, ...(process.env.FTW_BROWSER_EXECUTABLE ? { executablePath: process.env.FTW_BROWSER_EXECUTABLE } : {}) })
     {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+      page.setDefaultTimeout(8000)
+      await fixture(page)
+      await page.goto('http://127.0.0.1:' + server.address().port + '/?strict_csp=1')
+      await require('./neo-workspace-cases.cjs').checkWorkspace(page)
+      await page.close()
+    }
+    {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+      page.setDefaultTimeout(8000)
+      await fixture(page)
+      await page.goto('http://127.0.0.1:' + server.address().port + '/?strict_csp=1')
+      const quick = page.locator('.contact-drawer[open]')
+      const grip = quick.getByRole('separator', { name: '调整客户详情宽度' })
+      await grip.press('Home')
+      assert.equal(await grip.getAttribute('aria-valuenow'), '340')
+      await page.getByRole('button', { name: '收起快捷资料' }).click()
+      await quick.waitFor({ state: 'hidden' })
+      await page.getByRole('button', { name: '展开快捷资料' }).click()
+      await quick.waitFor()
+      await page.getByRole('button', { name: '工作清单范围' }).click()
+      await page.getByText('工作清单显示重点客户', { exact: false }).waitFor()
+      await page.keyboard.press('Escape')
+      await page.locator('.theme-toggle').click()
+      await page.reload()
+      await page.locator('html[data-ftw-theme=dark] .contact-drawer[open]').waitFor()
+      assert.equal(await grip.getAttribute('aria-valuenow'), '340')
+      await page.locator('.workspace-search').click()
+      await page.locator('[cmdk-input]').waitFor()
+      await page.keyboard.press('Escape')
+      await page.locator('.workspace-search:focus').waitFor()
+      const commands = page.locator('.command-center')
+      const commandInput = commands.locator('[cmdk-input]')
+      const searchCalls = () => page.evaluate(() => window.fixture.counters.filter(item => item.action === 'search').length)
+      const before = await searchCalls()
+      await page.keyboard.press('Control+Shift+k')
+      await commands.locator('[data-local=true]').getByText('打开客户主页').waitFor()
+      await commands.locator('.command-groups').getByText('邮件中心').click()
+      await commandInput.fill('邮件 失败')
+      await commands.locator('[cmdk-item][aria-selected=true]').filter({ hasText: '发送失败' }).waitFor()
+      await page.waitForTimeout(310)
+      assert.equal(await searchCalls(), before, '只查操作不应触发业务检索')
+      assert.equal(await commands.locator('[cmdk-item]').count(), 1)
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Control+k')
+      await page.locator('[cmdk-input]').fill('示例')
+      await page.keyboard.press('Control+2')
+      await page.locator('.command-preview').getByText('示例公司 0').waitFor()
+      await page.keyboard.press('F6')
+      await commands.locator('.search-related button:focus').waitFor()
+      await page.keyboard.press('F6')
+      await commands.locator('[cmdk-input]:focus').waitFor()
+      await page.locator('[cmdk-item][aria-selected=true]').filter({ hasText: '示例客户甲' }).waitFor()
+      await page.keyboard.press('ArrowDown')
+      await page.locator('[cmdk-item][aria-selected=true]').filter({ hasText: '完整搜索' }).waitFor()
+      await page.keyboard.press('ArrowUp')
+      await page.keyboard.press('Enter')
+      await page.locator('.customer-profile-heading').filter({ hasText: '示例客户甲' }).waitFor()
+      await page.keyboard.press('Control+k')
+      await commandInput.waitFor()
+      await page.keyboard.press('Control+6')
+      await commandInput.fill('采购需求')
+      await page.keyboard.press('Enter')
+      await page.locator('.detail-sections button[aria-pressed=true]:focus').filter({ hasText: '采购需求' }).waitFor()
+      await page.getByRole('button', { name: '返回搜索结果' }).click()
+      await page.locator('.global-search-results button[aria-pressed="true"]:focus').waitFor()
+      assert.match(await page.locator('.global-search-tabs button[aria-pressed="true"]').innerText(), /客户/)
+      await page.keyboard.press('Escape')
+      await page.locator('.global-search-form input:focus').waitFor()
+      await page.keyboard.press('Control+k')
+      await commandInput.waitFor()
+      assert.equal(await commands.locator('[data-local=true]').count(), 0, '离开档案应移除客户专属命令')
+      await commandInput.fill('示例')
+      await commands.locator('.command-preview h3').waitFor()
+      await page.keyboard.press('Control+Enter')
+      await page.locator('.global-search-results button[aria-pressed=true]:focus').waitFor()
+      await page.keyboard.press('Control+k')
+      await commandInput.fill('示例')
+      await commands.locator('.search-related').getByText('跟进记录').click()
+      await page.locator('.detail-sections button[aria-pressed=true]').filter({ hasText: '跟进记录' }).waitFor()
+      await page.close()
+      console.log('NEO command, focus, theme and quick panel checks passed')
+    }
+    {
       const page = await browser.newPage({ viewport: { width: 1500, height: 900 } })
       page.setDefaultTimeout(10000)
       const errors = []
@@ -220,6 +321,25 @@ async function run() {
       const style = locator => locator.evaluate(element => ({ text: getComputedStyle(element).color, background: getComputedStyle(element).backgroundColor }))
       const expectedStyle = value => { const pair = levelColorPair(value); return { text: rgb(pair.text), background: rgb(pair.background) } }
       assert.deepEqual(await style(grade), expectedStyle('#dbeafe'), '旧 A 等级别名在生产 CSP 下应保持颜色')
+      const gradeButton = row.locator('td[data-field="level"] .grid-cell-button')
+      const stageButton = row.locator('td[data-field="stage"] .grid-cell-button')
+      const measure = button => button.evaluate(node => {
+        const box = node.getBoundingClientRect()
+        const cell = node.parentElement.getBoundingClientRect()
+        const text = document.createRange()
+        text.selectNodeContents(node.querySelector('.customer-status'))
+        const glyph = text.getBoundingClientRect()
+        const center = rect => rect.left + rect.width / 2
+        return { width: box.width, offset: Math.abs(center(box) - center(glyph)), placement: Math.abs(center(cell) - center(box)) }
+      })
+      for (const control of [gradeButton, stageButton]) {
+        const { offset, placement } = await measure(control)
+        assert.ok(offset <= 1 && placement <= 1, '文字、按钮与表格列的中心应一致')
+      }
+      assert.ok((await measure(gradeButton)).width <= 60, '单字母等级按钮保持紧凑')
+      assert.deepEqual(await style(gradeButton), await style(grade), '等级底色覆盖整块表格按钮')
+      assert.equal((await style(stageButton)).background, rgb('#fee2e2'), '客户阶段按钮使用独立配色')
+      assert.notEqual(expectedStyle('#e5484d').background, expectedStyle('#fee2e2').background)
       const custom = page.locator('.customer-grid tbody tr').filter({ hasText: '示例客户乙' }).locator('.customer-status[data-value="level-fixture-custom"]')
       assert.deepEqual(await style(custom), expectedStyle('#fecaca'), '自定义等级在生产 CSP 下应保持颜色')
       await grade.click()
@@ -228,7 +348,9 @@ async function run() {
       const choice = page.locator('.ftw-select-popup [role="option"]').filter({ hasText: /^S$/ }).locator('.customer-status')
       await choice.waitFor()
       assert.deepEqual(await style(choice), expectedStyle('#e5484d'), '生产 CSP 下，等级下拉的 S 应显示保存的红色')
+      assert.deepEqual(await style(choice.locator('xpath=ancestor::*[@role="option"]')), expectedStyle('#e5484d'))
       await choice.click()
+      assert.deepEqual(await style(editor.getByRole('combobox')), expectedStyle('#e5484d'), '更改后整个选择框应即时变色')
       await editor.getByRole('button', { name: '保存', exact: true }).click()
       await row.locator('.customer-status[data-status="level"][data-value="S"]').waitFor()
       assert.deepEqual(await style(grade), expectedStyle('#e5484d'), '修改等级为 S 后，客户列表应显示红色')
@@ -240,8 +362,12 @@ async function run() {
       assert.deepEqual(await style(overview), await style(header), '客户主页总览应显示同一 S 级颜色')
       await page.getByRole('button', { name: '编辑资料', exact: true }).first().click()
       const fullEditor = page.getByRole('dialog', { name: '编辑客户' })
+      await fullEditor.waitFor()
+      await page.keyboard.press('Control+k')
+      assert.equal(await page.locator('[cmdk-input]').count(), 0, '编辑时不叠加命令面板')
       const levelControl = fullEditor.locator('.field').filter({ hasText: '客户等级' }).getByRole('combobox')
       assert.deepEqual(await style(levelControl.locator('.customer-status')), expectedStyle('#e5484d'), '客户资料编辑应显示同一 S 级颜色')
+      assert.deepEqual(await style(levelControl), expectedStyle('#e5484d'), '完整编辑器的等级按钮应与快捷编辑一致')
       await levelControl.click()
       assert.deepEqual(await style(fullEditor.locator('.ftw-select-popup .customer-status[data-value="S"]')), expectedStyle('#e5484d'), '编辑资料的下拉选项应显示同一 S 级颜色')
       await fullEditor.locator('.ftw-select-popup .customer-status[data-value="S"]').click()
@@ -260,6 +386,9 @@ async function run() {
       await blue.click()
       await page.waitForFunction(value => window.fixture.savedColors()['level.S'] === value, blueHex)
       assert.deepEqual(await style(grade), expectedStyle(blueHex), '生产 CSP 下重新选色应立即更新客户列表')
+      assert.deepEqual(await style(gradeButton), expectedStyle(blueHex))
+      assert.deepEqual(await style(item('S').locator('..')), expectedStyle(blueHex))
+      assert.equal((await style(stageButton)).background, rgb('#fee2e2'))
       await panel.getByRole('button', { name: '关闭', exact: true }).click()
       await page.reload()
       await page.getByRole('button', { name: '状态颜色', exact: true }).click()
@@ -283,6 +412,36 @@ async function run() {
       await page.getByRole('button', { name: '属性与列设置' }).click()
       await page.getByRole('button', { name: '恢复默认列布局' }).waitFor()
       await page.keyboard.press('Escape')
+      const findCell = page.getByRole('searchbox', { name: '查找本页单元格' })
+      const gridBody = page.locator('.customer-grid')
+      await page.keyboard.press('Control+g')
+      await findCell.fill('示例')
+      await page.locator('.grid-find-steps [role=status]').getByText('1 / 2').waitFor()
+      await findCell.press('Enter')
+      await gridBody.locator('[data-customer-id="contact-1"] [data-match=current]').waitFor()
+      await findCell.press('Shift+Enter')
+      await gridBody.locator('[data-customer-id="contact-0"] [data-match=current]').waitFor()
+      await findCell.fill('英国')
+      await findCell.press('Control+Enter')
+      await gridBody.locator('td[data-field=country] [data-grid-value]:focus').waitFor()
+      await page.keyboard.press('Control+End')
+      await gridBody.locator('tr:last-child td[data-field] [data-grid-value]:focus').waitFor()
+      await page.keyboard.press('Control+Home')
+      await gridBody.locator('tbody tr:first-child .customer-name:focus').waitFor()
+      await page.keyboard.press('PageDown')
+      await gridBody.locator('tbody tr:last-child .customer-name:focus').waitFor()
+      await page.keyboard.press('PageUp')
+      await gridBody.locator('tbody tr:first-child .customer-name:focus').waitFor()
+      if (viewport.width <= 800 || viewport.height <= 680) {
+        await page.getByRole('button', { name: '展开工具栏' }).click()
+      } else {
+        await page.getByRole('button', { name: '专注表格' }).click()
+        await page.getByRole('button', { name: '展开工具栏' }).click()
+      }
+      await page.keyboard.press('Control+f')
+      await page.locator('.customer-search input:focus').waitFor()
+      assert.equal(await page.getByLabel('搜索客户', { exact: true }).inputValue(), '')
+      await gridBody.locator('tbody tr:first-child .customer-name').focus()
       const quick = page.locator('.contact-drawer')
       if (viewport.width >= 1440) {
         await quick.locator('h2').filter({ hasText: '示例客户甲' }).waitFor()
@@ -319,6 +478,31 @@ async function run() {
         const editor = page.getByRole('dialog', { name: '编辑客户' })
         const nameInput = editor.getByPlaceholder('联系人姓名，也可先填写公司称呼')
         await nameInput.fill('尚未保存的客户称呼')
+        await editor.getByRole('button', { name: '添加电话' }).click()
+        await editor.getByRole('button', { name: '展开全部' }).click()
+        await editor.getByRole('button', { name: '添加产品' }).click()
+        await editor.getByRole('button', { name: '收起选填分区' }).click()
+        await editor.getByRole('button', { name: '核对修改' }).click()
+        const review = page.getByRole('dialog', { name: '定位与核对客户字段' })
+        await review.getByText('尚未保存的客户称呼', { exact: true }).last().waitFor()
+        assert.equal(await review.locator('[data-change="新增"]').count(), 2)
+        await review.getByRole('searchbox').fill('型号待填写')
+        await review.getByRole('searchbox').press('Enter')
+        await editor.locator('[data-editor-group=interests] input[data-required-field]:focus').waitFor()
+        await page.keyboard.press('Control+f')
+        await review.getByRole('searchbox').fill('主要需求')
+        await review.getByRole('searchbox').press('ArrowDown')
+        await review.locator('.contact-review-list button:focus').press('Enter')
+        await editor.locator('.edit-main_need textarea:focus').waitFor()
+        await page.keyboard.press('Control+f')
+        await review.waitFor()
+        await page.keyboard.press('Escape')
+        await review.waitFor({ state: 'hidden' })
+        assert.equal(await nameInput.inputValue(), '尚未保存的客户称呼')
+        await editor.getByRole('button', { name: '收起选填分区' }).click()
+        await editor.locator('.editor-gaps button').filter({ hasText: '产品型号或品类' }).click()
+        assert.ok(await editor.locator('[data-editor-group="interests"] input[data-required-field]').last()
+          .evaluate(input => input === document.activeElement), '定位应展开并聚焦产品空行')
         await page.keyboard.press('Control+k')
         assert.equal(await nameInput.inputValue(), '尚未保存的客户称呼', '全局搜索快捷键不可丢失编辑中的资料')
         await editor.getByRole('button', { name: '取消' }).click()
@@ -344,6 +528,15 @@ async function run() {
       assert.match(await page.locator('.contact-home-overview').innerText(), /AI 寻客/, '客户来源应使用用户可读标签')
       if (viewport.width >= 1440 && process.env.FTW_CUSTOMER_TEST_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.FTW_CUSTOMER_TEST_SCREENSHOTS, 'customer-home.png') })
       assert.match(await page.locator('.contact-home-overview').innerText(), /隔离测试采购需求/)
+      const channels = page.locator('.contact-home-methods')
+      for (const value of ['phone-fixture-0', 'whatsapp-fixture-1', 'linkedin-fixture-2']) assert.match(await channels.innerText(), new RegExp(value))
+      assert.equal(await channels.locator('li').count(), 4, '总览优先显示各渠道而非多个同类邮箱')
+      for (const label of ['查看客户资料 →', '查看采购需求 →', '查看跟进记录 →', '查看联系方式 →', '查看样品与订单 →']) {
+        assert.equal(await page.getByRole('button', { name: label, exact: true }).count(), 1, '入口应说明目的地')
+      }
+      await page.getByRole('button', { name: '查看联系方式 →', exact: true }).click()
+      assert.match(await page.locator('.workspace').innerText(), /linkedin-fixture-2/)
+      await page.getByRole('button', { name: '总览', exact: true }).click()
       await page.getByRole('button', { name: '基本资料', exact: true }).click()
       await page.getByRole('button', { name: '联系渠道', exact: true }).click()
       assert.match(await page.locator('.workspace').innerText(), /fixture1@example\.test/)
@@ -381,6 +574,29 @@ async function run() {
       await page.getByRole('button', { name: '示例客户甲', exact: true }).waitFor()
       const trigger = page.getByRole('button', { name: /选择客户视图/ })
       const search = page.getByPlaceholder('搜索姓名、公司、邮箱或产品')
+      await search.fill('示例')
+      await page.getByRole('button', { name: '核对更改' }).click()
+      const compare = page.getByRole('dialog', { name: '核对视图更改' })
+      assert.match(await compare.innerText(), /搜索 示例/)
+      await compare.getByRole('button', { name: '恢复已保存视图' }).click()
+      assert.equal(await search.inputValue(), '')
+      await page.getByRole('button', { name: '高级筛选', exact: true }).click()
+      await page.getByRole('button', { name: '添加条件', exact: true }).click()
+      const condition = page.locator('.r3-advanced input').first()
+      await condition.fill('示例')
+      await page.locator('.filter-reading').filter({ hasText: '客户姓名 包含 示例' }).waitFor()
+      await page.setViewportSize({ width: 700, height: 600 })
+      await page.locator('.contact-drawer').waitFor({ state: 'hidden' })
+      assert.equal(await condition.inputValue(), '示例')
+      await page.getByRole('button', { name: '还原条件' }).click()
+      assert.equal(await condition.count(), 0)
+      await page.locator('.r3-advanced').getByRole('button', { name: '关闭' }).click()
+      await page.setViewportSize({ width: 1600, height: 900 })
+      await page.getByRole('button', { name: '属性与列设置' }).click()
+      await page.getByLabel('查找客户列').fill('邮件开发')
+      assert.equal(await page.locator('.column-config-rows li').count(), 1)
+      await page.getByRole('button', { name: '显示全部', exact: true }).click()
+      await page.keyboard.press('Escape')
       await trigger.focus()
       await page.keyboard.press('Enter')
       const menu = page.getByRole('dialog', { name: '保存的客户视图' })
@@ -496,11 +712,31 @@ async function run() {
       await page.getByRole('checkbox', { name: '选择 示例客户甲' }).check()
       await page.getByRole('checkbox', { name: '选择 示例客户乙' }).check()
       await page.getByRole('button', { name: '标记重点', exact: true }).click()
+      const preview = page.getByRole('table', { name: '客户核对明细' })
+      assert.equal(await preview.locator('tbody tr').count(), 2)
       await page.getByRole('dialog').filter({ hasText: '将选中的 2 位客户标记为重点' }).getByRole('button', { name: '确认', exact: true }).click()
       await page.getByRole('button', { name: '取消重点 示例客户乙' }).waitFor()
-      await page.getByRole('button', { name: '示例客户甲', exact: true }).click()
+      const grid = page.locator('.customer-grid')
+      const previousLeft = await grid.evaluate(node => {
+        node.scrollLeft = 145
+        const left = node.scrollLeft
+        node.querySelector('.customer-name').click()
+        return left
+      })
       await page.getByRole('button', { name: '已标记重点' }).click()
       await page.getByRole('button', { name: '标记重点', exact: true }).waitFor()
+      await page.getByRole('button', { name: '返回客户列表' }).click()
+      await grid.locator('.customer-name:focus').waitFor()
+      assert.equal(await grid.evaluate(node => node.scrollLeft), previousLeft)
+      await page.getByRole('button', { name: '更多客户操作' }).click()
+      await page.getByText('客户查重与合并', { exact: true }).click()
+      await page.getByRole('button', { name: '只看差异' }).click()
+      assert.equal(await page.locator('.merge-comparison tr[data-different="false"]').count(), 0)
+      await page.getByRole('radio', { name: /保留记录 A/ }).check()
+      await page.getByRole('button', { name: '查看合并预览' }).click()
+      await page.locator('.merge-preview:focus').waitFor()
+      await page.getByRole('radio', { name: /保留记录 B/ }).check()
+      assert.equal(await page.locator('.merge-preview').count(), 0)
       await page.reload()
       await page.getByRole('button', { name: '属性与列设置' }).click()
       await page.getByRole('button', { name: '字段与属性' }).click()
@@ -618,6 +854,7 @@ async function run() {
       await dialog.getByRole('button', { name: '客户阶段', exact: true }).click()
       await dialog.getByRole('group', { name: '状态项目' }).getByRole('button', { name: '待开发', exact: true }).click()
       const stage = dialog.locator('.status-color-items .customer-status[data-stage="prospect"]')
+      assert.deepEqual(await style(stage.locator('..')), await style(stage), '阶段设置项按钮与预览一致')
       assert.equal((await style(stage)).background, 'rgb(254, 226, 226)', '已有客户阶段颜色应保持原来的背景')
       await dialog.getByRole('button', { name: '恢复当前默认' }).click()
       await page.waitForFunction(() => !('stage.prospect' in window.fixture.savedColors()))

@@ -1,4 +1,4 @@
-import { useId, useRef, type ReactNode } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { errorMessage, PAGE_SIZE, type Duplicate } from './api'
 
 export function Field({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
@@ -33,11 +33,11 @@ const reasons: Record<string, string> = {
 export function Duplicates({ matches, children }: { matches: Duplicate[]; children?: ReactNode }) {
   if (matches.length === 0) return null
   return (
-    <div className="alert warning" role="status">
-      <strong>发现可能重复的记录</strong>
-      <ul>{matches.map(match => (
-        <li key={match.entity + match.id}>
-          {match.display_name} · {match.entity === 'contact' ? '正式客户' : '候选客户'} · {reasons[match.reason] ?? match.reason}
+    <div className="alert warning duplicate-check">
+      <strong role="status">发现可能重复的记录 · {matches.length} 条</strong>
+      <ul aria-label="可能重复的记录">{matches.map(match => (
+        <li key={match.entity + match.id + match.reason}>
+          <span>{match.entity === 'contact' ? '正式客户' : '候选客户'}</span><b>{match.display_name}</b><span>{reasons[match.reason] ?? match.reason}</span>
         </li>
       ))}</ul>
       {children}
@@ -45,21 +45,24 @@ export function Duplicates({ matches, children }: { matches: Duplicate[]; childr
   )
 }
 
-export function ConfirmButton({ children, label, onConfirm, disabled, primary }: {
-  children: ReactNode; label: string; onConfirm: () => void; disabled?: boolean; primary?: boolean
+export function ConfirmButton({ children, label, onConfirm, disabled, primary, preview }: {
+  children: ReactNode; label: string; onConfirm: () => void; disabled?: boolean; primary?: boolean; preview?: ReactNode
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const id = useId()
+  const [showPreview, setShowPreview] = useState(false)
   return <>
     <button className={primary ? 'button primary' : 'button'} type="button" disabled={disabled}
-      onClick={() => dialog.current?.showModal()}>
+      onClick={() => { if (preview) setShowPreview(true); dialog.current?.showModal() }}>
       {children}
     </button>
-    <dialog ref={dialog} className="confirmation" aria-labelledby={id}>
+    <dialog ref={dialog} className="confirmation" data-preview={!!preview} aria-labelledby={id} onClose={() => setShowPreview(false)}>
+      <h2>{typeof children === 'string' ? children : '确认操作'}</h2>
       <p id={id}>{label}</p>
+      {showPreview && preview}
       <div className="form-footer">
-        <button className="button" type="button" autoFocus onClick={() => dialog.current?.close()}>取消</button>
-        <button className="button primary" type="button" onClick={() => { dialog.current?.close(); onConfirm() }}>确认</button>
+        <button className="button" type="button" onClick={() => dialog.current?.close()}>取消</button>
+        <button className="button primary" type="button" disabled={disabled} onClick={() => { dialog.current?.close(); onConfirm() }}>确认</button>
       </div>
     </dialog>
   </>

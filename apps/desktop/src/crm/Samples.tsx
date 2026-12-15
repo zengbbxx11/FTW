@@ -1,3 +1,5 @@
+import { previewKeys } from '../ui/previewKeys'
+import { useLeave } from '../ui/LeaveGuard'
 import { Select } from '../ui/Select'
 import { useDeferredValue, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -7,9 +9,11 @@ import { Empty, Pagination, Problem } from './components'
 import { ActivityEditor, FollowupCustomerPicker } from './Timeline'
 import { WorkspaceMetrics } from '../ui/WorkspaceMetrics'
 
-export function SampleWorkspace({ back, openContact, openActivity }: {
+export function SampleWorkspace({ back, openContact, openActivity, openOrders }: {
+  openOrders: (contact: string) => void
   back: () => void; openContact: (id: string) => void; openActivity: (id: string) => void
 }) {
+  const leave = useLeave()
   const [byBatch, setByBatch] = useState(false)
   const [status, setStatus] = useState('')
   const [search, setSearch] = useState('')
@@ -28,10 +32,14 @@ export function SampleWorkspace({ back, openContact, openActivity }: {
   function filter(value: string) { setStatus(value); setSelected(''); setOffset(0) }
   return <section className="sample-workspace">
     <header className="page-heading"><div>
-      <button type="button" className="text-button back-link" onClick={back}><ArrowLeft aria-hidden="true" />返回客户管理</button>
-      <h1>历史样品跟进</h1><p>这里显示原有样品跟进记录；新的样品单和发货批次请在客户详情的「样品与订单」中查看。</p></div>
-      {!editor && <FollowupCustomerPicker label="新增样品沟通记录" select={id => { setSelected(id); setEditor({ id }) }} />}
+      <button type="button" className="text-button back-link" onClick={() => leave(back)}><ArrowLeft aria-hidden="true" />返回客户管理</button>
+      <h1>样品与订单</h1><p>选择客户查看单据、编辑产品明细或登记寄送批次。</p></div>
+      <FollowupCustomerPicker label="查找客户单据" title="选择客户查看样品与订单" icon={Package} select={id => leave(() => openOrders(id))} />
     </header>
+    <div className="section-heading sample-history-heading"><div><h2>历史样品跟进</h2>
+      <p className="muted">以下统计来自历史沟通记录，单据进度请在对应客户下查看。</p></div>
+      {!editor && <FollowupCustomerPicker label="新增样品沟通记录" primary={false} select={id => { setSelected(id); setEditor({ id }) }} />}
+    </div>
     {query.data && <WorkspaceMetrics label="样品进度概览" active={status} select={filter} items={[
       { id: '', label: byBatch ? '样品批次及未分批记录' : '样品相关客户', count: [...counts.values()].reduce((total, count) => total + count, 0), icon: Package, tone: 'teal' },
       { id: 'planned', label: '待安排寄样', count: counts.get('planned') ?? 0, icon: Clock, tone: 'orange' },
@@ -56,10 +64,10 @@ export function SampleWorkspace({ back, openContact, openActivity }: {
     {query.isPending && <Empty>正在读取样品记录…</Empty>}
     {query.data && <div className="sample-layout" data-selected={Boolean(current)}>
       <section className="panel sample-list"><div className="section-heading"><h2>{byBatch ? '样品批次' : '样品客户'}</h2></div>
-        {rows.length ? <div className="table-wrap"><table aria-label="样品进度列表">
+        {rows.length ? <div className="table-wrap"><table onKeyDown={previewKeys} aria-label="样品进度列表">
           <thead><tr><th>客户</th><th>{byBatch ? '批次' : '国家或地区'}</th><th>样品型号</th><th>数量</th><th>样品进度</th><th>最近沟通</th></tr></thead>
           <tbody>{rows.map(row => <tr key={row.id} data-selected={current?.id === row.id}>
-            <td><button type="button" className="text-button" aria-pressed={current?.id === row.id}
+            <td><button type="button" className="text-button" data-preview="" aria-pressed={current?.id === row.id}
               aria-label={byBatch ? row.contact_name + ' · ' + (row.batch_ref || row.summary || '未分批') : undefined}
               onClick={() => setSelected(row.id)}>{row.contact_name}</button>
               {row.company_name && <small>{row.company_name}</small>}</td><td>{byBatch ? row.batch_ref || '未分批' : row.country_region || '—'}</td>
@@ -84,8 +92,9 @@ export function SampleWorkspace({ back, openContact, openActivity }: {
           {current.details && <p className="long-text">{current.details}</p>}</div>}
         {current.feedback && <div className="review-preview"><strong>客户反馈</strong><p className="long-text">{current.feedback}</p></div>}
         <div className="row-actions">
-          <button className="button" onClick={() => openContact(current.contact_id)}><UserRound aria-hidden="true" />打开客户详情</button>
-          {current.activity_id && <button className="button" onClick={() => openActivity(current.activity_id!)}><History aria-hidden="true" />最近跟进</button>}
+          <button type="button" className="button" onClick={() => leave(() => openOrders(current.contact_id))}><Package />查看客户单据</button>
+          <button className="button" onClick={() => leave(() => openContact(current.contact_id))}><UserRound aria-hidden="true" />打开客户详情</button>
+          {current.activity_id && <button className="button" onClick={() => leave(() => openActivity(current.activity_id!))}><History aria-hidden="true" />最近跟进</button>}
           {!editor && <button className="button primary" onClick={() => setEditor({ id: current.contact_id,
             sample: byBatch && current.batch_ref ? { batch_ref: current.batch_ref, model: current.model, quantity: current.quantity, progress: current.status } : undefined,
           })}><Plus aria-hidden="true" />记录样品沟通</button>}

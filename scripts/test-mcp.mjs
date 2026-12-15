@@ -77,7 +77,7 @@ async function exercise(protocol, token) {
       'move_customer_field', 'move_customer_view',
       'create_customer_profile', 'create_reply_draft', 'get_mailbox_sync_status',
       'get_workbench_context', 'get_workbench_definitions', 'get_customers_batch', 'create_customers_batch',
-      'add_customer_activities_batch', 'get_email_statuses', 'update_customer_profile', 'update_customers_batch', 'set_email_business_purpose',
+      'add_customer_activities_batch', 'get_email_statuses', 'update_customer_profile', 'update_customers_batch', 'set_email_business_purpose', 'set_email_draft_trashed',
     ].sort())
     assert.ok(tools.every(tool => tool.inputSchema.type === 'object'))
     assert.deepEqual(tools.find(tool => tool.name === 'save_email_template').inputSchema.required,
@@ -98,7 +98,7 @@ async function exercise(protocol, token) {
       return JSON.parse(response.result.content[0].text)
     }
     const context = await call('get_workbench_context')
-    assert.equal(context.schema_version, 39)
+    assert.equal(context.schema_version, 40)
     assert.equal(context.agent.id, 'local-mcp')
     assert.deepEqual(context.sender_accounts, [])
     const full = await call('get_workbench_definitions', { kind: 'states' })
@@ -163,6 +163,30 @@ async function exercise(protocol, token) {
     const contact = await call('get_customer', { contact_id: saved.id })
     assert.equal(contact.record.source, 'agent')
     assert.equal(contact.record.record_revision, 1)
+    const draftId = 'mcp-draft-' + protocol
+    const accountId = 'mcp-account-' + protocol
+    const draftDb = new DatabaseSync(path.join(profile, 'data', 'workbench.db'))
+    draftDb.prepare('INSERT INTO local_secrets(id,protected) VALUES (?,?)').run(accountId, Buffer.from([0]))
+    draftDb.prepare("INSERT INTO email_accounts(id,display_name,email_address,smtp_host,smtp_port,smtp_security,smtp_username,secret_ref) VALUES (?,?,?,'smtp.example.test',465,'tls','fixture',?)")
+      .run(accountId, 'Fixture', 'sender-' + protocol + '@example.test', accountId)
+    draftDb.prepare("INSERT INTO email_drafts(id,contact_id,account_id,recipient,subject,body_text,attachments_json,state,source,manual_review_required) VALUES (?,?,?,?,?,'fixture','[]','draft','agent',1)")
+      .run(draftId, saved.id, accountId, customer.email, 'Returned fixture')
+    draftDb.close()
+    const draft = (await call('get_email_draft', { draft_id: draftId })).record
+    assert.equal(draft.manual_review_required, true)
+    assert.ok((await call('list_email_drafts', { folder: 'returned' })).rows.some(row => row.id === draftId))
+    const trash = { request_id: 'trash-' + protocol, draft_id: draftId, expected_revision: draft.revision, expected_epoch: draft.data_epoch, trashed: true }
+    await call('set_email_draft_trashed', trash)
+    assert.ok((await call('list_email_drafts', { folder: 'trash' })).rows.some(row => row.id === draftId))
+    const recycled = (await call('get_email_draft', { draft_id: draftId })).record
+    await call('set_email_draft_trashed', { ...trash, request_id: 'restore-' + protocol, expected_revision: recycled.revision, trashed: false })
+    await call('set_email_draft_trashed', trash)
+    const restored = (await call('get_email_draft', { draft_id: draftId })).record
+    assert.equal(restored.trashed_at, null)
+    assert.equal(restored.manual_review_required, true)
+    const cleanup = new DatabaseSync(path.join(profile, 'data', 'workbench.db'))
+    cleanup.prepare('UPDATE email_accounts SET archived_at=unixepoch() WHERE id=?').run(accountId)
+    cleanup.close()
     assert.equal((await call('get_customer_company', { contact_id: saved.id })).total, 1)
     const customerEvidence = { request_id: 'customer-evidence-' + protocol, contact_id: saved.id, evidence: {
       subject: 'Formal customer evidence', note: 'An unverified observation',
@@ -345,7 +369,7 @@ try {
     }
     throw new Error('Core did not start for the isolated MCP fixture')
   })()
-  assert.equal(health.schemaVersion, 39)
+  assert.equal(health.schemaVersion, 40)
   await exercise('2025-06-18')
   for (const protocol of ['2025-06-18', '2025-11-25']) {
     const token = randomBytes(32).toString('hex')

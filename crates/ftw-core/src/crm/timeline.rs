@@ -2,6 +2,18 @@ use super::{audit, id_or_new, page, validation, Actor, Error, Result, PAGE_SIZE}
 use ftw_ipc::crm::{Activity, ActivityInput, Result as Reply, SampleActivity};
 use sqlx::{sqlite::SqliteRow, QueryBuilder, Row, SqlitePool};
 
+// Resolve only verified same-customer records by primary key. Do not load mail bodies.
+const ACTIVITY_SELECT: &str = "SELECT a.*, c.display_name AS contact_name,
+    CASE WHEN a.source='system' AND a.event_type='email_received' THEN
+        (SELECT i.id FROM inbox_messages i WHERE i.id=a.related_message_id AND i.contact_id=a.contact_id
+         AND i.message_role='correspondence' AND i.non_customer=0 AND i.match_state IN ('thread','manual'))
+    WHEN a.source='system' AND a.event_type='email_sent' THEN
+        (SELECT d.id FROM email_messages m JOIN email_outbox_jobs j ON j.id=m.outbox_id
+         JOIN email_drafts d ON d.id=j.draft_id
+         WHERE m.id=a.related_message_id AND m.contact_id=a.contact_id AND d.contact_id=a.contact_id)
+    END AS mail_target_id
+    FROM activities a JOIN contacts c ON c.id=a.contact_id WHERE ";
+
 pub async fn list(
     pool: &SqlitePool,
     contact: Option<String>,
@@ -10,9 +22,8 @@ pub async fn list(
     keyword: Option<String>,
     source: Option<String>,
 ) -> Result<Reply> {
-    let mut query = QueryBuilder::new(
-        "SELECT a.*, c.display_name AS contact_name FROM activities a JOIN contacts c ON c.id=a.contact_id WHERE 1=1",
-    );
+    let mut query = QueryBuilder::new(ACTIVITY_SELECT);
+    query.push("1=1");
     if let Some(contact) = contact {
         query.push(" AND a.contact_id=").push_bind(contact);
     }
@@ -59,8 +70,14 @@ pub async fn list(
 }
 
 pub async fn get(pool: &SqlitePool, id: &str) -> Result<Reply> {
-    let record = sqlx::query("SELECT a.*,c.display_name contact_name FROM activities a JOIN contacts c ON c.id=a.contact_id WHERE a.id=?")
-        .bind(id).map(activity).fetch_optional(pool).await?.ok_or(Error::NotFound)?;
+    let record = QueryBuilder::new(ACTIVITY_SELECT)
+        .push("a.id=")
+        .push_bind(id)
+        .build()
+        .map(activity)
+        .fetch_optional(pool)
+        .await?
+        .ok_or(Error::NotFound)?;
     Ok(Reply::Activities {
         rows: vec![record],
         has_more: false,
@@ -69,6 +86,7 @@ pub async fn get(pool: &SqlitePool, id: &str) -> Result<Reply> {
 
 fn activity(row: SqliteRow) -> Activity {
     Activity {
+        mail_target_id: row.get("mail_target_id"),
         id: row.get("id"),
         revision: row.get("record_revision"),
         contact_id: row.get("contact_id"),

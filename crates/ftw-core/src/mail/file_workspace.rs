@@ -31,9 +31,10 @@ pub(super) async fn list(
     direction: &str,
     offset: u32,
     document_id: Option<String>,
+    exact_filename: bool,
 ) -> Result<Reply> {
-    let keyword = keyword.trim();
-    if !keyword.is_empty() {
+    let keyword = if exact_filename { keyword } else { keyword.trim() };
+    if exact_filename || !keyword.is_empty() {
         check_text(keyword, 320)?;
     }
     if !matches!(direction, "" | "inbox" | "outbound" | "document") {
@@ -57,7 +58,9 @@ pub(super) async fn list(
     if !direction.is_empty() {
         query.push(" AND f.origin=").push_bind(direction);
     }
-    if !keyword.is_empty() {
+    if exact_filename {
+        query.push(" AND f.filename COLLATE BINARY = ").push_bind(keyword);
+    } else if !keyword.is_empty() {
         query.push(" AND (");
         let mut predicates = query.separated(" OR ");
         for field in [

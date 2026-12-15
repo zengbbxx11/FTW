@@ -63,7 +63,7 @@ export function ViewEditor({ value, change, save, cancel, pending, available, ca
           if (next) configure({ query: { ...q, order: [...q.order ?? [], { field: next.id, descending: false }] } })
         }}>添加排序</button>
       </details>
-      <div className="view-preview-summary" role="status"><strong>{viewSummary(value.config)}</strong>
+      <div className="view-preview-summary" role="status"><strong>{viewSummary(value.config, available, catalog)}</strong>
         <span>{preview.isPending ? '正在计算匹配数量…' : preview.data ? `匹配 ${preview.data.total} 位客户` : '无法预览当前条件'}</span>
         {!!q.order?.length && <span>高级排序：{q.order.map(order => `${available.find(c => c.id === order.field)?.title ?? order.field} ${order.descending ? '降序' : '升序'}`).join('、')}</span>}
       </div>

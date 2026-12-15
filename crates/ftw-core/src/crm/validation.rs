@@ -160,7 +160,7 @@ pub fn method_value(method: &mut Method) -> Result<String> {
     choice(
         &method.kind,
         "method_kind",
-        &["email", "phone", "whatsapp", "wechat", "other"],
+        &["email", "phone", "whatsapp", "wechat", "linkedin", "other"],
     )?;
     text(&mut method.value, "method_value", 300, true)?;
     text(&mut method.label, "method_label", 200, false)?;

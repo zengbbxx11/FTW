@@ -212,6 +212,16 @@ struct DraftEdit {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct DraftTrash {
+    request_id: String,
+    draft_id: String,
+    expected_revision: i64,
+    expected_epoch: String,
+    trashed: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct ActivityEdit {
     activity_id: String,
     expected_revision: i64,
@@ -1779,6 +1789,14 @@ impl Ftw {
             },
         })
         .await
+    }
+
+    #[tool(description = "Move an unsent draft to the recycle bin or restore it. This never approves or sends mail.")]
+    async fn set_email_draft_trashed(&self, Parameters(input): Parameters<DraftTrash>) -> ToolResult {
+        self.collaborate(Collaboration::SetDraftTrashed {
+            request_id: input.request_id, id: input.draft_id, expected_revision: input.expected_revision,
+            expected_epoch: input.expected_epoch, trashed: input.trashed,
+        }).await
     }
 
     #[tool(description = "Edit a follow-up or sample by activity ID and revision.")]

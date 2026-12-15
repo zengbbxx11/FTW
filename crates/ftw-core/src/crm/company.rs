@@ -1,8 +1,8 @@
 use super::{audit, contacts, new_id, page, validation, Actor, Error, Result};
 use ftw_ipc::{
     crm::{
-        CompanyContact, CompanyDetails, CompanyProfile, CompanyProfileInput, CompanyRelatedRecord,
-        Result as Reply,
+        CompanyContact, CompanyDetails, CompanyFileSource, CompanyProfile, CompanyProfileInput,
+        CompanyRelatedRecord, Result as Reply,
     },
     views::CellTarget,
 };
@@ -176,6 +176,7 @@ pub async fn related_records(
             FROM activities a JOIN contacts c ON c.id=a.contact_id WHERE a.contact_id IN (SELECT c.id {MEMBERS})
             ORDER BY occurred_at DESC,a.id DESC LIMIT 21 OFFSET ?"),
         "documents" => format!("WITH files AS ({}) SELECT coalesce(f.document_id,f.message_id)||':'||f.origin||':'||f.file_index id,
+            coalesce(f.document_id,f.message_id) source_id,f.file_index,
             c.id contact_id,c.display_name contact_name,f.filename title,f.origin category,coalesce(f.occurred_at,0) occurred_at
             FROM files f JOIN contacts original ON original.id=f.contact_id JOIN contacts c ON c.id=coalesce(original.merged_into,original.id)
             WHERE f.filename IS NOT NULL AND f.filename<>'' AND (f.origin='document' OR ? OR f.agent_allowed)
@@ -190,6 +191,10 @@ pub async fn related_records(
         .bind(anchor)
         .bind(i64::from(offset))
         .map(|row: SqliteRow| CompanyRelatedRecord {
+            file_source: (category == "documents").then(|| CompanyFileSource {
+                id: row.get("source_id"),
+                index: row.get("file_index"),
+            }),
             id: row.get("id"),
             contact_id: row.get("contact_id"),
             contact_name: row.get("contact_name"),
@@ -771,6 +776,7 @@ mod tests {
             panic!("activity")
         };
         assert_eq!(rows[0].title, "Company follow-up");
+        assert!(rows[0].file_source.is_none());
         let Reply::CompanyRecords { rows, .. } =
             related_records(&pool, agent, &first.id, "documents", 0)
                 .await
@@ -778,8 +784,15 @@ mod tests {
         else {
             panic!("documents")
         };
-        assert!(rows.iter().any(|row| row.title == "catalog.pdf"));
-        assert!(rows.iter().any(|row| row.title == "shared.pdf"));
+        let document = rows.iter().find(|row| row.title == "catalog.pdf").unwrap();
+        let source = document.file_source.as_ref().unwrap();
+        assert_eq!(document.id, "company-doc:document:0");
+        assert_eq!((source.id.as_str(), source.index), ("company-doc", 0));
+        let shared = rows.iter().find(|row| row.title == "shared.pdf").unwrap();
+        let source = shared.file_source.as_ref().unwrap();
+        // Filtering a private sibling must not renumber a visible attachment.
+        assert_eq!(shared.id, "test-draft:outbound:1");
+        assert_eq!((source.id.as_str(), source.index), ("test-draft", 1));
         assert!(!rows.iter().any(|row| row.title == "private.pdf"));
         let Reply::CompanyRecords { rows, .. } =
             related_records(&pool, Actor::DESKTOP, &first.id, "documents", 0)
@@ -850,7 +863,7 @@ mod tests {
             .execute(&pool).await.unwrap();
         pool.close().await;
         let pool = crate::storage::open(&data, dir.path()).await.unwrap();
-        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 39);
+        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 40);
         let Reply::CompanyRecord { profile, details } = get_profile(&pool, "legacy").await.unwrap()
         else {
             panic!("profile")

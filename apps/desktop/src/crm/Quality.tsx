@@ -2,7 +2,8 @@ import { useDeferredValue, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ClipboardCheck, CopyCheck, ExternalLink, GitMerge, Mail, MailWarning, Pencil, RefreshCw, Search, ShieldCheck, TriangleAlert, UsersRound } from 'lucide-react'
 import { OpsStat, OpsTag } from '../data/OpsUI'
-import { outreachLabels, request, stages, type Contact, type QualityIssue } from './api'
+import { stateLabel, useStateCatalog } from './contactState'
+import { dateLabel, methodKinds, outreachLabels, request, stages, type Contact, type QualityIssue } from './api'
 import { ConfirmButton, Empty, Pagination, Problem } from './components'
 import { CustomerIcon } from './CustomerIcon'
 
@@ -69,8 +70,12 @@ export function CustomerQuality({ back, open, edit, openMail, duplicatesOnly = f
       <h1>{duplicatesOnly ? '重复客户检测与合并' : '客户数据质量检查'}</h1><p>{duplicatesOnly ? '核对邮箱相同，或姓名及公司资料相同的联系人。' : '检查在用客户的重复资料、联系方式和发信异常。'}</p></div>
       <button className="button primary" disabled={query.isFetching} onClick={() => void query.refetch()}><RefreshCw aria-hidden="true" />{query.isFetching ? '正在检查…' : '重新检查'}</button>
     </header>
-    {query.data && duplicatesOnly && <div className="duplicate-summary"><span><ShieldCheck aria-hidden="true" /></span>
-      <strong>{counts.get('duplicate') ?? 0}</strong> 对客户待核对</div>}
+    {duplicatesOnly && <div className="duplicate-tools">
+      <label className="followup-search"><Search aria-hidden="true" /><input type="search" maxLength={300} aria-label="查找重复客户"
+        placeholder="搜索姓名或公司" value={search} onChange={event => { setSearch(event.target.value); setOffset(0); selectIssue('') }} /></label>
+      {query.data && <div className="duplicate-summary"><span><ShieldCheck aria-hidden="true" /></span>
+      <strong>{counts.get('duplicate') ?? 0}</strong> 对待核对 · 全库</div>}
+    </div>}
     {!duplicatesOnly && <div className="ops-metrics" aria-label="全库数据质量统计">
       <OpsStat icon={UsersRound} tone="teal" name="在用客户" value={query.data?.active_customers ?? '—'} />
       <OpsStat icon={CopyCheck} tone="orange" name="可能重复" value={query.data ? counts.get('duplicate') ?? 0 : '—'} note="按客户对计" />
@@ -81,7 +86,7 @@ export function CustomerQuality({ back, open, edit, openMail, duplicatesOnly = f
     {query.isError && <Problem error={query.error} />}
     {duplicatesOnly ? <>
       {query.isPending && <Empty>正在检查客户数据…</Empty>}
-      {query.data?.rows.length === 0 && <Empty>暂无待核对的重复客户。</Empty>}
+      {query.data?.rows.length === 0 && <Empty>{keyword ? '没有符合搜索条件的客户对。' : '暂无待核对的重复客户。'}</Empty>}
       {query.data && (selected || pagination) && <div className="review-layout quality-review-layout">
         <section className="panel review-list"><h3>潜在重复客户</h3>
           {query.data.rows.map(issue => <button key={issueKey(issue)} className="review-list-item"
@@ -161,11 +166,19 @@ function QualityDetails({ issue, open, edit, openMail, compare }: {
   </aside>
 }
 
+function revealMergePreview(element: HTMLElement | null) {
+  if (!element) return
+  element.focus({ preventScroll: true })
+  element.scrollIntoView({ block: 'center' })
+}
+
 function CompareCustomers({ ids, reason, open, merged }: {
   ids: [string, string]; reason: string; open: (id: string) => void; merged: (name: string) => void
 }) {
   const [primary, setPrimary] = useState('')
-  const [preview, setPreview] = useState(false)
+  const [reviewedVersion, setReviewedVersion] = useState('')
+  const [differencesOnly, setDifferencesOnly] = useState(false)
+  const catalog = useStateCatalog()
   const cache = useQueryClient()
   const first = useQuery({ queryKey: ['contact',ids[0]], queryFn: () => request({ action: 'get_contact', id: ids[0] },'contact') })
   const second = useQuery({ queryKey: ['contact',ids[1]], queryFn: () => request({ action: 'get_contact', id: ids[1] },'contact') })
@@ -183,40 +196,67 @@ function CompareCustomers({ ids, reason, open, merged }: {
   })
   const keep = records.find(record => record.id === primary)
   const archive = records.find(record => record.id !== primary)
+  const version = JSON.stringify(records.map(record => [record.id, record.record_revision, record.data_epoch]))
+  const preview = reviewedVersion === version
+  const unavailable = first.isError || second.isError || records.some(record => record.archived_at !== null)
+  const code = (record: Contact) => (record.id === ids[0] ? 'A' : 'B')
   const comparison = [
     ['客户姓名', (record: Contact) => record.input.display_name],
     ['公司', (record: Contact) => record.input.company_name],
     ['国家或地区', (record: Contact) => record.input.country_region],
     ['邮箱', (record: Contact) => record.input.methods.filter(method => method.kind === 'email').map(method => method.value).join('、')],
+    ['其他渠道', (record: Contact) => record.input.methods.filter(method => method.kind !== 'email').map(method => methodKinds[method.kind] + ' ' + method.value).join('、')],
     ['网站', (record: Contact) => record.input.website_url],
-    ['阶段', (record: Contact) => stages[record.input.stage]],
+    ['客户阶段', (record: Contact) => stages[record.input.stage]],
+    ['客户等级', (record: Contact) => stateLabel(catalog, 'customer_level', record.input.customer_level)],
+    ['重点标记', (record: Contact) => record.is_priority ? '已标记' : '未标记'],
+    ['最近联系', (record: Contact) => dateLabel(record.effective_last_contact_at)],
+    ['样品单', (record: Contact) => String(record.sample_order_count)],
+    ['批量订单', (record: Contact) => String(record.bulk_order_count)],
     ['产品兴趣', (record: Contact) => record.input.interests.map(interest => interest.product_text).join('、')],
+    ['主要需求', (record: Contact) => record.input.main_need],
+    ['备注', (record: Contact) => record.input.notes],
   ] as const
+  const fields = comparison.map(([label, value]) => {
+    const values = records.map(value)
+    return { label, values, different: values[0] !== values[1] }
+  })
+  const differences = fields.filter(field => field.different)
   return <section className="panel review-detail">
     <div className="section-heading"><h3>合并前核对</h3><span className="review-badge">{reason}</span></div>
     {(first.isError || second.isError) && <Problem error={first.error ?? second.error} />}
     {records.length !== 2 && !(first.isError || second.isError) && <Empty>正在读取两条客户记录…</Empty>}
     {records.length === 2 && <>
+      <div className="merge-filter">
+        <strong>{differences.length} 项不同</strong>
+        <button type="button" aria-pressed={differencesOnly} onClick={() => setDifferencesOnly(!differencesOnly)}>只看差异</button>
+      </div>
       <div className="table-wrap merge-comparison"><table aria-label="重复客户字段对比">
         <thead><tr><th scope="col">客户属性</th>{records.map((record, index) => <th key={record.id} scope="col" data-retained={record.id === primary}>
-          <label><input type="radio" name="retained-contact" aria-label={`保留 ${record.input.display_name}`} checked={primary === record.id}
-            disabled={record.archived_at !== null || merge.isPending} onChange={() => { setPrimary(record.id); setPreview(false) }} />保留记录 {index === 0 ? 'A' : 'B'}</label>
+          <label><input type="radio" name="retained-contact" aria-label={`保留记录 ${code(record)} · ${record.input.display_name}`} checked={primary === record.id}
+            disabled={unavailable || merge.isPending} onChange={() => { setPrimary(record.id); setReviewedVersion('') }} />保留记录 {index === 0 ? 'A' : 'B'}</label>
+          <strong>{record.input.display_name}</strong><small>修订 {record.record_revision}</small>
         </th>)}</tr></thead>
-        <tbody>{comparison.map(([label, value]) => <tr key={label} data-different={value(records[0]) !== value(records[1])}>
-          <th scope="row">{label}</th>{records.map(record => <td key={record.id}>{value(record) || '—'}</td>)}
+        <tbody>{differencesOnly && !differences.length && <tr><td colSpan={3}>所列字段相同，仍请核对原始档案。</td></tr>}
+        {(differencesOnly ? differences : fields).map(({ label, values, different }) => <tr key={label} data-different={different}>
+          <th scope="row">{label}{different && <small title="两条记录不同" aria-label="不同">≠</small>}</th>{records.map((record, index) => <td key={record.id}>{values[index] || '—'}</td>)}
         </tr>)}<tr><th scope="row">原始资料</th>{records.map(record => <td key={record.id}><button className="text-button" onClick={() => open(record.id)}><ExternalLink aria-hidden="true" />查看详情</button></td>)}</tr></tbody>
       </table></div>
       <p className="merge-warning"><TriangleAlert aria-hidden="true" />同一家公司可能有多位联系人。请核对身份后再选择保留记录。</p>
-      {preview && keep && archive && <div className="review-preview merge-preview"><h3><GitMerge aria-hidden="true" />合并预览</h3>
-        <p><strong>{keep.input.display_name}</strong> 保持当前阶段，将补充缺失属性并汇总联系方式、产品兴趣、邮件及沟通记录。</p>
-        <p><strong>{archive.input.display_name}</strong> 将归档。原记录、自定义属性和审批历史可追溯。</p></div>}
+      {records.some(record => record.archived_at !== null) && <p role="alert">记录已归档，请重新检查客户对。</p>}
+      {reviewedVersion && !preview && <p role="alert">客户资料已更新，请重新核对并预览。</p>}
+      {preview && keep && archive && <div className="review-preview merge-preview" ref={revealMergePreview} tabIndex={-1}><h3><GitMerge aria-hidden="true" />合并预览</h3>
+        <p><strong>保留 {code(keep)} · {keep.input.display_name}</strong>，客户阶段保持「{stages[keep.input.stage]}」。补充空白资料，汇总联系方式、产品兴趣和沟通记录。</p>
+        <p><strong>归档 {code(archive)} · {archive.input.display_name}</strong>，关联的样品单 {archive.sample_order_count} 份、批量订单 {archive.bulk_order_count} 份转至记录 {code(keep)}。原记录与审批历史可追溯。</p>
+        {archive.is_priority && !keep.is_priority && <p>重点标记将转至保留记录。</p>}
+        <p>若待归档客户仍有未完成的发件草稿或任务，需先处理后再合并。</p></div>}
     </>}
     {merge.isError && <Problem error={merge.error} />}
     {records.length === 2 && <div className="form-footer">{preview && keep && archive ?
-      <ConfirmButton primary label={`保留「${keep.input.display_name}」，合并并归档「${archive.input.display_name}」？`}
-        disabled={merge.isPending || records.some(record => record.archived_at !== null)}
+      <ConfirmButton primary label={`保留 ${code(keep)}「${keep.input.display_name}」，合并并归档 ${code(archive)}「${archive.input.display_name}」？`}
+        disabled={merge.isPending || unavailable}
         onConfirm={() => merge.mutate({ keep, archive })}><GitMerge aria-hidden="true" />合并并归档</ConfirmButton>
-      : <button className="button primary" disabled={!keep} onClick={() => setPreview(true)}><ClipboardCheck aria-hidden="true" />查看合并预览</button>}
+      : <button className="button primary" disabled={!keep || unavailable} onClick={() => setReviewedVersion(version)}><ClipboardCheck aria-hidden="true" />查看合并预览</button>}
     </div>}
   </section>
 }

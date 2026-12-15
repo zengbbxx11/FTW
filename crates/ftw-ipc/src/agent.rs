@@ -227,6 +227,13 @@ pub enum Collaboration {
         expected_revision: i64,
         input: crate::mail::DraftInput,
     },
+    SetDraftTrashed {
+        request_id: String,
+        id: String,
+        expected_revision: i64,
+        expected_epoch: String,
+        trashed: bool,
+    },
     SetBusinessPurpose {
         job_id: String,
         expected_revision: i64,

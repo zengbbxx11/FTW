@@ -5,7 +5,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { Activity, ClipboardList, Database, Download, Link, Mail, Monitor, RefreshCw, type LucideIcon } from 'lucide-react'
 import { dateLabel } from '../crm/api'
 import { Empty } from '../crm/components'
-import { testImapAccount, useImapAccounts, type ImapAccount } from '../mail/inboxApi'
+import { testImapAccount, useImapAccounts, syncStatus } from '../mail/inboxApi'
 import { mailCall, mailError } from '../mail/api'
 import { OpsTag } from './OpsUI'
 import { UpdatePanel } from './Updates'
@@ -34,16 +34,7 @@ function problem(error: unknown) {
   return errorLabels[code] ?? (code || '连接失败')
 }
 
-function syncStatus(accounts: ImapAccount[]) {
-  if (!accounts.length) return { tone: 'gray', label: '未配置' } as const
-  if (accounts.some(row => row.outcome && !['ok', 'running', 'more_available'].includes(row.outcome))) return { tone: 'red', label: '同步异常' } as const
-  if (accounts.some(row => row.outcome === 'running')) return { tone: 'teal', label: '正在同步' } as const
-  if (accounts.every(row => row.outcome === 'ok')) return { tone: 'green', label: '已同步' } as const
-  if (accounts.some(row => row.outcome === 'more_available')) return { tone: 'orange', label: '待继续同步' } as const
-  return { tone: 'gray', label: '同步待确认' } as const
-}
-
-export function SystemStatus({ audit, mail }: { audit: () => void; mail: (protocol: Protocol) => void }) {
+export function SystemStatus({ focusUpdate, settings, audit, mail }: { focusUpdate?: boolean; settings: () => void; audit: () => void; mail: (protocol: Protocol, accountId?: string) => void }) {
   const core = useQuery({ queryKey: ['core-health'], queryFn: () => invoke<Health>('core_health') })
   const mcp = useQuery({ queryKey: ['mcp-health'], queryFn: () => invoke<McpProbe>('mcp_status') })
   const smtp = useQuery({ queryKey: ['mail-accounts'], queryFn: () => mailCall({ action: 'list_accounts' }, 'accounts') })
@@ -81,12 +72,25 @@ export function SystemStatus({ audit, mail }: { audit: () => void; mail: (protoc
       label: core.isError ? '待检查' : health ? '查询通过' : '检测中',
       detail: health ? `数据库 Schema ${health.schemaVersion}` : '等待 Core 健康查询', time: core.dataUpdatedAt / 1000 || null },
   ]
+  const failures = services.filter(service => service.tone === 'red')
   const refreshing = core.isFetching || mcp.isFetching || smtp.isFetching || imap.isFetching
   function refresh() { void Promise.all([core.refetch(), mcp.refetch(), smtp.refetch(), imap.refetch()]) }
 
   return <div className="ops-workspace system-status-workspace">
     <header className="page-heading"><div><h1>系统状态</h1><p>本地 Core、MCP 和邮箱连接的检测结果</p></div>
-      <button type="button" className="button primary" disabled={refreshing} onClick={refresh}><RefreshCw aria-hidden="true" />{refreshing ? '正在检测…' : '重新检测'}</button></header>
+      <div className="row-actions"><button type="button" className="button" onClick={settings}>工作台设置</button>
+      <button type="button" className="button primary" disabled={refreshing} onClick={refresh}><RefreshCw aria-hidden="true" />{refreshing ? '正在检测…' : '重新检测'}</button></div></header>
+    <div className="system-jumps">
+      <span role="status">{refreshing ? '正在刷新服务状态…' : failures.length ? '需检查 · ' + failures.map(row => row.name).join('、') : '服务自检完成'}</span>
+      <nav aria-label="系统状态定位">
+        {Object.entries({ environment: '运行环境', connections: '同步记录', checks: '快捷诊断', updates: '软件更新', support: '故障报告' }).map(([id,label]) =>
+          <button type="button" key={id} onClick={() => {
+            const panel = document.getElementById('system-' + id)
+            panel?.focus({ preventScroll: true })
+            panel?.scrollIntoView({ block: 'start' })
+          }}>{label}</button>)}
+      </nav>
+    </div>
     <div className="ops-metrics" aria-label="服务摘要">{services.slice(0, 4).map(service => <article className="panel system-metric" key={service.name}>
       <div><span className="dashboard-symbol" data-tone={service.tone}><service.icon aria-hidden="true" /></span><OpsTag tone={service.tone}>{service.label}</OpsTag></div>
       <h2>{service.name}</h2><p>{service.detail}</p>
@@ -99,7 +103,7 @@ export function SystemStatus({ audit, mail }: { audit: () => void; mail: (protoc
               <td><OpsTag tone={service.tone}>{service.label}</OpsTag></td><td>{service.detail}</td><td>{dateLabel(service.time)}</td></tr>)}</tbody>
           </table></div>
         </section>
-        <section className="panel system-environment"><div className="section-heading"><h2><Monitor aria-hidden="true" />运行环境</h2></div>
+        <section id="system-environment" tabIndex={-1} className="panel system-environment"><div className="section-heading"><h2><Monitor aria-hidden="true" />运行环境</h2></div>
           {health ? <dl><div><dt>系统与架构</dt><dd>Windows · {health.architecture === 'x86_64' ? 'x64' : health.architecture}</dd></div>
             <div><dt>存储模式</dt><dd>{modeLabels[health.storageMode]}</dd></div><div><dt>Core 版本</dt><dd>{health.coreVersion}</dd></div>
             <div><dt>Core 进程 ID</dt><dd>{health.processId}</dd></div><div><dt>SQLite Schema</dt><dd>{health.schemaVersion}</dd></div>
@@ -108,7 +112,7 @@ export function SystemStatus({ audit, mail }: { audit: () => void; mail: (protoc
         </section>
       </div>
       <div className="ops-column">
-        <section className="panel system-notices"><div className="section-heading"><h2>近期检测与同步</h2></div>
+        <section id="system-connections" tabIndex={-1} className="panel system-notices"><div className="section-heading"><h2>近期检测与同步</h2></div>
           <ul className="ops-events">
             {(core.isSuccess || core.isError) && <li><span className="dashboard-symbol" data-tone={core.isSuccess ? 'green' : 'orange'}><Activity aria-hidden="true" /></span>
               <div><strong>{core.isSuccess ? 'Core IPC 与 SQLite 查询通过' : 'Core 健康查询失败'}</strong>
@@ -121,12 +125,14 @@ export function SystemStatus({ audit, mail }: { audit: () => void; mail: (protoc
               const status = syncStatus([account])
               return <li key={account.account_id}><span className="dashboard-symbol" data-tone={status.tone}><RefreshCw aria-hidden="true" /></span>
                 <div><strong>{account.display_name} · {status.label}</strong><small>{account.last_sync ? dateLabel(account.last_sync) : '暂无同步时间'}</small>
-                  {status.tone === 'red' && account.outcome && <small>{mailError(account.outcome)}</small>}</div></li>
+                  {status.tone === 'red' && account.outcome && <small>{mailError(account.outcome)}</small>}
+                  <button type="button" className="text-button" onClick={() => mail('IMAP', account.account_id)}>打开此邮箱收件设置</button>
+                </div></li>
             })}
           </ul>
-          {!configured.length && <p className="muted">暂无已配置 IMAP 账户的同步记录。</p>}
+          {!imap.isPending && !imap.isError && !configured.length && <p className="muted">暂无已配置 IMAP 账户的同步记录。</p>}
         </section>
-        <section className="panel system-tools"><div className="section-heading"><h2>快捷诊断</h2></div>
+        <section id="system-checks" tabIndex={-1} className="panel system-tools"><div className="section-heading"><h2>快捷诊断</h2></div>
           <div className="system-actions">
             <button type="button" className="button" disabled={core.isFetching} onClick={() => void core.refetch()}><Activity aria-hidden="true" />检测 Core IPC</button>
             <button type="button" className="button" disabled={mcp.isFetching} onClick={() => void mcp.refetch()}><Link aria-hidden="true" />测试 MCP 查询</button>
@@ -138,12 +144,13 @@ export function SystemStatus({ audit, mail }: { audit: () => void; mail: (protoc
               onChange={event => setTarget(event.target.value)}>{targets.map(item => <option key={`${item.protocol}:${item.id}`} value={`${item.protocol}:${item.id}`}>
                 {item.protocol} · {item.label}</option>)}</Select>
               <button type="button" className="button" disabled={mailCheck.isPending} onClick={() => mailCheck.mutate(selected)}><Mail aria-hidden="true" />
-                {mailCheck.isPending ? '连接检测中…' : '检查邮箱连接'}</button></>
+                {mailCheck.isPending ? '连接检测中…' : '检查邮箱连接'}</button>
+              <button type="button" className="text-button" onClick={() => mail(selected.protocol, selected.id)}>打开所选连接设置</button></>
               : <button type="button" className="button" onClick={() => mail('SMTP')}><Mail aria-hidden="true" />发件账户设置</button>}
           </div>
         </section>
-        <UpdatePanel />
-        <section className="panel system-tools"><div className="section-heading"><h2>故障报告</h2></div>
+        <UpdatePanel focus={focusUpdate} />
+        <section id="system-support" tabIndex={-1} className="panel system-tools"><div className="section-heading"><h2>故障报告</h2></div>
           <p className="muted">导出程序版本、系统信息和近期错误码。你可以先打开文件查看，再决定是否分享。</p>
           <div className="system-actions">
             <button type="button" className="button" disabled={report.isPending} onClick={() => report.mutate()}>

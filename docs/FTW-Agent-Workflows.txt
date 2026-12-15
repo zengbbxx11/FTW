@@ -1,8 +1,10 @@
 FTW · 可直接粘贴给 Codex 或 WorkBuddy 的任务模板
 
-适用于 FTW 1.2.20。使用同一 Windows 用户的本机 Agent，无需登记令牌。资料来源和证据按实际需要保留，不要求每次额外创建。客户等级可由 Agent 维护；重点客户由工作台用户单独标记。
+适用于 FTW 2.0.0。使用同一 Windows 用户的本机 Agent，无需登记令牌。资料来源和证据按实际需要保留，不要求每次额外创建。客户等级可由 Agent 维护；重点客户由工作台用户单独标记。
 
 每次选择一段。把方括号中的内容换成实际目标。先按 FTW-Agent-Quickstart.txt 连接 MCP。会话开始时可用 get_workbench_context 获取定义版本和发件规则，已有定义时把版本交给 get_workbench_definitions，按需更新。
+
+处理退回邮件时，先用 get_email_draft 核对 rejection_reason、rejected_revision 和当前 revision。recent_events 仅用于查阅最近操作。编辑前核对当前版本，保留人工修订。重新提交审核不等于批准发信。
 
 客户来源记录发现客户的途径：通过 AI 寻找的客户可选「AI 寻客」，通过阿里国际站等渠道获得的客户按实际来源记录；首次沟通渠道和邮件开发状态分别记录，不因后来发开发信而改写来源。
 
@@ -19,6 +21,8 @@ FTW · 可直接粘贴给 Codex 或 WorkBuddy 的任务模板
 
 批准后，可在 FTW 直接点「发送已批准版本」，也可另发这一句：
   请查看 FTW 草稿 [草稿 ID] 的当前修订。若该修订已人工批准且未过期，用 send_approved_email 提交一次，并用 get_email_draft 核对状态。若已入队或已有结果，只返回状态。若结果未知，停止重发。请区分已排队、SMTP 已接受、失败和结果未知。
+
+被驳回后，可发：请读取 FTW 已退回草稿 [草稿 ID] 和驳回说明，按说明修改后重新提交人工审核，到此停止，不发邮件。若我明确要求回收或恢复未发送草稿，可用 set_email_draft_trashed 并提供当前修订、数据纪元和稳定 request_id。
 
 【4｜在已授权范围内发送当前草稿】
 我已在 FTW 为“本机 Agent”开启持续授权。请处理这份已核对的草稿 [草稿 ID]，发送用途为 [首次开发 / 开发跟进 / 样品沟通 / 其他业务]。只发送这一封。先用 get_email_draft 核对收件人、发件账户、当前修订和既有作业。首次开发用 check_customer_outreach 检查重复、拒发和同域线索；遇到阻拦或归属不明时暂停。使用正确的 purpose、当前 revision、稳定的 task_id 和 request_id 调用 send_authorized_email。权限不足或有既有作业时返回真实原因，不改换发件账户或用途。提交后用 get_email_draft 核对实际状态，返回草稿 ID、作业 ID 和结果。结果未知时不重发。

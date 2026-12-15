@@ -1,6 +1,40 @@
 use super::*;
 use ftw_ipc::data::{SearchCategory, SearchTarget};
 
+#[tokio::test]
+async fn contact_channels_round_trip_and_filter_across_desktop_and_agent() {
+    use ftw_ipc::{crm::{ContactQuery, Result as CrmReply, Source}, views::{Filter, Operator, Order}};
+    let dir = tempfile::tempdir().unwrap();
+    let pool = crate::storage::open(dir.path(), dir.path()).await.unwrap();
+    let csv = "客户名称,邮箱,电话,WhatsApp,领英\nExample,one@example.test,+12345,+67890,https://linkedin.example/in/one\nAnother,two@example.test,+22222,+33333,https://linkedin.example/in/two\n";
+    let Reply::ImportReport { accepted, rejected, .. } = transfer::import(&pool, csv, true, "prospect").await.unwrap() else { panic!("import") };
+    assert_eq!((accepted, rejected), (2, 0));
+    let agent = crate::crm::Actor { source: Source::Agent, id: "fixture", agent_run_id: None };
+    for (field, value) in [("phone", "+12345"), ("whatsapp", "+67890"), ("linkedin", "linkedin.example/in/one")] {
+        let query = ContactQuery { filter: Some(Filter::Rule { field: field.into(), operator: Operator::Contains,
+            value: Some(value.into()) }), order: vec![Order { field: field.into(), descending: false }], ..Default::default() };
+        let CrmReply::Contacts { rows, .. } = crate::crm::contacts::list(&pool, query, agent).await.unwrap() else { panic!("list") };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].phone.as_deref(), Some("+12345"));
+        assert_eq!(rows[0].whatsapp.as_deref(), Some("+67890"));
+        assert_eq!(rows[0].linkedin.as_deref(), Some("https://linkedin.example/in/one"));
+        let CrmReply::Contact { record } = crate::crm::contacts::get(&pool, &rows[0].id).await.unwrap() else { panic!("contact") };
+        assert!(record.input.methods.iter().any(|method| method.kind == field));
+    }
+    let Reply::File { path } = transfer::export_selected(&pool, dir.path(), ftw_ipc::crm::ArchiveFilter::Active,
+        &["display_name".into(), "phone".into(), "whatsapp".into(), "linkedin".into()]).await.unwrap() else { panic!("export") };
+    let exported = std::fs::read_to_string(path).unwrap();
+    assert!(exported.contains("领英") && exported.contains("https://linkedin.example/in/one"));
+    assert!(exported.contains("'+12345") && exported.contains("'+67890"));
+    let copy_dir = tempfile::tempdir().unwrap();
+    let copy = crate::storage::open(copy_dir.path(), copy_dir.path()).await.unwrap();
+    let Reply::ImportReport { accepted, rejected, .. } = transfer::import(&copy, &exported, true, "prospect").await.unwrap() else { panic!("reimport") };
+    assert_eq!((accepted, rejected), (2, 0));
+    let methods: Vec<(String, String)> = sqlx::query_as("SELECT kind,value FROM contact_methods WHERE value IN ('+12345','+67890','https://linkedin.example/in/one') ORDER BY kind")
+        .fetch_all(&copy).await.unwrap();
+    assert_eq!(methods.len(), 3);
+}
+
 async fn parity1111_contact(
     pool: &SqlitePool,
     name: &str,

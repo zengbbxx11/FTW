@@ -55,7 +55,7 @@ impl MailService {
     pub(super) async fn prepare_draft_assets(&self, id: &str, revision: i64) -> Result<Reply> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let draft = sqlx::query(
-            "SELECT attachments_json,asset_ids_json,revision,state FROM email_drafts WHERE id=?",
+            "SELECT attachments_json,asset_ids_json,revision,state FROM email_drafts WHERE id=? AND trashed_at IS NULL",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -164,7 +164,7 @@ impl MailService {
         }
         let changed = sqlx::query(
             "UPDATE email_drafts SET asset_ids_json=?,attachments_json='[]',revision=revision+1,
-                updated_at=unixepoch() WHERE id=? AND revision=? AND state='draft'",
+                updated_at=unixepoch() WHERE id=? AND revision=? AND state='draft' AND trashed_at IS NULL",
         )
         .bind(serde_json::json!(ids).to_string())
         .bind(id)

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { ArrowRight, Download, RefreshCw } from 'lucide-react'
@@ -47,7 +47,13 @@ export function UpdateNotice({ open }: { open: () => void }) {
   </div>
 }
 
-export function UpdatePanel() {
+export function UpdatePanel({ focus }: { focus?: boolean }) {
+  const panel = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!focus) return
+    panel.current?.focus({ preventScroll: true })
+    panel.current?.scrollIntoView({ block: 'start' })
+  }, [focus])
   const update = useUpdate()
   const [downloaded, setDownloaded] = useState('')
   const [error, setError] = useState('')
@@ -75,9 +81,14 @@ export function UpdatePanel() {
     await update.refetch()
   }
 
-  return <section className="panel system-tools"><div className="section-heading"><h2>软件更新</h2></div>
+  return <section ref={panel} id="system-updates" tabIndex={-1} className="panel system-tools">
+    <div className="section-heading"><h2>软件更新</h2>
+      {update.dataUpdatedAt > 0 && <small className="muted">上次成功检查 · {new Date(update.dataUpdatedAt).toLocaleString('zh-CN')}</small>}
+    </div>
+    {busy && <div role="status" className="update-progress"><progress aria-label="正在更新" />
+      {download.isPending ? '正在下载并校验更新包…' : '正在准备交给更新器…'}</div>}
     {update.isFetching && <p className="muted" role="status">正在检查 GitHub 上的正式版本…</p>}
-    {!update.isFetching && update.isSuccess && !update.data && <p className="muted">当前已是最新正式版本。</p>}
+    {!update.isFetching && update.isSuccess && !update.data && <p className="muted">未发现比当前版本更新的正式发行包。</p>}
     {!update.isFetching && update.isError && <p role="alert" className="alert error">{errorMessage(update.error)}</p>}
     {update.data && <>
       <p><strong>发现新版本 {update.data.version}</strong></p>
@@ -87,7 +98,7 @@ export function UpdatePanel() {
     {error && <p role="alert" className="alert error">{error}</p>}
     <div className="row-actions">
       <button type="button" className="button" disabled={busy || update.isFetching} onClick={() => void check()}><RefreshCw aria-hidden="true" />检查更新</button>
-      {update.data && <button type="button" className="button primary" disabled={busy} onClick={() => void start()}><Download aria-hidden="true" />
+      {update.data && <button type="button" className="button primary" disabled={busy || update.isFetching || update.isError} onClick={() => void start()}><Download aria-hidden="true" />
         {download.isPending ? '正在下载…' : install.isPending ? '正在准备更新…' : downloaded === update.data.version ? '继续更新' : '立即更新'}
       </button>}
     </div>

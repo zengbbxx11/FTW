@@ -9,7 +9,7 @@ use sqlx::{Acquire, Row, SqlitePool};
 use std::{fs, path::Path};
 use uuid::Uuid;
 
-const HEADERS: [(&str, &[&str]); 13] = [
+const HEADERS: [(&str, &[&str]); 14] = [
     ("客户名称", &["display_name", "name", "联系人", "客户名称"]),
     (
         "公司或店铺",
@@ -38,6 +38,7 @@ const HEADERS: [(&str, &[&str]); 13] = [
     ),
     ("主要需求", &["main_need", "主要需求", "需求"]),
     ("备注", &["notes", "备注", "客户备注"]),
+    ("领英", &["linkedin", "LinkedIn", "领英"]),
 ];
 
 pub async fn import(
@@ -154,7 +155,7 @@ fn contact_from(
             .unwrap_or_default()
             .trim()
     };
-    let channels = [(7, "email"), (8, "phone"), (9, "whatsapp")]
+    let channels = [(7, "email"), (8, "phone"), (9, "whatsapp"), (13, "linkedin")]
         .into_iter()
         .filter_map(|(column, kind)| {
             let text = value(column);
@@ -323,7 +324,9 @@ async fn write_export(
         COALESCE((SELECT value FROM contact_methods WHERE contact_id=c.id AND kind='email' ORDER BY is_primary DESC,position LIMIT 1),'') email,
         COALESCE((SELECT value FROM contact_methods WHERE contact_id=c.id AND kind='phone' ORDER BY is_primary DESC,position LIMIT 1),'') phone,
         COALESCE((SELECT value FROM contact_methods WHERE contact_id=c.id AND kind='whatsapp' ORDER BY is_primary DESC,position LIMIT 1),'') whatsapp,
-        website_url,main_need,notes FROM contacts c WHERE merged_into IS NULL AND
+        website_url,main_need,notes,
+        COALESCE((SELECT value FROM contact_methods WHERE contact_id=c.id AND kind='linkedin' ORDER BY is_primary DESC,position LIMIT 1),'') linkedin
+        FROM contacts c WHERE merged_into IS NULL AND
           (?1='all' OR (archived_at IS NULL)=(?1='active')) ORDER BY display_name,id LIMIT ?2 OFFSET ?3")
           .bind(scope).bind(limit).bind(offset).fetch(pool);
     let mut written = 0;

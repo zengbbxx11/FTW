@@ -19,6 +19,10 @@
 .company-banner p { display: flex; align-items: center; gap: .4rem; color: var(--ftw-muted); margin: .28rem 0 0; font-size: .77rem; }
 .company-banner p svg { width: .85rem; height: .85rem; flex-shrink: 0; }
 .company-banner-status { display: flex; align-items: center; gap: .6rem; margin-inline-start: auto; flex-wrap: wrap; }
+.company-members { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: .85rem; align-content: start; }
+.company-members .company-order-directory { margin: 0; }
+.company-members .company-order-directory > p.muted { margin: .25rem 0 .7rem; }
+.company-members .company-find { gap: .35rem .6rem; }
 .company-contact-cell { display: flex; align-items: center; gap: .55rem; }
 .company-initial { display: grid; place-items: center; width: 1.85rem; height: 1.85rem; flex: 0 0 auto;
   border-radius: .48rem; background: var(--ftw-accent-soft); color: var(--ftw-accent); font-weight: 700; }
@@ -27,7 +31,10 @@
 .company-workspace .crm-insight-table td:has(.customer-status) { min-width: 8.3rem; }
 .company-workspace .customer-status { max-width: 100%; white-space: normal; }
 .company-contact-date, .company-workspace .stage-tag { white-space: nowrap; }
-.company-email { display: block; max-width: clamp(7rem, 13vw, 14rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.company-person-actions { display: inline-flex; align-items: center; gap: .1rem; }
+.company-person-actions .text-button { padding: .32rem .36rem; border-radius: .3rem; font-size: .79rem; }
+.company-person-actions .text-button:is(:hover,:focus-visible) { background: var(--ftw-accent-soft); }
+.company-email { display: block; color: var(--ftw-muted); margin-top: .15rem; font-size: .74rem; max-width: clamp(7rem, 13vw, 14rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crm-insight-context :is(h2, h3) { margin: 0 0 .6rem; }
 .crm-insight-context p { margin: .65rem 0 0; font-size: .79rem; line-height: 1.55; }
 .crm-insight-context dl { margin: 0; display: grid; }
@@ -38,6 +45,19 @@
 .company-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .8rem; }
 .company-confirm :is(h2, p) { margin: 0; }
 .company-confirm p { margin-top: .35rem; }
+.association-main { flex: 1 1 34rem; min-width: 0; }
+.association-review dl {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem,100%), 1fr));
+  gap: .55rem; margin: .75rem 0; font-size: .84rem; overflow-wrap: anywhere;
+}
+.association-review dl > div { background: var(--ftw-subtle); padding: .65rem; border-left: 2px solid var(--ftw-border); }
+.association-review dl > div:last-child { border-color: var(--ftw-accent); background: var(--ftw-accent-soft); }
+.association-review dt, .association-review dd + dd { color: var(--ftw-muted); font-size: .76rem; }
+.association-review dd { margin: .18rem 0 0; }
+.association-review dd:first-of-type { font-weight: 650; }
+.association-review .row-actions { justify-content: flex-start; margin-top: .55rem; align-items: end; }
+.association-review .field { width: min(100%, 21rem); }
+.association-review p { font-size: .83rem; overflow-wrap: anywhere; }
 .company-profile-actions { margin-top: .65rem; }
 .company-profile-form { display: grid; gap: .55rem; margin-block: .7rem; }
 .company-profile-form textarea { min-width: 0; }
@@ -52,14 +72,14 @@
 .quality-guidance { margin: .8rem 0; padding: .65rem .72rem; background: var(--ftw-bg); border-radius: .45rem; }
 .quality-guidance h3 { margin-bottom: 0; }
 .quality-guidance p { margin-top: .3rem; }
-.crm-attention { background: #fff6e6; color: #784b11; border: 1px solid #f5dfb9; }
+.crm-attention { background: var(--ftw-sand-soft); color: var(--ftw-sand); border: 1px solid #f5dfb9; }
 .crm-attention h3:has(svg) { display: flex; gap: .35rem; align-items: center; }
 .crm-attention h3 svg { width: .95rem; height: .95rem; }
 @media (min-width: 1051px) and (max-width: 1350px) {
   .company-workspace .crm-insight-grid { grid-template-columns: minmax(0, 1fr) minmax(15.5rem, 25%); }
   .company-workspace .company-initial { display: none; }
   .company-workspace .company-contact-cell { min-width: 6.7rem; }
-  .company-workspace .company-email { max-width: 9vw; }
+  .company-workspace .company-email { max-width: 12vw; }
 }
 @media (max-width: 1050px) {
   .crm-insight-grid { grid-template-columns: minmax(0, 1fr); }

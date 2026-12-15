@@ -92,6 +92,17 @@ export function SavedViewBar({ views, active, config, baseRevision, select, save
       </button></HelpTip>
       </div>
       <div className="customer-view-actions">
+        {dirty && active && <ToolPopover label="核对视图更改" className="view-compare"
+          trigger={<button type="button" className="button"><CustomerIcon name="restore" />核对更改</button>}>
+          <h2 className="ftw-popup-heading">{active.name}</h2>
+          <dl><dt>已保存 · 修订 {active.revision}</dt><dd>{viewSummary(active.config, available, catalog)}</dd>
+            <dt>当前工作区</dt><dd>{viewSummary(config, available, catalog)}</dd></dl>
+          {baseRevision !== active.revision && <p role="status">保存的视图已有更新，当前更改基于修订 {baseRevision}。</p>}
+          <div className="ftw-popup-footer">
+            <ToolPopoverClose asChild><button type="button" className="button" disabled={savingLayout || save.isPending} onClick={() => select(active.id)}>恢复已保存视图</button></ToolPopoverClose>
+            <ToolPopoverClose asChild><button type="button" className="button primary">继续调整</button></ToolPopoverClose>
+          </div>
+        </ToolPopover>}
         {dirty && active && <button className="button" disabled={save.isPending || savingLayout} onClick={() => save.mutate(edit(active,config))}>
           <CustomerIcon name="save" />保存当前视图
         </button>}
@@ -111,7 +122,7 @@ export function SavedViewBar({ views, active, config, baseRevision, select, save
           const target = { id:view.id, expected_revision:view.revision }
           const index = live.findIndex(current => current.id === view.id)
           return <li key={view.id}><div><strong>{view.name} {view.is_default ? '· 默认' : view.archived ? '· 已归档' : view.hidden ? '· 已隐藏' : ''}</strong>
-            <small className="view-manager-summary">{viewSummary(view.config)}</small></div>
+            <small className="view-manager-summary">{viewSummary(view.config, available, catalog)}</small></div>
             <div className="row-actions">
               {!view.archived && <>
                 <button className="button" onClick={() => { select(view.id); setManager(false) }}><CustomerIcon name="arrow" />打开</button>
@@ -144,8 +155,16 @@ export function ColumnSettings({ available, saved, change, manageFields, density
   density: 'standard' | 'compact'; setDensity: (density: 'standard' | 'compact') => void; reset?: () => void
 }) {
   const columns = columnsWithDefaults(saved,available)
+  const [term, setTerm] = useState('')
+  const [scope, setScope] = useState('all')
   const [dragged, setDragged] = useState<string | null>(null)
   const customVisible = columns.filter(column => !column.hidden && available.some(field => field.id === column.field && field.custom)).length
+  const shown = columns.filter(column => {
+    const field = available.find(item => item.id === column.field)
+    if (scope === 'visible' && column.hidden || scope === 'hidden' && !column.hidden || scope === 'custom' && !field?.custom) return false
+    return [field?.title ?? '已归档字段', column.label].some(name => name?.toLowerCase().includes(term.trim().toLowerCase()))
+  })
+  const filtered = shown.length !== columns.length
   function patch(field: string, update: Partial<ColumnSetting>) {
     change(columns.map(column => column.field === field ? { ...column, ...update } : column))
   }
@@ -168,19 +187,29 @@ export function ColumnSettings({ available, saved, change, manageFields, density
         {reset && <button type="button" className="button" onClick={reset}><CustomerIcon name="restore" />恢复默认列布局</button>}
       </div>
     </div>
+    <div className="column-finder">
+      <input type="search" value={term} placeholder="查找字段或显示名称" aria-label="查找客户列" onChange={event => setTerm(event.target.value)} />
+      <Select aria-label="列显示范围" value={scope} onChange={event => setScope(event.target.value)}>
+        <option value="all">全部字段</option><option value="visible">已显示</option>
+        <option value="hidden">已隐藏</option><option value="custom">自定义</option>
+      </Select>
+      <small role="status">{shown.length} / {columns.length}</small>
+      {(term || scope !== 'all') && <button className="text-button" type="button" onClick={() => { setTerm(''); setScope('all') }}>显示全部</button>}
+    </div>
+    {filtered && <small className="muted">显示全部字段后可调整顺序。</small>}
     <div className="column-config-header" aria-hidden="true"><span></span><span>字段</span><span>显示名称</span><span>列宽</span><span>顺序</span></div>
-    <ul className="record-list column-config-rows">{columns.map((column,index)=>{
+    <ul className="record-list column-config-rows">{shown.map((column,index)=>{
       const definition = available.find(item=>item.id===column.field)
       if (!definition) return <li key={column.field}><strong>{column.label || '已归档字段'}</strong>
         <button className="button" onClick={()=>change(columns.filter(item=>item.field!==column.field))}>移除失效列</button></li>
-      return <li key={column.field} onDragOver={event => { if (dragged) event.preventDefault() }} onDrop={event => {
-        if (dragged && event.dataTransfer.getData('application/x-ftw-column') === dragged) {
+      return <li key={column.field} onDragOver={event => { if (!filtered && dragged) event.preventDefault() }} onDrop={event => {
+        if (!filtered && dragged && event.dataTransfer.getData('application/x-ftw-column') === dragged) {
           event.preventDefault()
           move(columns.findIndex(item => item.field === dragged), index)
         }
         setDragged(null)
       }}>
-        <span className="column-drag" draggable aria-hidden="true" onDragStart={event => {
+        <span className="column-drag" draggable={!filtered && column.field !== 'name'} aria-hidden="true" onDragStart={event => {
           event.dataTransfer.setData('application/x-ftw-column', column.field)
           setDragged(column.field)
         }} onDragEnd={() => setDragged(null)}><CustomerIcon name="grip" /></span>
@@ -191,10 +220,11 @@ export function ColumnSettings({ available, saved, change, manageFields, density
         <Field label="宽度"><input aria-label={definition.title + '列宽'} type="number" min="72" max="640" key={column.width} defaultValue={column.width}
           onBlur={event=>{const n=event.target.valueAsNumber;if(Number.isInteger(n))patch(column.field,{width:Math.min(640,Math.max(72,n))})}} /></Field>
         <div className="row-actions">
-          <button className="button" disabled={index===0} onClick={()=>move(index,index-1)}><CustomerIcon name="up" />上移</button>
-          <button className="button" disabled={index===columns.length-1} onClick={()=>move(index,index+1)}><CustomerIcon name="down" />下移</button>
+          <button className="button" disabled={filtered || !index || column.field === 'name' || columns[index-1].field === 'name'} onClick={()=>move(index,index-1)}><CustomerIcon name="up" />上移</button>
+          <button className="button" disabled={filtered || index === columns.length-1 || column.field === 'name' || columns[index+1].field === 'name'} onClick={()=>move(index,index+1)}><CustomerIcon name="down" />下移</button>
         </div>
       </li>
     })}</ul>
+    {!shown.length && <Empty>没有匹配的字段。</Empty>}
   </ToolPopover>
 }

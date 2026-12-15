@@ -78,7 +78,8 @@ export function levelColorPair(value: string): ColorPair {
     const m = l - chroma / 2
     return '#' + [a, b, c].map(channel => Math.round((channel + m) * 255).toString(16).padStart(2, '0')).join('')
   }
-  const background = hex(Math.min(sat, 0.75), 0.94)
+  // Keep vivid picks distinct from pastels even when their hue is the same.
+  const background = hex(Math.min(sat, 0.83), Math.min(0.91, Math.max(0.82, lightness)))
   let textLightness = 0.30
   let text = hex(sat, textLightness)
   while (contrastRatio(background, text) < 4.5 && textLightness > 0) {
@@ -88,7 +89,13 @@ export function levelColorPair(value: string): ColorPair {
   return { background, text }
 }
 
-// Set the level's variables through CSSOM, which also works under the production CSP.
+// Apply the same palette to the entire hit area via CSSOM under the desktop CSP.
+export function statusSurface(field: string | undefined, code: string | undefined): CSSProperties | undefined {
+  if ((field !== 'stage' && field !== 'level') || !code || code === '__custom__') return
+  const name = '--ftw-status-' + field + '-' + CSS.escape(code)
+  return { backgroundColor: 'var(' + name + '-bg, #e8edf4)', color: 'var(' + name + '-text, #374b65)' }
+}
+
 export function levelStatusStyle(code: string): CSSProperties {
   const name = CSS.escape(code)
   return { '--state-bg': `var(--ftw-status-level-${name}-bg, #e8edf4)`,

@@ -1,7 +1,9 @@
-import { useDeferredValue, useEffect, useState, useSyncExternalStore } from 'react'
+import type { VisitOrder, VisitPerson } from './CompanyPager'
+import { useDeferredValue, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, Building2, Clock3, Globe, Grid2X2, List, MessageSquare, Package, Pencil, Plus, Search, ShoppingCart, SlidersHorizontal, Star, UsersRound, X } from 'lucide-react'
+import { ArrowRight, ChevronLeft, ChevronRight, Building2, Clock3, Globe, Grid2X2, List, MessageSquare, Package, Pencil, Plus, Search, ShoppingCart, SlidersHorizontal, Star, UsersRound, X } from 'lucide-react'
 import { send, type CompanyDirectoryRow } from '../data/api'
+import { previewKeys } from '../ui/previewKeys'
 import { Select } from '../ui/Select'
 import { ToolPopover } from '../ui/WorkbenchUI'
 import { dateLabel, request, shortDate } from './api'
@@ -17,7 +19,7 @@ function subscribeCompanyWidth(onChange: () => void) {
   return () => wideCompany.removeEventListener('change', onChange)
 }
 
-export function CompanyDirectory({ open, create }: { open: (row: CompanyDirectoryRow, section?: CompanySection) => void; create: () => void }) {
+export function CompanyDirectory({ open, create, person, activity, openOrder }: { openOrder: VisitOrder; person: VisitPerson; activity: (id: string, event: string) => void; open: (row: CompanyDirectoryRow, section?: CompanySection) => void; create: () => void }) {
   const [text, setText] = useState('')
   const [offset, setOffset] = useState(0)
   const [scope, setScope] = useState<Scope>('all')
@@ -45,6 +47,15 @@ export function CompanyDirectory({ open, create }: { open: (row: CompanyDirector
     if (selected && query.isSuccess && !matching) setSelected(null)
   }, [selected, matching, query.isSuccess])
   const openRow = (row: CompanyDirectoryRow, section: CompanySection) => { setSelected(row); open(row, section) }
+  const position = latest && query.data ? query.data.rows.indexOf(latest) : -1
+  function stepCompany(delta: number) {
+    const row = query.data?.rows[position + delta]
+    if (!row) return
+    setSelected(row)
+    requestAnimationFrame(() => {
+      directory.current?.querySelector('button[data-preview][aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+  }
   const choose = (next: Scope) => { setScope(next); setOffset(0); setSelected(null) }
   const updateFilter = (change: () => void) => { change(); setOffset(0); setSelected(null) }
   const stats = query.data?.stats
@@ -54,7 +65,16 @@ export function CompanyDirectory({ open, create }: { open: (row: CompanyDirector
     { id: 'sample' as const, label: '样品进行中', value: stats?.sample, icon: Package },
     { id: 'bulk' as const, label: '订单进行中', value: stats?.bulk, icon: ShoppingCart },
   ]
-  return <section className="company-directory-workspace" data-detail={Boolean(latest)}><div className="company-directory-main">
+  const directory = useRef<HTMLElement>(null)
+  function closePreview() {
+    directory.current?.querySelector<HTMLButtonElement>('button[data-preview][aria-pressed="true"]')?.focus()
+    setSelected(null)
+    setDetailClosed(true)
+  }
+  return <section ref={directory} onKeyDown={event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && latest &&
+        (event.target as HTMLElement).closest('.company-quick, button[data-preview]')) closePreview()
+  }} className="company-directory-workspace" data-detail={Boolean(latest)}><div className="company-directory-main">
     <header className="page-heading company-directory-heading"><div><h1>公司管理</h1><p>集中查看企业资料、联系人和业务进展。</p></div>
       <div className="company-directory-actions"><div className="company-mode" aria-label="公司范围">
         <button type="button" aria-pressed={scope !== 'favorite'} onClick={() => choose('all')}><Grid2X2 />公司列表</button>
@@ -75,9 +95,18 @@ export function CompanyDirectory({ open, create }: { open: (row: CompanyDirector
       <div className="layout-switch row-actions" aria-label="公司显示方式"><button type="button" className="icon-control" aria-label="卡片视图" title="卡片视图" aria-pressed={layout === 'grid'} onClick={() => { setLayout('grid'); localStorage.setItem('ftw-company-layout', 'grid') }}><Grid2X2 /></button>
         <button type="button" className="icon-control" aria-label="表格视图" title="表格视图" aria-pressed={layout === 'table'} onClick={() => { setLayout('table'); localStorage.setItem('ftw-company-layout', 'table') }}><List /></button></div>
     </div>
+    {(text || country || companyType || tag || scope !== 'all') && <div className="company-active-filters">
+      <span>当前范围</span>
+      {text && <button className="text-button" onClick={() => updateFilter(() => setText(''))}>{text}<X /></button>}
+      {country && <button className="text-button" onClick={() => updateFilter(() => setCountry(''))}>{country}<X /></button>}
+      {companyType && <button className="text-button" onClick={() => updateFilter(() => setCompanyType(''))}>{companyType}<X /></button>}
+      {tag && <button className="text-button" onClick={() => updateFilter(() => setTag(''))}>{tag}<X /></button>}
+      {scope !== 'all' && <button className="text-button" onClick={() => choose('all')}>{metrics.find(item => item.id === scope)?.label}<X /></button>}
+      <button className="text-button" onClick={() => { setText(''); setCountry(''); setCompanyType(''); setTag(''); choose('all') }}>清除筛选</button>
+    </div>}
     {facets.isError && <Problem error={facets.error} />}
     {query.isError && <Problem error={query.error} />}{query.isPending && <Empty>正在读取公司…</Empty>}
-    {query.data && <div className="company-results">
+    {query.data && <div className="company-results" onKeyDown={previewKeys}>
       <div className="company-results-heading"><span>共 <strong>{query.data.total}</strong> 家公司 <small>· 上方为全库统计</small></span><div className="company-result-controls">
       <label className="company-control"><span>排序</span><Select value={sort} onChange={event => { setSort(event.target.value); setOffset(0) }}>
         <option value="recent">最近动态</option><option value="name">公司名称</option></Select></label>
@@ -92,14 +121,15 @@ export function CompanyDirectory({ open, create }: { open: (row: CompanyDirector
       {!query.data.rows.length ? <Empty>没有匹配的公司。</Empty> : layout === 'grid' ? <div className="company-card-grid" data-density={density}>
         {query.data.rows.map(row => <CompanyCard key={row.profile_id || row.anchor_id} row={row} fields={fields} selected={latest?.profile_id ? latest.profile_id === row.profile_id : latest?.anchor_id === row.anchor_id}
           choose={() => { setDetailClosed(false); setSelected(row) }} open={section => openRow(row, section)} />)}</div>
-        : <div className="panel table-wrap company-table"><table><thead><tr><th>公司</th><th>地区</th><th>企业类型</th><th>联系人</th><th>样品单</th><th>批量订单</th><th>最近联系</th></tr></thead>
+        : <div className="panel table-wrap company-table"><table aria-label="公司目录"><thead><tr><th>公司</th><th>地区</th><th>企业类型</th><th>联系人</th><th>样品单</th><th>批量订单</th><th>最近联系</th></tr></thead>
           <tbody>{query.data.rows.map(row => <tr key={row.profile_id || row.anchor_id} data-selected={latest?.profile_id ? latest.profile_id === row.profile_id : latest?.anchor_id === row.anchor_id}>
-            <td><button className="text-button company-table-name" onClick={() => { setDetailClosed(false); setSelected(row) }}><CompanyAvatar name={row.name} />{row.name}{row.favorite && <Star className="company-star" />}</button></td>
+            <td><button type="button" data-preview="" className="text-button company-table-name" aria-pressed={latest === row} onClick={() => { setDetailClosed(false); setSelected(row) }}><CompanyAvatar name={row.name} />{row.name}{row.favorite && <Star className="company-star" />}</button></td>
             <td>{row.regions || '—'}</td><td>{row.company_type || '—'}</td><td><button className="text-button" onClick={() => openRow(row, 'contacts')}>{row.contacts}</button></td>
             <td><button className="text-button" onClick={() => openRow(row, 'sample')}>{row.sample_orders}</button></td><td><button className="text-button" onClick={() => openRow(row, 'bulk')}>{row.bulk_orders}</button></td><td>{shortDate(row.last_contact_at)}</td></tr>)}</tbody></table></div>}
       <Pagination offset={offset} more={query.data.has_more} change={next => { setOffset(next); setSelected(null) }} />
-    </div>}</div>{latest && <CompanyQuickPanel key={latest.profile_id || latest.anchor_id} row={latest}
-      close={() => { setSelected(null); setDetailClosed(true) }} open={section => openRow(latest, section)} />}</section>
+    </div>}</div>{latest && <CompanyQuickPanel openOrder={openOrder} openPerson={person} openActivity={activity} row={latest}
+      position={position} size={query.data?.rows.length ?? 0} step={stepCompany}
+      close={closePreview} open={section => openRow(latest, section)} />}</section>
 }
 
 export function CompanyAvatar({ name }: { name: string }) {
@@ -111,7 +141,7 @@ function CompanyCard({ row, fields, selected, choose, open }: { row: CompanyDire
   return <article className="company-card" data-selected={selected} onClick={event => {
     if (!(event.target as Element).closest('button, a, input, select, textarea')) choose()
   }}>
-    <button type="button" className="company-card-identity" onClick={choose} aria-label={`查看${row.name}概况`} aria-pressed={selected}><CompanyAvatar name={row.name} />
+    <button type="button" data-preview="" className="company-card-identity" onClick={choose} aria-label={`查看${row.name}概况`} aria-pressed={selected}><CompanyAvatar name={row.name} />
       <span><strong>{row.name}</strong><small>{[row.regions, row.company_type].filter(Boolean).join(' · ') || '待补充企业资料'}</small>
         {fields.website && row.website && <small className="company-site"><Globe />{row.website.replace(/^https?:\/\//, '')}</small>}</span>
       {row.favorite && <Star className="company-star" aria-label="已收藏" />}</button>
@@ -135,7 +165,9 @@ export function CompanyTags({ tags }: { tags: string[] }) {
   return <div className="company-tags">{tags.map(tag => <span key={tag} data-tone={Array.from(tag).reduce((value, char) => (value * 31 + char.codePointAt(0)!) % 5, 0)}>{tag}</span>)}</div>
 }
 
-function CompanyQuickPanel({ row, close, open }: { row: CompanyDirectoryRow; close: () => void; open: (section: CompanySection) => void }) {
+function CompanyQuickPanel({ row, close, open, openPerson, openActivity, openOrder, position, size, step }: {
+  position: number; size: number; step: (delta: number) => void
+  openOrder: VisitOrder; openPerson: VisitPerson; openActivity: (id: string, event: string) => void; row: CompanyDirectoryRow; close: () => void; open: (section: CompanySection) => void }) {
   const [tab, setTab] = useState<'overview' | 'contacts' | 'sample' | 'bulk' | 'activities'>('overview')
   const profile = useQuery({ queryKey: ['contacts', 'company-record', row.profile_id], enabled: Boolean(row.profile_id),
     queryFn: () => request({ action: 'get_company_profile', id: row.profile_id! }, 'company_record') })
@@ -156,12 +188,17 @@ function CompanyQuickPanel({ row, close, open }: { row: CompanyDirectoryRow; clo
     else open(section)
   }
   return <aside className="company-quick panel" aria-label={`${row.name}快速详情`}>
+    <div className="company-stepper" role="group" aria-label="本页公司切换">
+      <span aria-live="polite">本页 {position + 1} / {size}<span className="sr-only"> · {row.name}</span></span>
+      <button type="button" disabled={position <= 0} onClick={() => step(-1)}><ChevronLeft />上一家</button>
+      <button type="button" disabled={position + 1 >= size} onClick={() => step(1)}>下一家<ChevronRight /></button>
+    </div>
     <header><CompanyAvatar name={row.name} /><div><h2>{row.name} {row.favorite && <Star className="company-star" />}</h2>
       <p>{[row.regions, row.company_type].filter(Boolean).join(' · ') || '企业资料待补充'}</p>{row.website && <span className="company-site"><Globe />{row.website}</span>}</div>
       <button type="button" className="icon-control" aria-label="关闭公司详情" title="关闭" onClick={close}><X /></button></header>
     <nav className="company-quick-tabs" aria-label="公司快速详情分区">{tabs.map(([id, label]) =>
       <button type="button" key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{label}</button>)}</nav>
-    <div className="company-quick-body">
+    <div className="company-quick-body" key={JSON.stringify([row.profile_id, row.anchor_id, tab])}>
       {profile.isError && <Problem error={profile.error} />}
       {tab === 'overview' && <>
         <section className="company-quick-section"><h3>业务概况</h3><CompanyCounts row={row} open={openCount} /></section>
@@ -179,26 +216,26 @@ function CompanyQuickPanel({ row, close, open }: { row: CompanyDirectoryRow; clo
           {activities.isPending && row.anchor_id && <p>正在读取…</p>}
           {activities.data?.rows.length === 0 && <p>暂无业务动态。</p>}
           {activities.data && <ul className="company-quick-list">{activities.data.rows.slice(0, 3).map(item => <li key={item.id}>
-            <span className="company-related-icon"><MessageSquare /></span><div><strong>{item.title}</strong><small>{shortDate(item.occurred_at)} · {item.contact_name}</small></div></li>)}</ul>}</section>
+            <span className="company-related-icon"><MessageSquare /></span><div><button type="button" className="text-button" onClick={() => openActivity(item.contact_id, item.id)}>{item.title || '查看跟进'}</button><small>{shortDate(item.occurred_at)} · {item.contact_name}</small></div></li>)}</ul>}</section>
       </>}
       {tab === 'contacts' && <section className="company-quick-section"><h3>联系人</h3>
         {!row.anchor_id && <p>暂无关联联系人。</p>}{contacts.isError && <Problem error={contacts.error} />}
         {contacts.isPending && row.anchor_id && <p>正在读取…</p>}{contacts.data?.rows.length === 0 && <p>暂无关联联系人。</p>}
         {contacts.data && <ul className="company-quick-list">{contacts.data.rows.slice(0, 5).map(person => <li key={person.id}>
-          <span className="company-related-icon"><UsersRound /></span><div><strong>{person.display_name}</strong><small>{person.email || '暂无邮箱'}</small></div></li>)}</ul>}
+          <span className="company-related-icon"><UsersRound /></span><div><button type="button" className="text-button" data-company-person={person.id} onClick={() => openPerson(person.id, contacts.data?.rows.slice(0, 5))}>{person.display_name}</button><small>{person.email || '暂无邮箱'}</small></div></li>)}</ul>}
         {row.contacts > 0 && <button className="text-button" onClick={() => open('contacts')}>查看全部联系人<ArrowRight /></button>}</section>}
       {(tab === 'sample' || tab === 'bulk') && <section className="company-quick-section"><h3>{tab === 'sample' ? '样品单' : '批量订单'}</h3>
         {!row.anchor_id && <p>关联联系人后显示相关单据。</p>}{orders.isError && <Problem error={orders.error} />}
         {orders.isPending && row.anchor_id && <p>正在读取…</p>}{orders.data?.rows.length === 0 && <p>暂无相关单据。</p>}
         {orders.data && <ul className="company-quick-list">{orders.data.rows.slice(0, 5).map(order => <li key={order.id}>
-          <span className="company-related-icon">{tab === 'sample' ? <Package /> : <ShoppingCart />}</span><div><strong>{order.title}</strong>
+          <span className="company-related-icon">{tab === 'sample' ? <Package /> : <ShoppingCart />}</span><div><button className="text-button" type="button" data-company-order={order.id} onClick={() => openOrder(order.contact_id, order.id, orders.data?.rows.slice(0, 5))}>{order.title}</button>
             <small>{order.contact_name} · {orderStates[order.kind][order.status] ?? order.status}</small></div></li>)}</ul>}
         {row.anchor_id && <button className="text-button" onClick={() => open(tab)}>查看全部{tab === 'sample' ? '样品单' : '订单'}<ArrowRight /></button>}</section>}
       {tab === 'activities' && <section className="company-quick-section"><h3>沟通记录</h3>
         {!row.anchor_id && <p>关联联系人后显示沟通记录。</p>}{activities.isError && <Problem error={activities.error} />}
         {activities.isPending && row.anchor_id && <p>正在读取…</p>}{activities.data?.rows.length === 0 && <p>暂无沟通记录。</p>}
         {activities.data && <ul className="company-quick-list">{activities.data.rows.slice(0, 5).map(item => <li key={item.id}>
-          <span className="company-related-icon"><MessageSquare /></span><div><strong>{item.title}</strong><small>{dateLabel(item.occurred_at)} · {item.contact_name}</small></div></li>)}</ul>}
+          <span className="company-related-icon"><MessageSquare /></span><div><button type="button" className="text-button" onClick={() => openActivity(item.contact_id, item.id)}>{item.title || '查看跟进'}</button><small>{dateLabel(item.occurred_at)} · {item.contact_name}</small></div></li>)}</ul>}
         {row.anchor_id && <button className="text-button" onClick={() => open('activities')}>查看全部沟通记录<ArrowRight /></button>}</section>}
       {!row.profile_id && <p className="muted">该公司由联系人名称与地区归集，尚未创建独立档案。</p>}
     </div>

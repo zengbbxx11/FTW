@@ -4,6 +4,7 @@ import { Select } from '../ui/Select'
 import 'react-querybuilder/dist/query-builder.css'
 import { useQuery } from '@tanstack/react-query'
 import { Columns3 } from 'lucide-react'
+import { queryParts } from './viewSummary'
 import { ToolPopover } from '../ui/WorkbenchUI'
 import { dateLabel, outreachLabels, request, stages, type ContactQuery, type ContactRow, type StateOption } from './api'
 import type { AvailableColumn, FieldOperator, Filter } from './viewTypes'
@@ -99,6 +100,8 @@ export default function AdvancedFilters({ columns, catalog, filter, query, apply
   try {
     criteria = { ...query, filter: toFilter(deferred, columns), offset: 0, custom_columns: [] }
   } catch { /* Some rules are unfinished while the user edits them. */ }
+  const updating = draft !== deferred
+  const conditions = criteria && !updating ? queryParts(criteria, columns, catalog) : []
   const preview = useQuery({
     queryKey: ['contacts', 'filter-preview', criteria],
     enabled: criteria !== null,
@@ -106,10 +109,12 @@ export default function AdvancedFilters({ columns, catalog, filter, query, apply
   })
   return <div className="filter-editor-layout"><section className="panel r3-advanced">
     <div className="section-heading"><h2>组合筛选</h2>
-      <button type="button" className="button" onClick={close}>关闭</button></div>
+      <div className="row-actions">
+        <button type="button" className="text-button" onClick={() => { setDraft(fromFilter(filter)); setError('') }}>还原条件</button>
+        <button type="button" className="button" onClick={close}>关闭</button></div></div>
     <QueryBuilder fields={columns.map(column => queryField(column,catalog))}
       controlElements={filterControls}
-      query={draft} onQueryChange={setDraft} maxLevels={3} autoSelectValue={false}
+      query={draft} onQueryChange={next => { setDraft(next); setError('') }} maxLevels={3} autoSelectValue={false}
       operators={options(Object.keys(operators) as FieldOperator[])}
       combinators={[{ name: 'and', label: '满足全部' }, { name: 'or', label: '满足任一' }]}
       translations={{ addRule: { label: '添加条件' }, addGroup: { label: '添加分组' }, removeRule: { label: '移除' }, removeGroup: { label: '移除分组' } }}
@@ -126,7 +131,7 @@ export default function AdvancedFilters({ columns, catalog, filter, query, apply
   </section>
   <section className="panel filter-preview" aria-label="筛选结果预览">
     <div className="section-heading">
-      <h2 aria-live="polite">结果预览{preview.data && ` · 匹配 ${preview.data.total.toLocaleString('zh-CN')} 位客户`}</h2>
+      <h2 aria-live="polite">结果预览{!updating && criteria && !preview.isError && preview.data && ` · 匹配 ${preview.data.total.toLocaleString('zh-CN')} 位客户`}</h2>
       <ToolPopover label="预览列" trigger={<button type="button" className="button"><Columns3 aria-hidden="true" size={16} />显示 {previewColumns.length + 1} 列</button>}>
         <div className="filter-preview-column-picker">
           {previewFields.map(([id, label]) => <label key={id}><input type="checkbox" checked={visible.includes(id)}
@@ -134,7 +139,12 @@ export default function AdvancedFilters({ columns, catalog, filter, query, apply
         </div>
       </ToolPopover>
     </div>
-    {!criteria ? <p className="muted">填完筛选值后显示结果。</p>
+    {criteria && !updating && <div className="filter-reading">
+      <strong>应用后范围</strong>
+      {conditions.length ? <ul>{conditions.map(item => <li key={item.label}><span>{item.label}</span>{item.value}</li>)}</ul> : '全部有效客户'}
+    </div>}
+    {updating ? <p className="muted">正在更新预览…</p>
+      : !criteria ? <p className="muted">填完筛选值后显示结果。</p>
       : preview.isError ? <p className="muted">无法预览当前条件。</p>
       : preview.isPending ? <p className="muted">正在查找匹配客户…</p>
       : preview.data.rows.length ? <>{preview.data.total > preview.data.rows.length && <small>预览前 {preview.data.rows.length} 位客户</small>}<div className="table-wrap"><table>

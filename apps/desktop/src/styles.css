@@ -9,7 +9,7 @@
 @import "./ui/business-workspaces.css";
 
 @theme {
-  --font-sans: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-sans: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --font-mono: "Cascadia Mono", Consolas, monospace;
 }
 @layer base {
@@ -70,24 +70,7 @@
 
 }
 
-:root {
-  --ftw-bg: #f4f7fb;
-  --ftw-surface: #ffffff;
-  --ftw-ink: #142238;
-  --ftw-muted: #64748b;
-  --ftw-border: #dfe7ef;
-  --ftw-nav: #10263b;
-  --ftw-nav-text: #dbe7f2;
-  --ftw-accent: #00786f;
-  --ftw-accent-hover: #065f5b;
-  --ftw-accent-soft: #e6f5f3;
-  --ftw-focus: #08766c;
-  --ftw-radius: .65rem;
-  --ftw-gutter: clamp(.75rem, 1.65vw, 1.5rem);
-  --ftw-nav-width: 12.5rem;
-  --ftw-drawer-width: 28.75rem;
-  --ftw-panel-shadow: 0 2px 5px #2131490b;
-}
+:root { --ftw-drawer-width: 24rem; }
 html { scrollbar-gutter: auto; }
 body { background: var(--ftw-bg); color: var(--ftw-ink); }
 #root :focus-visible, .ftw-popup :focus-visible {
@@ -104,13 +87,13 @@ body { background: var(--ftw-bg); color: var(--ftw-ink); }
   scrollbar-gutter: stable;
 }
 .workspace > form { max-width: 82rem; }
-.skip-link { position: fixed; inset-inline-start: .65rem; inset-block-start: .65rem; translate: 0 -200%; background: white; padding: .6rem; z-index: 5; }
+.skip-link { position: fixed; inset-inline-start: .65rem; inset-block-start: .65rem; translate: 0 -200%; background: var(--ftw-surface); padding: .6rem; z-index: 5; }
 .skip-link:focus { translate: 0; }
 .page-heading { margin-bottom: .75rem; }
 .page-heading h1 { font-size: clamp(1.35rem, 2vw, 1.8rem); color: var(--ftw-ink); overflow-wrap: anywhere; }
 .page-heading p { margin-top: .18rem; color: var(--ftw-muted); }
 .button { border-color: var(--ftw-border); border-radius: .42rem; }
-.button.primary { color: white; background: var(--ftw-accent); border-color: var(--ftw-accent); }
+.button.primary { color: var(--ftw-on-accent); background: var(--ftw-accent); border-color: var(--ftw-accent); }
 .button.primary:hover { background: var(--ftw-accent-hover); }
 .text-button { color: var(--ftw-accent); }
 .panel, .filters, .table-wrap, .empty {

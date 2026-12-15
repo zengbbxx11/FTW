@@ -13,6 +13,7 @@ mod ledger;
 mod policy;
 mod purpose;
 mod reply_drafts;
+mod review;
 mod smtp;
 pub(crate) mod tasks;
 mod worker;
@@ -351,6 +352,7 @@ impl MailService {
                 }
                 self.request_approval(
                     &id,
+                    None,
                     crate::crm::Actor {
                         source: Source::Agent,
                         id: &actor_id,
@@ -619,6 +621,7 @@ impl MailService {
             Command::QueueSummary { contact_id } => self.queue_summary(contact_id).await,
             Command::FileWorkspace {
                 contact_id,
+                exact_filename,
                 keyword,
                 direction,
                 offset,
@@ -631,6 +634,7 @@ impl MailService {
                     &direction,
                     offset,
                     document_id,
+                    exact_filename,
                 )
                 .await
             }
@@ -658,10 +662,12 @@ impl MailService {
                 )
                 .await
             }
-            Command::RequestApproval { id } => {
-                self.request_approval(&id, crate::crm::Actor::DESKTOP).await
+            Command::RequestApproval { id, expected } => {
+                self.request_approval(&id, expected, crate::crm::Actor::DESKTOP).await
             }
             Command::OpenApproval { id } => self.open_approval(id).await,
+            Command::RejectDraft { id, expected_revision, expected_epoch, reason } => self.reject_draft(&id, expected_revision, &expected_epoch, &reason, crate::crm::Actor::DESKTOP).await,
+            Command::SetDraftTrashed { id, expected_revision, expected_epoch, trashed } => self.set_draft_trashed(&id, expected_revision, &expected_epoch, trashed, crate::crm::Actor::DESKTOP).await,
             Command::SendApproved { id } => self.enqueue(&id, crate::crm::Actor::DESKTOP).await,
             Command::SetSuppression { target, blocked } => {
                 let normalized = if target.contains('@') {
@@ -706,6 +712,11 @@ impl MailService {
     ) -> Result<Reply> {
         use ftw_ipc::mail::DraftFolder;
         let mut query = QueryBuilder::new("SELECT * FROM mail_drafts_review d WHERE 1=1");
+        if matches!(folder.as_ref(), Some(DraftFolder::Trash)) {
+            query.push(" AND trashed_at IS NOT NULL");
+        } else {
+            query.push(" AND trashed_at IS NULL");
+        }
         if let Some(contact) = contact.as_deref() {
             query
                 .push(" AND (contact_id=")
@@ -717,6 +728,8 @@ impl MailService {
         if let Some(folder) = folder {
             query.push(" AND ").push(match folder {
                 DraftFolder::Drafts => "state IN ('draft','pending_approval','approved')",
+                DraftFolder::Returned => "state='draft' AND manual_review_required=1",
+                DraftFolder::Trash => "state='draft'",
                 DraftFolder::Submissions => "state IN ('queued','sending','smtp_accepted','failed','delivery_unknown')",
                 DraftFolder::Accepted => "state='smtp_accepted'",
                 DraftFolder::Queue => "state IN ('queued','sending')",
@@ -769,7 +782,7 @@ impl MailService {
 
     async fn pending(&self, offset: u32) -> Result<Reply> {
         let mut rows = sqlx::query(
-            "SELECT * FROM mail_drafts_review WHERE state='pending_approval' OR approval_expired
+            "SELECT * FROM mail_drafts_review WHERE trashed_at IS NULL AND (state='pending_approval' OR approval_expired)
             ORDER BY updated_at DESC,rowid DESC LIMIT 21 OFFSET ?",
         )
         .bind(i64::from(offset))
@@ -784,13 +797,22 @@ impl MailService {
     async fn get(&self, id: &str) -> Result<Reply> {
         let row = sqlx::query(
             "SELECT d.*,COALESCE((SELECT e.from_address FROM email_messages e JOIN email_outbox_jobs o ON o.id=e.outbox_id WHERE o.draft_id=d.id),a.email_address) email_address,a.archived_at IS NULL account_active,(SELECT expires_at FROM email_approvals WHERE draft_id=d.id AND revision=d.revision) expires_at,
+             r.reason rejection_reason, r.created_at rejected_at, r.revision rejected_revision,
+             (SELECT json_group_array(json_object('operation',operation,'source',source,'created_at',created_at))
+              FROM (SELECT operation,source,created_at FROM audit_logs
+                    WHERE entity='email_draft' AND entity_id=d.id
+                    AND operation IN ('create','edit','attach_assets','request_approval','reject','approve','trash','restore','enqueue')
+                    ORDER BY created_at DESC,rowid DESC LIMIT 6)) recent_events,
              (SELECT outcome FROM email_outbox_jobs WHERE draft_id=d.id AND revision=d.revision) outcome,
              COALESCE((SELECT COALESCE(e.conversation_id,'sent:' || e.id) FROM email_messages e JOIN email_outbox_jobs o ON o.id=e.outbox_id WHERE o.draft_id=d.id),json_extract(d.reply_context_json,'$.thread_id')) thread_id,
              json_extract(d.reply_context_json,'$.inbox_id') reply_to_inbox_id,
              EXISTS(SELECT 1 FROM email_messages e JOIN email_outbox_jobs o ON o.id=e.outbox_id
                  JOIN inbox_messages i ON i.reply_to_sent_id=e.id OR (i.reply_to_sent_id IS NULL AND i.thread_id='sent:' || e.id)
                  WHERE o.draft_id=d.id AND i.account_id=e.account_id AND i.contact_id=e.contact_id AND i.message_role='correspondence' AND i.match_state IN ('thread','manual')) has_reply
-             FROM mail_drafts_review d JOIN email_accounts a ON d.account_id=a.id WHERE d.id=?",
+             FROM mail_drafts_review d JOIN email_accounts a ON d.account_id=a.id
+             LEFT JOIN email_draft_decisions r ON r.rowid=(
+                SELECT rowid FROM email_draft_decisions WHERE draft_id=d.id AND operation='reject' ORDER BY rowid DESC LIMIT 1)
+             WHERE d.id=?",
         ).bind(id).fetch_optional(&self.pool).await?.ok_or(Failure::Code("mail_not_found"))?;
         let mut attachments = attachments(&row)?
             .iter()
@@ -817,6 +839,11 @@ impl MailService {
         });
         let record = mail::Draft {
             approval_attempt,
+            rejected_revision: row.get("rejected_revision"),
+            recent_events: serde_json::from_str(row.get("recent_events"))
+                .map_err(|_| Failure::Code("invalid_mail_field"))?,
+            rejection_reason: row.get("rejection_reason"),
+            rejected_at: row.get("rejected_at"),
             account_active: row.get("account_active"),
             sender: row.get("email_address"),
             body: row.get("body_text"),
@@ -957,7 +984,7 @@ impl MailService {
                 business_purpose=CASE WHEN ? IS NULL THEN business_purpose ELSE nullif(?,'') END,
                 business_purpose_source=CASE WHEN ? IS NULL THEN business_purpose_source
                   WHEN business_purpose_source='manual' AND ?='agent' THEN business_purpose_source ELSE ? END,
-                revision=revision+1,state='draft',updated_at=unixepoch() WHERE id=? AND state IN ('draft','pending_approval','approved')")
+                revision=revision+1,state='draft',updated_at=unixepoch() WHERE id=? AND trashed_at IS NULL AND state IN ('draft','pending_approval','approved')")
                 .bind(input.contact_id).bind(input.account_id).bind(input.recipient).bind(input.subject.trim()).bind(input.body)
                 .bind(replace).bind(encoded).bind(replace).bind(encoded_ids)
                 .bind(&input.business_purpose).bind(&input.business_purpose).bind(&input.business_purpose).bind(actor.source.as_str()).bind(actor.source.as_str())
@@ -990,13 +1017,22 @@ impl MailService {
         Ok(Reply::Saved { id })
     }
 
-    async fn request_approval(&self, id: &str, actor: crate::crm::Actor<'_>) -> Result<Reply> {
+    async fn request_approval(
+        &self,
+        id: &str,
+        expected: Option<mail::DraftVersion>,
+        actor: crate::crm::Actor<'_>,
+    ) -> Result<Reply> {
         let mut tx = self.pool.begin().await?;
-        let (state, subject, body): (String, String, String) = sqlx::query_as("SELECT d.state,d.subject,d.body_text FROM email_drafts d JOIN email_accounts a ON a.id=d.account_id WHERE d.id=? AND a.archived_at IS NULL")
+        let (state, subject, body, revision, epoch): (String, String, String, i64, String) = sqlx::query_as(
+            "SELECT d.state,d.subject,d.body_text,d.revision,(SELECT epoch FROM app_change_epoch WHERE singleton=1) FROM email_drafts d JOIN email_accounts a ON a.id=d.account_id WHERE d.id=? AND d.trashed_at IS NULL AND a.archived_at IS NULL")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?
             .ok_or(Failure::Code("mail_not_found"))?;
+        if expected.is_some_and(|seen| seen.revision != revision || seen.data_epoch != epoch) {
+            return Err(Failure::Code("mail_revision_conflict"));
+        }
         if matches!(state.as_str(), "draft" | "pending_approval" | "approved") {
             templates::ensure_resolved(&subject, &body)?;
         }
@@ -1125,6 +1161,9 @@ fn protect_password(password: &str) -> Result<Vec<u8>> {
 
 fn draft_row(row: SqliteRow) -> mail::DraftRow {
     mail::DraftRow {
+        data_epoch: row.get("data_epoch"),
+        trashed_at: row.get("trashed_at"),
+        manual_review_required: row.get("manual_review_required"),
         approval_expired: row.get("approval_expired"),
         purpose: row.get("purpose"),
         business_purpose: row.get("effective_business_purpose"),
@@ -1194,7 +1233,7 @@ fn validate_attachments(attachments: &[mail::Attachment]) -> Result<()> {
 }
 
 async fn snapshot(db: &mut SqliteConnection, id: &str) -> Result<(Snapshot, i64, String)> {
-    let row = sqlx::query("SELECT d.*,a.email_address FROM email_drafts d JOIN email_accounts a ON d.account_id=a.id WHERE d.id=? AND a.archived_at IS NULL")
+    let row = sqlx::query("SELECT d.*,a.email_address FROM email_drafts d JOIN email_accounts a ON d.account_id=a.id WHERE d.id=? AND d.trashed_at IS NULL AND a.archived_at IS NULL")
         .bind(id).fetch_optional(&mut *db).await?.ok_or(Failure::Code("mail_not_found"))?;
     let reply = reply_drafts::decode(row.get("reply_context_json"))?;
     if let Some(context) = &reply {

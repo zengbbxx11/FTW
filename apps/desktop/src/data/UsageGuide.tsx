@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowRight, BookOpen, Bot, Copy, DatabaseBackup, Download, LifeBuoy, Mail, Send, UsersRound } from 'lucide-react'
 
-type GuideTarget = 'accounts' | 'imap' | 'agent' | 'customers' | 'backup' | 'system'
+type GuideTarget = 'accounts' | 'imap' | 'agent' | 'customers' | 'backup' | 'system' | 'update'
 type ConnectionConfig = { command: string; args: string[] }
 
 function connectionError(error: unknown) {
@@ -27,31 +27,27 @@ export function UsageGuide({ navigate }: { navigate: (target: GuideTarget) => vo
     <header className="page-heading"><div><h1>FTW 快速使用指南</h1><p>从配置邮箱到与 Agent 协作，按需要查看以下步骤。</p></div></header>
     <div className="guide-grid">
       <section className="panel guide-card"><h2><BookOpen aria-hidden="true" />认识工作台</h2>
-        <p>客户管理保存联系人和业务资料；邮件中心处理收发；工作台和 Agent 共享同一份本地数据。</p>
-        <p>客户管理默认打开“客户工作清单”，显示重点客户和已有回复、样品或业务进展的客户。仅发信未见回复的客户仍保存在“全部客户”和相应邮件视图。清单内搜索只覆盖当前视图；找其他客户可切换全部客户或使用全局搜索。在其他渠道收到回复时，可更新客户阶段或标记重点。</p>
-        <p>点击客户管理标题旁的全库分类统计，可直接筛选工作清单、重点、样品或跟进中的客户。打开“当前视图”可按基础视图、邮件开发和我的视图切换；保存视图会读取原有筛选、排序与列布局。自建视图可以删除，删除不会影响客户资料。</p>
-        <p>点击客户姓名打开客户主页，可查看资料、联系方式、采购需求、跟进、邮件和单据。工作清单在宽窗口中显示当前客户的快捷资料；点击姓名旁的快捷查看按钮可切换客户，窄窗口和全部联系人可按需打开。宽窗口中可拖动快捷区边缘调整宽度。</p>
-        <p>拖动表头分界线调整列宽，双击可按当前页内容适配；表头小菜单可改显示名称、隐藏或移动列。“添加属性”可直接新建字段。列宽、顺序、显示状态和密度按保存视图自动记住，筛选和排序仍需主动保存。没有对应可见保存视图的临时分类，布局仅本次使用，可新建视图保存。需要重来时，在“属性与列设置”中选择“恢复默认列布局”。</p>
-        <p>每行右侧直接提供编辑、跟进和邮件；点击客户姓名查看详情。较长的下拉列表可以输入文字查找，方向键选择、Enter 确认、Esc 关闭。</p>
-        <p>鼠标停留时会提示当前行；勾选用于批量操作，打开详情的客户以左侧短线标识。使用键盘时，焦点会显示在当前控件上。</p>
-        <p>跟进记录会完整显示沟通详情与客户反馈，标明方式、渠道和记录来源。填写时，“详情”记录沟通过程和我方处理，“客户反馈或需求”记录客户表达的意见和需求。</p>
-        <p>客户阶段表示所有渠道的业务进展。邮件开发只统计明确标为开发用途的邮件；普通业务邮件继续保留在邮件往来中。历史用途不明时可在发件记录中标注用途。</p>
-        <p>人工记录的电话、聊天或会议计入联系日期时，会作为已有业务往来依据；也可在新增客户、客户详情或勾选客户后批量确认。Agent 不能自行确认，撤销后旧跟进不会自动恢复确认。</p>
-        <p>客户阶段表示整体商务进展。在客户详情的“样品与订单”分别维护样品单、批量订单和寄送批次，状态变化不会自动更改客户阶段。没有单据时保留原客户级进度；有单据后请修改具体单据。历史样品跟进可手动关联，确认属于同一单时可整理成历史样品单。</p>
-        <p>点击客户列表或详情的样品进度即可修改；有多笔样品单或批次时，先选择要修改的那一项。客户管理顶部的“状态颜色”按等级、阶段和样品进度分类，提供 48 种预设和自选颜色。选色后立即应用并保存，失败时可重试或恢复已保存颜色；也可恢复当前项或全部默认颜色。</p>
-        <p>在“属性与列设置 → 字段与属性”中，可给自定义字段及每个单选、多选项选择颜色。列表、详情和看板会显示选项颜色；Agent 也能读取和修改共享可写字段的颜色。</p>
-        <p>“样品客户”统计进行中样品单或寄送批次，没有单据时按原样品进度判断。客户来源说明如何发现客户，例如“AI 寻客”或“阿里巴巴”；首次沟通渠道说明首次通过邮件、领英等什么方式联系；记录来源说明是人工还是 Agent 操作。客户工作清单和全部客户默认分别显示客户来源和邮件开发状态，主要邮箱也可显示；你可以在“属性与列设置”中调整列。领英沟通需由你或 Agent 添加跟进记录。</p>
-        <p>归档会将客户从默认列表收起，保留资料、邮件和跟进历史；归档期间不能编辑、发信或新增跟进，新回复可能无法自动关联。需要时在“筛选 → 归档状态”选择“已归档”，打开客户后点击“恢复客户”。归档不等于加入禁止联系名单。</p>
-        <p>左侧“客户管理”可展开工作清单、全部联系人和公司管理；邮件中心及数据与审计也提供常用子入口。折叠侧栏时可点击图标打开子菜单。</p>
-        <p>顶部搜索或 Ctrl+K 可搜索整个工作台；在客户列表中按 Ctrl+F 可搜索当前视图。点击顶部“减少动效”可关闭界面浮动和展开动画，系统的减少动态效果设置也会生效。</p>
-        <p>公司页支持卡片和表格、新建独立公司、收藏及查看关联业务；没有联系人的公司也可以先建档。可按地区、企业类型、业务情况和标签筛选，右侧详情可分别查看联系人、样品单和订单。旧的同名同地区联系人仍保留在目录中。</p>
-        <p>点击公司卡片的名称、标签、简介或空白处切换右侧详情；卡片内的联系人、样品单、订单及最近动态可直接打开对应记录。</p>
-        <p>在“Agent 任务”查看重复建档提醒的匹配原因，选择最终客户后标记已处理，或填写说明后选择本次不再处理。原调用记录会保留，需要时可以恢复待核对。</p>
+        <p>工作清单集中显示需要关注的客户。查找其他联系人可切换“全部联系人”，或按 Ctrl+K 打开“搜索与命令”。用方向键选择记录或操作，回车打开，Esc 返回。</p>
+        <p>客户总览可直接打开最近跟进。在跟进记录里可按来源、沟通方式和关键词查找。样品与订单支持按批次状态查找整张单据。</p>
+        <p>写邮件时可展开写信参考，核对客户需求、收件地址、邮件用途和附件。保存草稿不会发送。</p>
+        <p>点击客户姓名进入主页，可维护联系方式、采购需求、跟进、邮件和样品订单。电话、WhatsApp 和领英可在联系方式中添加。</p>
+        <details><summary>查找邮件与连续阅读</summary>
+          <p>选中邮件后按 / 定位搜索，Esc 清空关键词。Enter 从结果进入列表，再按 Enter 阅读。F6 在列表与正文间切换。</p>
+          <p>「搜地址」沿用当前分类的关键词搜索。点「效果分析」查看趋势，打开业务清单后可逐级返回原邮件。</p>
+        </details>
+        <details><summary>视图、字段与颜色</summary>
+          <p>“当前视图”切换分类与保存的视图；在“属性与列设置”中选择显示字段。布局自动保存到当前保存视图，筛选和排序需主动保存。客户等级、阶段和样品进度的颜色可在“状态颜色”中调整。</p>
+        </details>
+        <details><summary>跟进、样品与归档</summary>
+          <p>客户阶段反映跨渠道业务进展；样品和订单按单据维护，不会自动更改客户阶段。电话、聊天或会议可记录为跟进，确认计入联系日期后作为业务往来依据。</p>
+          <p>归档保留资料和历史，在“筛选 → 归档状态”找到后可恢复；归档并不等于拒发。</p>
+        </details>
         <button className="button" onClick={() => navigate('customers')}><UsersRound aria-hidden="true" />打开客户管理</button>
       </section>
       <section className="panel guide-card"><h2><Mail aria-hidden="true" />配置邮箱</h2>
         <p>在邮箱账户中填写服务商提供的 SMTP 信息和授权码。需要收取回复时，再配置 IMAP 并同步收件箱。</p>
         <p>收件箱保留全部来信；有客户匹配线索的邮件才进入“客户来信待核对”。无关来信可标记为非客户邮件并随时恢复，不会屏蔽后续来信。没有客户档案时，可从发件人新建客户后关联。</p>
+        <p>在“草稿与审批”中可以驳回或移到回收站；退回的邮件修改后须再次人工批准。回收站中的草稿可恢复。</p>
         <div className="row-actions"><button className="button" onClick={() => navigate('accounts')}>发件账户 <ArrowRight aria-hidden="true" /></button>
           <button className="button" onClick={() => navigate('imap')}>收件设置 <ArrowRight aria-hidden="true" /></button></div>
       </section>
@@ -63,8 +59,8 @@ export function UsageGuide({ navigate }: { navigate: (target: GuideTarget) => vo
         {connection.isError && <p className="alert error" role="alert">{connectionError(connection.error)}</p>}
         {full && fragment && <><div className="row-actions"><button className="button primary" onClick={() => void copy(full)}><Copy aria-hidden="true" />复制完整配置</button>
           <button className="button" onClick={() => void copy(fragment)}><Copy aria-hidden="true" />复制 ftw 片段</button></div>
-          <pre className="guide-code"><code>{full}</code></pre>
-          <details><summary>已有其他连接器？查看 ftw 片段</summary><p>将片段放在现有 <code>mcpServers</code> 的花括号内，并用逗号与其他连接器分隔。</p><pre className="guide-code"><code>{fragment}</code></pre></details>
+          <details><summary>查看配置内容</summary><pre className="guide-code"><code>{full}</code></pre>
+            <p>已有连接器时，将以下片段放入现有 <code>mcpServers</code> 内，并用逗号分隔。</p><pre className="guide-code"><code>{fragment}</code></pre></details>
         </>}
         {notice && <p role="status" className="review-notice">{notice}</p>}
       </section>
@@ -80,10 +76,13 @@ export function UsageGuide({ navigate }: { navigate: (target: GuideTarget) => vo
       <section className="panel guide-card"><h2><Download aria-hidden="true" />更新 FTW</h2>
         <p>在系统状态检查 GitHub 正式版本并点击“立即更新”。原来的客户资料、邮箱配置和连接器路径会保留；更新前请完成任务并关闭 WorkBuddy。</p>
         <p>旧版本首次升级时，打开旧 FTW，再运行新版便携包中的 FTW-Update.exe。</p>
-        <button className="button" onClick={() => navigate('system')}>打开软件更新 <ArrowRight aria-hidden="true" /></button>
+        <button className="button" onClick={() => navigate('update')}>打开软件更新 <ArrowRight aria-hidden="true" /></button>
       </section>
       <section className="panel guide-card"><h2><LifeBuoy aria-hidden="true" />遇到问题</h2>
         <p>在系统状态查看连接和同步情况，必要时导出诊断报告，并附上发生时间与操作步骤。</p>
+        <details><summary>多邮箱同步异常</summary>
+          <p>在「系统状态」定位「同步记录」，从异常账户打开对应收件设置。检查邮箱地址后再测试连接。同步未完成时，不能据此认定客户没有回复。</p>
+        </details>
         <button className="button" onClick={() => navigate('system')}>打开系统状态 <ArrowRight aria-hidden="true" /></button>
       </section>
     </div>

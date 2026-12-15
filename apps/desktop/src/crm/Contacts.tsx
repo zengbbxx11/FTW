@@ -1,17 +1,19 @@
+import { useWorkspaceCommands } from '../ui/workspaceCommands'
+import { useLeave } from '../ui/LeaveGuard'
+import { Maximize2, Minimize2, PanelRight } from 'lucide-react'
 import { Select } from '../ui/Select'
-import { colorStyle } from '../ui/colors'
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { findState, request, stages, type Contact, type ContactQuery, type StateOption, type ContactRow } from './api'
-import { Empty, Field, Pagination, Problem } from './components'
+import { useQuery } from '@tanstack/react-query'
+import { findState, request, stages, type Contact, type ContactQuery, type StateOption } from './api'
+import { Empty, Field, Problem } from './components'
 import { FieldManager, useCustomerFields } from './Fields'
-import CustomerTable, { targetFor, type BulkSelection } from './CustomerTable'
+import CustomerTable, { type BulkSelection } from './CustomerTable'
 import { ColumnSettings, SavedViewBar, useSavedViews } from './SavedViews'
-import { availableColumns, columnsWithDefaults, initialColumnsForView, type AvailableColumn, type ViewConfig } from './viewTypes'
+import { availableColumns, columnsWithDefaults, initialColumnsForView, type ViewConfig } from './viewTypes'
 import { ActionMenu, IconButton, MenuAction, ToolPopover } from '../ui/WorkbenchUI'
 import { CustomerIcon } from './CustomerIcon'
 import { useViewLayout } from './useViewLayout'
-import { metricScope } from './viewSummary'
+import { metricScope, queryParts } from './viewSummary'
 import { StatusColorSettings } from './StatusColors'
 import { ContactQuick, type ContactEntry } from './ContactQuick'
 import { useStateCatalog } from './contactState'
@@ -21,6 +23,7 @@ export { ContactEditor, type CompanyIdentity } from './ContactEditor'
 export { stateLabel, useStateCatalog } from './contactState'
 
 const wideDrawer = '(min-width: 1440px)'
+const ContactBoard = lazy(() => import('./ContactBoard'))
 const AdvancedFilters = lazy(() => import('./AdvancedFilters'))
 
 const defaultQuery: ContactQuery = {
@@ -76,6 +79,7 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
   const categoryLabel = shownTemporaryLabel ?? (preset ? presetLabels[preset] ?? active?.name ?? '客户分类' : null)
   useEffect(() => { onViewChange?.(navigationView) }, [navigationView, onViewChange])
   const keyword = useDeferredValue(query.keyword)
+  const parts = queryParts(query, available, catalog)
   const requestQuery = { ...query, keyword }
   const bulkQuery: ContactQuery = { ...requestQuery, offset: 0, order: [], custom_columns: [], page_size: undefined, sort: 'updated' }
   const bulkKey = (active?.id ?? '') + JSON.stringify(bulkQuery)
@@ -86,29 +90,59 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
   const selected = selection?.id ?? null
   const [drawerWidth, setDrawerWidth] = useState(() => {
     const saved = Number(localStorage.getItem('ftw-customer-quick-width'))
-    return saved >= 420 && saved <= 720 ? saved : 560
+    return saved >= 340 && saved <= 720 ? saved : 375
   })
   const [wide, setWide] = useState(() => window.matchMedia(wideDrawer).matches)
+  const [collapsed, setCollapsed] = useState(false)
   const [quickBusy, setQuickBusy] = useState(false)
   const drawer = useRef<HTMLDialogElement>(null)
+  const automaticPreview = useRef(false)
   const drawerTrigger = useRef<HTMLElement | null>(null)
   const keepSelection = useRef(false)
+  const [tableFocus, setTableFocus] = useState(false)
+  const focused = tableFocus && !board && !showAdvanced
+  const toggleFocus = (next: boolean) => {
+    setTableFocus(next)
+    requestAnimationFrame(() => workbench.current?.querySelector<HTMLButtonElement>(next ? '.exit-table-focus' : '.enter-table-focus')?.focus())
+  }
+  const finder = useRef<() => void>(null)
+  const locateCell = useCallback(() => {
+    if (!finder.current) return
+    if (window.matchMedia('(max-height: 680px), (max-width: 800px)').matches) setTableFocus(true)
+    finder.current()
+  }, [])
   const search = useRef<HTMLInputElement>(null)
   const openQuick = useCallback((id: string, auto = false) => {
     const dialog = drawer.current
     if (!dialog) return
+    automaticPreview.current = auto
+    if (!auto) setCollapsed(false)
     if (!dialog.open) {
       const previous = document.activeElement as HTMLElement | null
       drawerTrigger.current = auto ? null : previous
       if (wide) dialog.show()
       else dialog.showModal()
-      if (auto && previous && previous !== document.body) previous.focus({ preventScroll: true })
+      if (auto) {
+        if (previous && previous !== document.body) previous.focus({ preventScroll: true })
+        else if (document.activeElement instanceof HTMLElement && dialog.contains(document.activeElement)) document.activeElement.blur()
+      }
     }
     setSelection(previous => previous?.id === id ? previous : ({ id, sequence: (previous?.sequence ?? 0) + 1 }))
   }, [wide])
   const close = () => drawer.current?.close()
-  function showCompany(id: string) { close(); setSelection(null); company(id) }
+  function hideQuick() {
+    if (wide && query.quick_view === 'worklist') setCollapsed(true)
+    close()
+  }
+  const workbench = useRef<HTMLElement>(null)
+  const returnPoint = useRef<{ id: string; left: number; top: number; scope: string } | null>(null)
+  function rememberRow(id: string) {
+    const grid = workbench.current?.querySelector('.customer-grid, .stage-board')
+    returnPoint.current = grid ? { id, left: grid.scrollLeft, top: grid.scrollTop, scope: bulkKey } : null
+  }
+  function showCompany(id: string) { rememberRow(id); close(); setSelection(null); company(id) }
   function goHome(id: string, entry?: ContactEntry) {
+    rememberRow(id)
     setSelection(previous => previous?.id === id ? previous : ({ id, sequence: (previous?.sequence ?? 0) + 1 }))
     if (drawer.current?.open) { keepSelection.current = true; drawer.current.close() }
     openHome(id, entry)
@@ -117,20 +151,29 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
     const media = window.matchMedia(wideDrawer)
     function resize() { setWide(media.matches) }
     function keyboard(event: KeyboardEvent) {
-      if (!event.isComposing && event.key.toLowerCase() === 'f' && event.ctrlKey && !event.altKey && !event.shiftKey
-        && search.current?.getClientRects().length && !document.querySelector('dialog:modal')) {
+      if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'g' && !event.isComposing &&
+          !event.defaultPrevented && finder.current && workbench.current?.getClientRects().length &&
+          !document.querySelector('dialog:modal, [role="dialog"][data-state="open"], [role="listbox"][data-state="open"], .customer-grid [data-editing="true"]')) {
         event.preventDefault()
-        search.current?.focus()
+        locateCell()
+      }
+      if (!event.isComposing && event.key.toLowerCase() === 'f' && event.ctrlKey && !event.altKey && !event.shiftKey
+        && workbench.current?.getClientRects().length && !document.querySelector('dialog:modal')) {
+        event.preventDefault()
+        setTableFocus(false)
+        requestAnimationFrame(() => search.current?.focus())
       }
     }
     media.addEventListener('change', resize)
     window.addEventListener('keydown', keyboard)
     return () => { media.removeEventListener('change', resize); window.removeEventListener('keydown', keyboard) }
-  }, [])
+  }, [locateCell])
   useEffect(() => {
     const dialog = drawer.current
     if (!dialog?.open || quickBusy || dialog.matches(':modal') === !wide) return
+    const foldAutomatic = !wide && automaticPreview.current && !dialog.contains(document.activeElement)
     dialog.close()
+    if (foldAutomatic) return
     if (wide) dialog.show(); else dialog.showModal()
   }, [wide, quickBusy])
   function configure(change: Partial<ViewConfig>, reset = true) {
@@ -170,8 +213,10 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
     setPreset(key)
     close()
   }
+  const appliedView = useRef<number>(undefined)
   useEffect(() => {
-    if (viewRequestSequence === undefined || (initialView !== 'worklist' && initialView !== 'all')) return
+    if (viewRequestSequence === undefined || viewRequestSequence === appliedView.current || (initialView !== 'worklist' && initialView !== 'all')) return
+    appliedView.current = viewRequestSequence
     setActiveId(initialView)
     setPreset(initialView === 'all' ? 'active' : initialView)
     setTemporaryLabel(null)
@@ -200,33 +245,79 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
     queryKey: ['contacts', 'worklist-count'],
     queryFn: () => request({ action: 'preview_contacts', query: { ...defaultQuery, quick_view: 'worklist' } }, 'contact_preview'),
   })
+  useEffect(() => {
+    const point = returnPoint.current
+    if (!visible || !point || (!board && result.isPending)) return
+    if (point.scope !== bulkKey) { returnPoint.current = null; return }
+    const frame = requestAnimationFrame(() => {
+      returnPoint.current = null
+      const grid = workbench.current?.querySelector<HTMLElement>('.customer-grid, .stage-board')
+      if (!grid) return
+      grid.scrollTo({ top: point.top, left: point.left, behavior: 'instant' })
+      const name = grid.querySelector<HTMLButtonElement>('[data-customer-id="' + CSS.escape(point.id) + '"] :is(.customer-name,.stage-name)')
+      if (!name || document.querySelector('dialog:modal')) return
+      name.focus({ preventScroll: true })
+      if (board) { name.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return }
+      const row = name.getBoundingClientRect()
+      const box = grid.getBoundingClientRect()
+      if (row.top < box.top + (grid.querySelector('thead')?.offsetHeight ?? 0) || row.bottom > box.bottom) {
+        grid.scrollTop += row.top - box.top - grid.clientHeight / 2
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [visible, result.isPending, bulkKey, board])
   const pageRows = result.data?.rows ?? []
   const selectedIndex = pageRows.findIndex(row => row.id === selected)
+  const leave = useLeave()
+  const quickRow = visible && !manageFields && !quickBusy && !collapsed && wide && !board && query.quick_view === 'worklist'
+    ? pageRows[selectedIndex] : undefined
+  useWorkspaceCommands(quickRow ? {
+    title: '快览 · ' + quickRow.display_name,
+    actions: [
+      { label: '打开客户主页', run: () => leave(() => goHome(quickRow.id)) },
+      { label: '样品与订单', run: () => leave(() => goHome(quickRow.id, 'orders')) },
+      { label: '跟进记录', run: () => leave(() => goHome(quickRow.id, 'activity')) },
+      { label: '邮件往来', run: () => leave(() => goHome(quickRow.id, 'mail')) },
+      { label: '采购需求', run: () => leave(() => goHome(quickRow.id, 'interests')) },
+    ],
+  } : undefined)
   const sideStyle = { '--customer-drawer-width': drawerWidth + 'px' } as CSSProperties
   const setWidth = (width: number, persist = false) => {
-    const next = Math.max(420, Math.min(720, Math.round(width)))
+    const next = Math.max(340, Math.min(720, Math.round(width)))
     setDrawerWidth(next)
     if (persist) localStorage.setItem('ftw-customer-quick-width', String(next))
   }
   useEffect(() => {
-    if (!visible || !wide || query.quick_view !== 'worklist' || board || quickBusy || !result.data) return
+    if (collapsed || !visible || !wide || query.quick_view !== 'worklist' || board || quickBusy || !result.data) return
     const rows = result.data.rows
     if (!rows.length) { close(); return }
     const target = rows.some(row => row.id === selected) ? selected! : rows[0].id
     if (!drawer.current?.open || target !== selected) openQuick(target, true)
-  }, [visible, wide, query.quick_view, board, quickBusy, result.data, selected, openQuick])
+  }, [collapsed, visible, wide, query.quick_view, board, quickBusy, result.data, selected, openQuick])
   if (manageFields) return <FieldManager initialNew={newField} back={() => setManageFields(false)} created={id => {
     const displaced = projection.length >= 12 ? projection.at(-1) : undefined
     changeLayout({ columns: [...columns.filter(column => column.field !== id).map(column => column.field === displaced ? { ...column, hidden: true } : column), { field: id, label: null, width: 148, hidden: false }] })
     setColumnNotice(displaced ? '新属性已显示。当前视图最多同时显示 12 个自定义属性，已收起最后一个旧属性，可在属性与列设置中调整。' : '')
     setManageFields(false)
   }} />
-  return <section className="contact-workbench" aria-label="客户管理" style={sideStyle}>
-    <div className="customer-command">
+  const findButton = <button type="button" className="button find-on-page" title="在本页可见列中查找 · Ctrl + G" aria-keyshortcuts="Control+G"
+    disabled={!pageRows.length || result.isError} onClick={locateCell}><CustomerIcon name="search" />本页定位</button>
+  return <section ref={workbench} className="contact-workbench" aria-label="客户管理" style={sideStyle}>
+    <div className="customer-command" data-focused={focused}>
+      {focused && <div className="table-focus-bar">
+        <button type="button" className="button exit-table-focus" onClick={() => toggleFocus(false)}><Minimize2 aria-hidden="true" />展开工具栏</button>
+        <span>表格专注</span>
+        {findButton}
+      </div>}
     <header className="page-heading customer-heading">
       <div className="customer-heading-main">
       <div className="customer-heading-title"><h1>{navigationView === 'worklist' ? '客户工作清单' : navigationView === 'all' ? '全部联系人' : shownTemporaryLabel ?? active?.name ?? '客户管理'}</h1>
-        {overview.data && <span>{overview.data.active.toLocaleString('zh-CN')} 位在用客户</span>}</div>
+        {overview.data && <span>{overview.data.active.toLocaleString('zh-CN')} 位在用客户</span>}
+        {query.quick_view === 'worklist' && <ToolPopover label="工作清单范围" trigger={
+          <IconButton label="工作清单范围"><CustomerIcon name="note" /></IconButton>}>
+          <p>工作清单显示重点客户及已有回复、样品或业务进展的客户。搜索仅限当前视图，也可使用全局搜索。</p>
+          <button type="button" className="text-button" onClick={() => selectMetric('active', '全部客户')}>查看全部客户</button>
+        </ToolPopover>}</div>
       {overview.data && <div className="customer-overview" role="group" aria-label="全库客户分类统计">
         <span className="customer-overview-label">全库：</span>
         {([
@@ -307,15 +398,24 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
       </button>
       </div>
       <div className="customer-toolbar-group customer-display-actions" role="group" aria-label="显示与布局">
+      {!board && !focused && findButton}
+      {!board && !showAdvanced && <IconButton className="enter-table-focus" label="专注表格" onClick={() => toggleFocus(true)}><Maximize2 aria-hidden="true" /></IconButton>}
       {!board && <ColumnSettings available={available} saved={columns} change={items=>changeLayout({columns:items})}
         density={config.density ?? 'standard'} setDensity={density => changeLayout({density})}
         manageFields={manageColumnFields} reset={() => changeLayout({ columns: initialColumnsForView(active?.id), density: 'standard' })} />}
       {!board && <button type="button" className="button" onClick={addColumnField}><CustomerIcon name="plus" />添加属性</button>}
       {layout.busy && <small role="status">正在记住列布局…</small>}
       {board && <button className="button" onClick={manageColumnFields}><CustomerIcon name="settings" />字段管理</button>}
+      {wide && !board && query.quick_view === 'worklist' && <IconButton label={collapsed ? '展开快捷资料' : '收起快捷资料'}
+        disabled={quickBusy || !pageRows.length} aria-pressed={!collapsed} onClick={() => collapsed ? setCollapsed(false) : hideQuick()}>
+        <PanelRight aria-hidden="true" />
+      </IconButton>}
       <div className="layout-switch" role="group" aria-label="客户视图布局">
         <IconButton label="表格视图" aria-pressed={!board} onClick={() => configure({ layout: 'table' })}><CustomerIcon name="grid" /></IconButton>
-        <IconButton label="看板视图" aria-pressed={board} onClick={() => configure({ layout: 'board' })}><CustomerIcon name="board" /></IconButton>
+        <IconButton label="看板视图" aria-pressed={board} onClick={() => {
+          if (!board && !quickBusy) close()
+          configure({ layout: 'board' })
+        }}><CustomerIcon name="board" /></IconButton>
       </div>
       {board && <Field label="分组字段"><Select value={config.group_field ?? 'stage'} onChange={event => configure({group_field:event.target.value})}>
         <option value="stage">客户阶段</option>
@@ -323,12 +423,19 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
       </Select></Field>}
       </div>
     </div>
+    {parts.length > 0 && !(parts.length === 1 && query.quick_view) && <div className="customer-criteria" role="group" aria-label="当前客户筛选与排序">
+      <span>{keyword !== query.keyword ? '更新中' : '当前条件'} · {parts.length}</span>
+      <div>{parts.map(({ label, value, clear }) =>
+        <button type="button" key={label} title={label + ' · ' + value} aria-label={'移除' + label + '条件 ' + value}
+          onClick={() => {
+            if ('filter' in clear) setShowAdvanced(false)
+            update(clear)
+          }}>
+          <span>{label}</span><strong>{value}</strong><CustomerIcon name="close" />
+        </button>)}</div>
+    </div>}
     {layout.error != null && <div className="alert warning"><Problem error={layout.error} /><p>列布局未保存，未覆盖其他人的修改。</p><button type="button" className="button" onClick={layout.discard}>重新读取已保存布局</button></div>}
     {columnNotice && <p className="review-notice" role="status">{columnNotice}<button type="button" className="text-button" onClick={() => setColumnNotice('')}>关闭</button></p>}
-    {query.quick_view === 'worklist' && <p className="customer-mail-context">
-      <CustomerIcon name="note" />工作清单显示重点客户及已有回复、样品或业务进展的客户；搜索仅限当前视图。
-      <button type="button" className="text-button" onClick={() => selectMetric('active', '全部客户')}>查看全部客户</button>，或使用全局搜索。
-    </p>}
     {active?.id === 'mail_no_reply' && <p className="customer-mail-context">
       <CustomerIcon name="clock" />仅显示最新发信后已完成 IMAP 同步、暂未查到已关联客户回复的记录。
     </p>}
@@ -340,7 +447,7 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
       query={requestQuery} apply={filter=>{update({filter});setShowAdvanced(false)}} /></Suspense>}
     </div>
     <section className="customer-data" aria-label={board ? '客户看板' : '客户表格'}>
-    {board ? <ContactBoard query={requestQuery} group={config.group_field ?? 'stage'} available={available} open={goHome} preview={openQuick} /> : <>
+    {board ? <Suspense fallback={<Empty>正在加载客户看板…</Empty>}><ContactBoard key={JSON.stringify([requestQuery, config.group_field])} active={selected} query={requestQuery} group={config.group_field ?? 'stage'} available={available} open={goHome} preview={openQuick} /></Suspense> : <>
       {result.isPending && <div className="customer-loading" role="status">
         <span>正在读取客户…</span>
         <div aria-hidden="true">{[0, 1, 2, 3].map(line => <div key={line} />)}</div>
@@ -359,7 +466,7 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
         </> : <><p>当前没有客户记录。</p><div className="row-actions">
           <button className="button primary" onClick={create}><CustomerIcon name="plus" />新增客户</button>
           <button className="button" onClick={importCsv}><CustomerIcon name="upload" />导入客户 CSV</button>
-        </div></>}</Empty> : <CustomerTable key={(active?.id ?? '') + JSON.stringify(requestQuery)} data={result.data.rows} available={available}
+        </div></>}</Empty> : <CustomerTable finder={finder} key={(active?.id ?? '') + JSON.stringify(requestQuery)} data={result.data.rows} available={available}
           bulkQuery={bulkQuery} selection={bulkSelection.key === bulkKey ? bulkSelection.data : { targets: {} }}
           setSelection={data => { if (liveBulkKey.current === bulkKey) setBulkSelection({ key: bulkKey, data }) }} filtering={requestQuery.keyword !== query.keyword}
           columns={columns} catalog={catalog} density={config.density ?? 'standard'} open={goHome} preview={openQuick} openOrders={id => goHome(id, 'orders')} activeRow={selected} order={query.order?.[0]}
@@ -369,6 +476,7 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
           sort={field=>update({order:[{field,descending:query.order?.[0]?.field===field && !query.order[0].descending}]})} />}
         <div className="customer-list-footer">
           <span>{result.data.rows.length > 0 ? `第 ${offset + 1}–${offset + result.data.rows.length} 条` : '本页无记录'}</span>
+          <small className="grid-key-hint">方向键移动 · F2 编辑 · Alt + Enter 预览</small>
           <label className="customer-page-size">每页 <Select aria-label="每页客户数" value={query.page_size ?? 20}
             onChange={event => update({page_size:Number(event.target.value) as 20|50|100})}>
             <option value="20">20</option><option value="50">50</option><option value="100">100</option>
@@ -389,7 +497,7 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
     <dialog className="contact-drawer" ref={drawer} aria-label="客户快捷查看"
       onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented && (event.target as HTMLElement).closest('dialog') === event.currentTarget) {
-          event.preventDefault(); if (!(wide && query.quick_view === 'worklist')) close()
+          event.preventDefault(); hideQuick()
         }
       }}
       onClose={event => {
@@ -399,7 +507,7 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
         if (drawerTrigger.current?.getClientRects().length) drawerTrigger.current.focus({ preventScroll: true })
       }}>
       <div className="customer-drawer-grip" role="separator" aria-label="调整客户详情宽度" aria-orientation="vertical"
-        aria-valuemin={420} aria-valuemax={720} aria-valuenow={drawerWidth} tabIndex={0}
+        aria-valuemin={340} aria-valuemax={720} aria-valuenow={drawerWidth} tabIndex={0}
         onPointerDown={event => event.currentTarget.setPointerCapture(event.pointerId)}
         onPointerMove={event => {
           if (event.currentTarget.hasPointerCapture(event.pointerId) && drawer.current)
@@ -407,80 +515,20 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
         }}
         onPointerUp={event => { if (drawer.current) setWidth(drawer.current.getBoundingClientRect().right - event.clientX, true) }}
         onKeyDown={event => {
-          if (!drawer.current || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+          if (!drawer.current || !['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter'].includes(event.key)) return
           event.preventDefault()
+          if (event.key === 'Enter') return hideQuick()
+          if (event.key === 'Home' || event.key === 'End') return setWidth(event.key === 'Home' ? 340 : 720, true)
           setWidth(drawer.current.offsetWidth + (event.key === 'ArrowLeft' ? 16 : -16), true)
         }} />
-      {selection && <ContactQuick key={selection.id + selection.sequence} id={selection.id} openHome={goHome} compose={compose} busyChange={setQuickBusy}
+      {selection && <ContactQuick key={selection.id + selection.sequence} id={selection.id} openHome={goHome} compose={record => {
+        if (drawer.current?.matches(':modal')) close()
+        compose(record)
+      }} busyChange={setQuickBusy}
         previous={!board && selectedIndex > 0 ? () => openQuick(pageRows[selectedIndex - 1].id) : undefined}
         next={!board && selectedIndex >= 0 && selectedIndex < pageRows.length - 1 ? () => openQuick(pageRows[selectedIndex + 1].id) : undefined}
-        close={wide && query.quick_view === 'worklist' ? undefined : close} />}
+        close={hideQuick} />}
     </dialog>
-  </section>
-}
-
-function ContactBoard({ query, group, available, open, preview }: {
-  query: ContactQuery; group:string; available:AvailableColumn[]; open:(id:string)=>void; preview:(id:string)=>void
-}) {
-  const [drag,setDrag] = useState<ContactRow|null>(null)
-  const cache = useQueryClient()
-  const custom = available.find(column=>column.id===group)?.custom
-  const groups: Array<{id:string|null; label:string; color?:string}> = group==='stage'
-    ? Object.entries(stages).filter(([stage])=>!query.stage||stage===query.stage).map(([id,label])=>({id,label}))
-    : [...(custom?.options.map(option=>({id:option.id,label:option.label+(option.archived?'（已归档）':''),color:option.color})) ?? []),{id:null,label:'未设置'}]
-  const move = useMutation({
-    mutationFn: async ({row,value}:{row:ContactRow;value:string|null}) => {
-      if (group==='stage') return request({action:'update_cells',targets:[targetFor(row)],field:'stage',value:value??''},'cells_updated')
-      return request({action:'patch_field_values',patch:{contact_id:row.id,expected_revision:row.record_revision,expected_epoch:row.data_epoch,
-        entries:[{field_id:group,value:value?{type:'single_select',value}:null}]}},'saved')
-    },
-    onSuccess:()=>Promise.all([cache.invalidateQueries({queryKey:['contacts']}),cache.invalidateQueries({queryKey:['contact']}),
-      cache.invalidateQueries({queryKey:['contact-fields']})]),
-  })
-  if (group!=='stage'&&!custom) return <Empty>此看板的分组字段已归档，请选择另一个字段。</Empty>
-  return <>
-    {move.isError && <Problem error={move.error} />}
-    <div className="stage-board" aria-label="客户看板">
-      {groups.map(item=><BoardColumn key={JSON.stringify({...query,offset:0,group,item:item.id})}
-        query={query} group={group} value={item.id} label={item.label} color={item.color} open={open} preview={preview}
-        groups={groups.filter(option=>!custom?.options.find(x=>x.id===option.id&&x.archived))}
-        move={(row,value)=>move.mutate({row,value})} drag={drag} setDrag={setDrag} />)}
-    </div>
-  </>
-}
-
-function BoardColumn({ query, group, value, label, color, open, preview, groups, move, drag, setDrag }: {
-  query:ContactQuery;group:string;value:string|null;label:string;color?:string;open:(id:string)=>void;preview:(id:string)=>void
-  groups:Array<{id:string|null;label:string;color?:string}>;move:(row:ContactRow,value:string|null)=>void
-  drag:ContactRow|null;setDrag:(row:ContactRow|null)=>void
-}) {
-  const [offset,setOffset]=useState(0)
-  const filters: ContactQuery={...query,group:[group,value],offset,page_size:20,custom_columns:[]}
-  const result=useQuery({queryKey:['contacts',filters],queryFn:()=>request({action:'list_contacts',query:filters},'contacts')})
-  return <section className="stage-column" onDragOver={event=>{if(drag)event.preventDefault()}} onDrop={event=>{
-    if(!drag)return
-    event.preventDefault()
-    setDrag(null)
-    if(event.dataTransfer.getData('application/x-ftw-contact')===drag.id&&groups.some(x=>x.id===value))move(drag,value)
-  }}>
-    <h2>{group === 'stage' && value ? <span className="stage-tag" data-stage={value}>{label}</span>
-      : color ? <span className="custom-field-value" style={colorStyle(color)}>{label}</span> : label}</h2>
-    {result.isError&&<Problem error={result.error}/>}
-    {result.isPending&&<small>正在读取…</small>}
-    {result.data?.rows.length===0&&<small>暂无客户</small>}
-    {result.data?.rows.map(row=><div className="stage-card" key={row.id} draggable={row.archived_at===null}
-      onDragStart={event=>{setDrag(row);event.dataTransfer.setData('application/x-ftw-contact',row.id)}}
-      onDragEnd={()=>setDrag(null)}>
-      <button className="text-button" onClick={()=>open(row.id)}>{row.display_name}</button>
-      <button type="button" className="text-button stage-card-preview" onClick={() => preview(row.id)} aria-label={'快速查看 ' + row.display_name}><CustomerIcon name="contact" />快速查看</button>
-      <small>{[row.company_name,row.country_region,row.primary_interest].filter(Boolean).join(' · ')}</small>
-      {row.archived_at===null&&<Select statusField={group === 'stage' ? 'stage' : undefined} optionColors={Object.fromEntries(groups.filter(item=>item.id && item.color).map(item=>[item.id!,item.color!]))} aria-label={'移动客户 ' + row.display_name} value={value??''}
-        onChange={event=>move(row,event.target.value||null)}>
-        {!groups.some(item=>item.id===value)&&<option value={value??''} disabled>{label}</option>}
-        {groups.map(item=><option key={item.id??'unset'} value={item.id??''}>{item.label}</option>)}
-      </Select>}
-    </div>)}
-    {result.data&&<Pagination offset={offset} more={result.data.has_more} change={setOffset}/>}
   </section>
 }
 

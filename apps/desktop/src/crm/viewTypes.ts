@@ -34,10 +34,13 @@ export const systemColumns: AvailableColumn[] = [
   { id: 'mail_subject', title: '最近开发主题', kind: 'text', width: 150 },
   { id: 'last_contact', title: '最近联系', kind: 'date', width: 122 },
   { id: 'email', title: '主要邮箱', kind: 'text', width: 186 },
+  { id: 'phone', title: '主要电话', kind: 'text', width: 160 },
+  { id: 'whatsapp', title: 'WhatsApp', kind: 'text', width: 160 },
+  { id: 'linkedin', title: '领英', kind: 'text', width: 186 },
   { id: 'source', title: '记录来源', kind: 'text', width: 104 },
 ]
 
-const defaultHidden = new Set(['company', 'email', 'source', 'customer_type', 'first_contact_channel', 'mail_last_sent', 'mail_last_reply', 'mail_count', 'mail_subject'])
+const defaultHidden = new Set(['company', 'email', 'phone', 'whatsapp', 'linkedin', 'source', 'customer_type', 'first_contact_channel', 'mail_last_sent', 'mail_last_reply', 'mail_count', 'mail_subject'])
 const defaultOrder = ['name', 'stage', 'sample', 'level', 'product', 'customer_source', 'mail_status', 'last_contact', 'country', 'email']
 export const initialColumns: ColumnSetting[] = [...systemColumns].sort((a, b) => {
   const position = (id: string) => { const index = defaultOrder.indexOf(id); return index < 0 ? defaultOrder.length : index }

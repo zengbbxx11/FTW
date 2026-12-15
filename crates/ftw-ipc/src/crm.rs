@@ -774,6 +774,12 @@ pub struct ContactRow {
     pub is_priority: bool,
     pub sample_status: String,
     pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whatsapp: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linkedin: Option<String>,
     pub last_contact_at: Option<i64>,
     pub archived_at: Option<i64>,
     pub source: String,
@@ -846,6 +852,9 @@ pub struct Lead {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct Activity {
+    /// Inbox message for email_received, original draft for email_sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail_target_id: Option<String>,
     pub counts_as_contact: Option<bool>,
     pub id: String,
     pub revision: i64,
@@ -1018,7 +1027,17 @@ pub struct CompanyDetails {
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct CompanyFileSource {
+    /// Customer document ID or original message ID, depending on the record category.
+    pub id: String,
+    /// Zero-based position in the original attachment list. Documents use zero.
+    pub index: u32,
+}
+
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct CompanyRelatedRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_source: Option<CompanyFileSource>,
     pub id: String,
     pub contact_id: String,
     pub contact_name: String,

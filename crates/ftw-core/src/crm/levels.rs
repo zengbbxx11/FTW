@@ -535,7 +535,7 @@ mod tests {
             .execute(&pool).await.unwrap();
         pool.close().await;
         let pool = crate::storage::open(&data, dir.path()).await.unwrap();
-        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 39);
+        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 40);
         let Reply::Contact { record } = contacts::get(&pool, "legacy").await.unwrap() else {
             panic!("legacy")
         };

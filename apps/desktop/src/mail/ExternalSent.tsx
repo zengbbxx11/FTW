@@ -1,3 +1,4 @@
+import { previewKeys } from '../ui/previewKeys'
 import { useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -13,7 +14,7 @@ export function ExternalSent() {
   const [selected, select] = useState('')
   const available = accounts.data?.rows.filter(account => account.host) ?? []
   const current = available.find(account => account.account_id === selected) ?? available[0]
-  return <section className="panel review-detail">
+  return <section className="panel review-detail external-workspace">
     <h2>外部已发送</h2>
     <p className="muted">从邮箱的已发送文件夹同步信头，用于核对开发记录和客户回复。</p>
     {accounts.isError && <Failure error={accounts.error} />}
@@ -55,6 +56,8 @@ function SentAccount({ account }: { account: string }) {
   const mail = records.data?.rows.find(record => record.id === selected)
   const running = config?.outcome === 'running'
   return <>
+    <details className="external-config" key={config ? 'existing' : 'new'} open={!config}>
+      <summary>同步设置{config && ' · ' + config.folder + ' · 回溯 ' + config.history_days + ' 天'}</summary>
     <form onSubmit={event => { event.preventDefault(); save.mutate() }}>
       <div className="form-grid">
         <Field label="已发送文件夹"><input value={chosen} onChange={event => setFolder(event.target.value)} required maxLength={512} /></Field>
@@ -69,26 +72,37 @@ function SentAccount({ account }: { account: string }) {
       <div className="form-footer">
         <button className="button" type="button" disabled={folders.isPending || running} onClick={() => folders.mutate()}>读取邮箱文件夹</button>
         <button className="button" type="submit" disabled={save.isPending || running}>保存同步设置</button>
-        {config && <button className="button primary" type="button" disabled={sync.isPending || running}
-          onClick={() => sync.mutate()}>{config.outcome === 'more_available' ? '继续同步下一批' : '同步已发送'}</button>}
       </div>
     </form>
+    </details>
     {[folders.error, save.error, sync.error, status.error, records.error].filter(Boolean).map((error, index) => <Failure key={index} error={error} />)}
-    {config && <p role="status" className="muted">已保存范围从 {dateLabel(config.coverage_start)} 起
+    {config && <div className="external-status"><p role="status" className="muted">已保存范围从 {dateLabel(config.coverage_start)} 起
       {config.last_sync ? ' · 上次同步 ' + dateLabel(config.last_sync) : ''} · {
         running ? '同步中' : config.complete ? '此范围已同步' : config.outcome === 'more_available' ? '此范围还有邮件' : config.outcome ? mailError(config.outcome) : '等待同步'
-      }</p>}
+      }</p>
+        <button className="button primary" type="button" disabled={sync.isPending || running}
+          onClick={() => sync.mutate()}>{config.outcome === 'more_available' ? '继续同步下一批' : '同步已发送'}</button>
+    </div>}
     {records.data && records.data.rows.length === 0 && <Empty>此页暂无外部发件记录。</Empty>}
-    {records.data && records.data.rows.length > 0 && <ul className="record-list">{records.data.rows.map(row => <li key={row.id}>
-      <button className="text-button" aria-pressed={selected === row.id} type="button" onClick={() => select(row.id)}>{row.subject}</button>
-      <small>{dateLabel(row.sent_at)} · {row.recipients.map(item => item.address).join('、') || '无可识别收件人'}</small>
-    </li>)}</ul>}
-    {records.data && <Pagination offset={offset} more={records.data.has_more} change={next => { setOffset(next); select('') }} />}
-    {mail && <SentDetail key={mail.id} initial={mail} />}
+    {config && records.isPending && <Empty>正在读取外部发件记录…</Empty>}
+    {records.data && <div className="external-results" data-open={!!mail}>
+      <div>
+        <div className="external-list" onKeyDown={previewKeys}>
+          {records.data.rows.map(row => <button key={row.id} type="button" data-preview="" aria-pressed={selected === row.id} onClick={() => select(row.id)}>
+            <span><strong>{row.subject || '（无主题）'}</strong><time>{dateLabel(row.sent_at)}</time></span>
+            <small>{row.recipients.map(item => item.address).join('、') || '无可识别收件人'}</small>
+            <small>{row.original_saved ? '已存原件' : '仅信头'}{!row.trusted && ' · 身份待核实'}
+              {row.conflict && ' · 标识冲突'}{row.recipients.some(item => item.purpose === 'unknown') && ' · 用途待核对'}</small>
+          </button>)}
+        </div>
+        <Pagination offset={offset} more={records.data.has_more} change={next => { setOffset(next); select('') }} />
+      </div>
+      {mail && <SentDetail key={mail.id} initial={mail} close={() => select('')} />}
+    </div>}
   </>
 }
 
-function SentDetail({ initial }: { initial: SentRecord }) {
+function SentDetail({ initial, close }: { initial: SentRecord; close: () => void }) {
   const cache = useQueryClient()
   const [text, setText] = useState<string | null>(null)
   const [next, setNext] = useState<number | null>(null)
@@ -103,10 +117,10 @@ function SentDetail({ initial }: { initial: SentRecord }) {
     if (destination) return inboxCall({ action: 'export_external_sent', id: initial.id, destination }, 'saved')
   } })
   return <section className="reply-match-guidance">
-    <h3>{record.subject}</h3><p>{record.sender || '发件人无法识别'} · {dateLabel(record.sent_at)}（{record.sent_at_source === 'header' ? '邮件头日期' : '邮箱存档日期'}） · {record.original_saved ? '本地原件已保存' : '本地已保留邮件信头'}</p>
+    <div className="section-heading"><h3>{record.subject || '（无主题）'}</h3>
+      <button className="text-button" type="button" onClick={close}>收起详情</button></div><p>{record.sender || '发件人无法识别'} · {dateLabel(record.sent_at)}（{record.sent_at_source === 'header' ? '邮件头日期' : '邮箱存档日期'}） · {record.original_saved ? '本地原件已保存' : '本地已保留邮件信头'}</p>
     {!record.trusted && <p className="muted">信头不完整或发件人未核实，此记录仅供人工核对。</p>}
     {record.conflict && <p className="alert warning">同一邮件标识有多个信头版本，请结合原文核实。</p>}
-    {!record.trusted && <p className="muted">当前信头不足以验证发件身份，可作为人工参考。</p>}
     <div className="row-actions">
       {record.original_saved
         ? <><button type="button" className="button" disabled={body.isPending} onClick={() => body.mutate(0)}>读取原文</button>

@@ -1,6 +1,6 @@
 # FTW CRM 内部接口与共享数据合约
 
-适用于 1.2.14，数据库 Schema 38。当前实现和验证范围见[项目状态](PROJECT_STATUS.md)。
+适用于 1.2.21，数据库 Schema 40。当前实现和验证范围见[项目状态](PROJECT_STATUS.md)。
 
 桌面 WebView 通过 Tauri 的 `crm_request` 调用 Core，参数对象包含 `command`。Rust 调用者可以使用 `ftw_ipc::crm::Command` 与 `ftw_ipc::crm::Result`。桌面操作由 Core 识别为 `manual`。MCP 经受限命令进入同一套 CRM 校验，Core 记录 Agent 来源和请求标识。下表是主要桌面接口，MCP 客户端用 [MCP 工具合约](MCP_MAIL.md)。
 
@@ -36,6 +36,8 @@ IPC 响应返回 `{"status":"crm","data":{...}}`。桌面命令直接返回 `dat
 
 查重查询可按规范化邮箱、网站域名、公司与国家组合提示。建档仅阻断邮箱相同的匹配，由调用者复核后按现有规则提交 `allow_duplicate: true`；同公司或同域名允许不同联系人正常建档，源记录不会合并或删除。每种渠道最多设一个主要账号。产品兴趣为自由文本，数量用非负整数，可标记为估算。联系方式和产品兴趣随联系人事务提交并保留已有子项 ID。
 
+Schema 40 在已有 `email`、`phone`、`whatsapp`、`wechat` 和 `other` 渠道上新增 `linkedin`；桌面和 Agent 都通过原有客户接口读写。`list_contacts` 的主要 `phone`、`whatsapp`、`linkedin` 可用于列表展示、全库筛选与排序；新列默认隐藏，不改变既有视图。原先录在 `other` 的资料保留，不自动推测或转换为领英。CSV 可导入和导出各渠道的主要值。
+
 业务错误为 `crm_invalid_field`（`detail` 是字段或校验名称）、`crm_not_found`、`crm_read_only` 和 `database_unavailable`。常规错误响应不包含 SQL 或客户正文。Core 事务审计保存操作者、来源、操作和对象 ID。
 
 `quick_view` 支持 `worklist`、`priority`、`sample` 与 `in_progress`，空值查询全部有效客户。`worklist` 选择重点客户，以及未暂停、流失或不开发且有可靠关联客户回复、样品进展或指定业务阶段的客户；重点客户不受暂停、流失和不开发阶段限制。仅已联系或仅发信未见回复不视为进展。筛选在 Core 分页前执行。跟进可保存独立的 `channel`、`followup_category` 与 `customer_feedback`。这些字段缺省时保存为空文本，旧跟进在迁移后继续可读。
@@ -47,6 +49,12 @@ Schema 39 将重点从客户等级中独立出来。旧“重点客户”及 A �
 客户 CSV 的桌面入口为「数据与审计 → 客户 CSV」。预览在事务中校验并回滚，正式导入重新检验，跳过冲突或无效行。CSV 导出含 UTF-8 BOM，导出到数据根目录的 `exports`。
 
 `level`、`sample_status`、`customer_type` 和 `source` 的筛选接收稳定代码和可识别别名。历史文本保留在记录中。重点和活跃样品预设使用统一规则。表格和详情的联系日期由 Core 组合真实沟通与人工日期，纯便签默认不参与。人工及 Agent 可用 `counts_as_contact` 标记业务事件。
+
+## 沟通时间线原信定位
+
+1.2.59 起，list_activities 和 get_activity（id）共用 Activity 响应中的可选只读字段 mail_target_id。只有系统生成、客户相符的收发记录才可能返回。email_received 对应 inbox_messages.id，限定业务来信、非客户标志为否及 thread 或 manual 匹配。email_sent 按已保存的 email_messages → email_outbox_jobs → email_drafts 返回原草稿 id，邮件和草稿须属于该客户。缺失时省略，不能据此判断是否收到回复。该字段不属于 ActivityInput。
+
+按既有主键关联读取，不返回邮件正文，不按主题、时间或邮箱推断。桌面和 MCP 共用 Rust 查询与响应 Schema，未增加工具或写入权限。
 
 ## 样品单、批量订单与兼容迁移
 
@@ -110,6 +118,8 @@ Schema 34 起，客户来源、客户类型和首次沟通渠道的更改也会�
 可选 `filters` 支持 `country`、`company_type`、`tag` 精确筛选；`include_facets: true` 同时返回全库可用地区、类型和标签。筛选在分页前执行，`stats` 始终是全库统计。公司单据的 `company_directory` 可选 `kind: "sample"` 或 `"bulk"`，省略时兼容原来的全部单据查询。
 
 `get_company_profile` 按公司 ID 读取独立档案及可选业务资料；`save_company_record` 使用完整的 `input` 和 `details` 创建或按 `profile` 当前版本更新，可不提供联系人。`list_company_records` 按 `anchor_id` 分页读取 `activities` 或 `documents`，文件范围包含客户文件和邮件附件，Agent 不会看到未授权的发件附件。已有 `save_company_profile` 继续可用且不会覆盖新增企业资料。
+
+1.2.49 的公司记录响应保留原有行 `id` 和所有请求参数。文件行增加可选 `file_source` 对象，`id` 为客户资料 ID（document）、来信 ID（inbox）或发件草稿 ID（outbound），`index` 是原附件列表从零开始的序号，客户资料固定为零。文件行的 `category` 标明来源。跟进行不返回该对象。权限过滤不重排原附件序号。旧响应仍可按原有复合标识读取。使用现有 crm_schema result 导出定义。
 
 需要单家公司汇总时，可在 `list_company_directory` 提供 `company_id`（独立公司）或 `anchor_id`（联系人分组）；桌面使用同一汇总查询，因此关联和单据变化后会刷新数量。
 

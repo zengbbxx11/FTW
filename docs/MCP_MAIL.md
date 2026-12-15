@@ -1,10 +1,18 @@
 # FTW MCP 客户开发、邮件和协作
 
-适用于 1.2.14、Schema 38。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
+适用于 1.2.21、Schema 40。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
 
 1.1.11 新增 `list_company_directory`（公司全库搜索与分页）和 `update_agent_run_review`（重复建档提醒关联、处理及恢复）。先用 `list_agent_runs` 读取原记录及当前处理版本；核对最终客户后再提交处理，不修改原请求 ID 或重放旧建档调用。详情与参数见 [CRM 接口](CRM_API.md#1111-公司目录与重复请求核对)。
 
 桌面邮件中心将收件、草稿与审批、SMTP 已接受、发送队列、发送失败、提交结果未知和退信分开查询。收发件搜索按主题与地址在 Core 中筛选，再返回当前页。已发未见回复入口打开原有 CRM 视图，记录仍以最后一次有效的 IMAP 同步为准。
+
+## 退回与回收草稿
+
+人工可将未发送的待审或已批准草稿驳回，填写可选说明；草稿恢复为可编辑状态，原批准版本失效。`list_email_drafts` 可使用 `folder: "returned"` 查看已退回草稿，`get_email_draft` 返回 `rejection_reason`、`rejected_at`、`manual_review_required`、当前 `revision` 与 `data_epoch`。Agent 可以使用已有 `edit_email_draft` 修改并用 `request_email_approval` 重新提交；曾被驳回的草稿必须由人工重新批准，`send_authorized_email` 返回 `mail_human_review_required`，编辑、回收及恢复都不会绕过此要求。其他草稿的持续授权规则不变。
+
+1.2.56 起，桌面 get_draft 与 MCP get_email_draft 的草稿详情补充 rejected_revision（最近被驳回的修订，可能为空）和 recent_events（最近至多六条草稿操作，每条只有 operation、source、created_at）。操作包括起草、编辑、调整附件、提交、驳回、批准、回收、恢复与入队。没有历史正文快照，不能从修订号推断改动。桌面 request_approval 支持可选 expected 对象，包含 revision 与 data_epoch，不匹配时返回 mail_revision_conflict。旧请求与 MCP 工具入参保持兼容。
+
+`set_email_draft_trashed` 接收稳定 `request_id`、`draft_id`、当前 `expected_revision`、`expected_epoch` 和 `trashed`。`true` 将未发送草稿移入回收站，`false` 恢复为草稿；用 `list_email_drafts` 的 `folder: "trash"` 查看。回收会使原批准失效，不删除正文、附件、审批或操作记录。排队中、已发送和结果未知的邮件不可通过此操作删除。相同请求可用完全相同参数重试，版本或纪元冲突需先重新读取；Agent 不可驳回或批准。
 
 客户工作清单可通过 `list_customer_views` 查到，使用 `query_customer_view` 查询 ID `worklist`，或在 `list_customers` / `query_customers` 中传 `quick_view: "worklist"`。规则与桌面一致，不影响普通客户查询、查重和发信检查；未进入清单的客户仍可按全部客户查询。[筛选规则](CRM_API.md)
 
@@ -127,7 +135,7 @@ Core 按回复头和客户邮箱关联会话。Agent 可用 `sync_mailbox` 启�
 | `find_company_profiles` | 可选 `keyword`。按公司名称或别名查询，返回档案编号、版本和数据纪元。 |
 | `get_company_profile` | `company_id`。按需读取一家公司及其独立业务资料，不附带全部联系人或订单。 |
 | `save_company_record` | `request_id`、`input`、`details`；创建时 `profile` 为 `null`，更新时传最新公司 `{id, revision, epoch}` 和完整资料。 |
-| `list_company_records` | `anchor_id`、`category`（`activities` 或 `documents`），可附 `offset`，分页读取关联记录。 |
+| `list_company_records` | `anchor_id`、`category`（`activities` 或 `documents`），可附 `offset`，分页读取关联记录。文件行可含 `file_source`，返回原资料或邮件 ID 及从零开始的原序号，详见 [CRM 接口](CRM_API.md)。 |
 | `save_company_profile` | `request_id`、`anchor`、`input`，可附 `profile` 和 `include_group`。 |
 | `associate_company_contact` | `request_id`、`anchor`、`contact`。补齐未绑定独立档案的联系人公司或地区。 |
 | `set_company_membership` | `request_id`、`contact`、`change`。加入公司、修改分支或解除关联。 |
@@ -197,6 +205,10 @@ Core 在人工采纳时复核资料和目标行。更正邮箱实际地址时保
 审批列表和草稿详情以 Core 时间给出 `approval_expired`，详情同时返回最近一次原生审核结果。Agent 获得这些状态用于交接和查询，发送权限仍由 Core 按原审批流程验证。
 
 工具输入 JSON Schema 由 rmcp 从 Rust 参数类型生成，可通过 `tools/list` 读取。返回内容是 JSON 文本，发件返回 `job_id` 与队列状态。业务失败使用工具错误，包含稳定的 Core 错误码。
+
+### 跟进的原信引用
+
+1.2.59 起，get_customer_timeline 的系统邮件事件可带 mail_target_id。email_sent 对应 get_email_draft 所需的 draft_id。email_received 对应已确认的来信消息 ID，与 get_email_thread 所需的 thread_id 不同。按原有权限和会话入口读取。缺失引用不能推断未回复或发送失败。见 [CRM 原信定位](CRM_API.md#沟通时间线原信定位)。
 
 ## 保存的客户视图
 
@@ -318,6 +330,10 @@ Core 在人工采纳时复核资料和目标行。更正邮箱实际地址时保
 可信客户端可以新建、编辑、归档和恢复共享邮件模板。保存和归档回执带 `id`、`revision`。重试同一写入时使用相同的 `request_id` 和参数。遇到 `template_revision_conflict` 时先查询最新版本，再用新请求编号提交确定要保留的内容。模板的创建、编辑、归档和恢复均在工作台审计中记录操作主体，有 Agent 请求编号时一并记录。
 
 用 `render_email_template` 获取的内容可交给 `create_email_draft`。支持 `{{contact_name}}`、`{{company_name}}`、`{{country_region}}` 和 `{{product_interest}}`。如果 `missing` 有内容，先向用户确认缺失资料或调整正文。Core 会在审批、入队和正式提交 SMTP 前拦截未展开的模板变量。模板用途用于分类，实际发送权限仍以发信工具传入的用途与已保存授权为准。
+
+## 桌面文件检索
+
+桌面只读 IPC `file_workspace` 增加可选布尔值 `exact_filename`，省略或为 false 时保留原关键词检索。为 true 时将 `keyword` 作为非空完整文件名，按原文区分大小写，仍校验 320 字节上限，结合客户、来源和文件 ID 后再稳定排序和分页。文件名超出范围时桌面提示并改为关键词查找。结果和权限不变。MCP 文档列表保持原有客户范围和分页，未增加附件内容读取或授权能力。
 
 ## 目录、图片和完整邮件
 

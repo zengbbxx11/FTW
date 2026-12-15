@@ -17,7 +17,7 @@ export const activityTypes = {
 export type ActivityType = keyof typeof activityTypes
 export const editableActivityTypes = ['note', 'call', 'meeting', 'chat', 'sample', 'other'] as const
 
-export const methodKinds = { email: '邮箱', phone: '电话', whatsapp: 'WhatsApp', wechat: '微信', other: '其他' } as const
+export const methodKinds = { email: '邮箱', phone: '电话', whatsapp: 'WhatsApp', linkedin: '领英', wechat: '微信', other: '其他' } as const
 export type MethodKind = keyof typeof methodKinds
 export const leadStatuses = { pending: '待审核', rejected: '已拒绝', promoted: '已转正', closed: '已结束' } as const
 export type LeadStatus = keyof typeof leadStatuses
@@ -96,6 +96,9 @@ export type ContactRow = Pick<ContactInput, 'display_name' | 'company_name' | 'c
   mail_outreach: Outreach
   custom_values: FieldEntry[]
   email: string | null
+  phone?: string | null
+  whatsapp?: string | null
+  linkedin?: string | null
   archived_at: number | null
   source: string
 }
@@ -191,7 +194,7 @@ export type ActivityInput = {
   sample?: { model: string; quantity: number | null; batch_ref?: string; progress?: string }
 }
 
-export type Activity = ActivityInput & { id: string; revision: number; contact_name: string; source: string }
+export type Activity = ActivityInput & { mail_target_id?: string; id: string; revision: number; contact_name: string; source: string }
 type ContactRevision = {
   revision: number; actor_id: string; actor_name: string; source: string; occurred_at: number
   fields: { field: string; before: string | number | null; after: string | number | null }[]
@@ -218,6 +221,29 @@ export type SampleRow = {
 
 export type QualityIssue = {
   category: string; contact_id: string; contact_name: string; other_id: string | null; other_name: string | null; detail: string; draft_id: string | null
+}
+
+export type CompanyRelatedRecord = {
+  file_source?: { id: string; index: number }
+  id: string; contact_id: string; contact_name: string; title: string; category: string; occurred_at: number
+}
+export type CompanyFileTarget = { origin: 'document'; id: string }
+  | { origin: 'inbox' | 'outbound'; id: string; index: number; filename: string; fromOrder?: boolean }
+export type VisitFiles = (id: string, target?: CompanyFileTarget) => void
+
+// Legacy records only carry the composite key. Never infer an attachment from its filename.
+function legacyFileSource(row: CompanyRelatedRecord) {
+  const parts = /^(.+):(document|inbox|outbound):(0|[1-9]\d*)$/.exec(row.id)
+  return parts && parts[2] === row.category ? { id: parts[1], index: Number(parts[3]) } : undefined
+}
+
+export function companyFileTarget(row: CompanyRelatedRecord): CompanyFileTarget | undefined {
+  const source = row.file_source ?? legacyFileSource(row)
+  if (!source?.id || !Number.isSafeInteger(source.index) || source.index < 0) return
+  const { id, index } = source
+  const origin = row.category
+  if (origin === 'document' && index === 0) return { origin, id }
+  if (origin === 'inbox' || origin === 'outbound') return { origin, id, index, filename: row.title }
 }
 
 export type CompanyContact = Pick<ContactRow, 'id' | 'display_name' | 'email' | 'stage' | 'last_contact_at'> & {
@@ -254,7 +280,7 @@ type Result =
   | { kind: 'company_contacts'; rows: CompanyContact[]; total: number; contacted: number; has_more: boolean; profile: CompanyProfile | null; branch: string }
   | { kind: 'company_profiles'; rows: CompanyProfile[]; has_more: boolean }
   | { kind: 'company_record'; profile: CompanyProfile; details: CompanyDetails }
-  | { kind: 'company_records'; rows: { id: string; contact_id: string; contact_name: string; title: string; category: string; occurred_at: number }[]; has_more: boolean }
+  | { kind: 'company_records'; rows: CompanyRelatedRecord[]; has_more: boolean }
   | { kind: 'customer_stats'; active: number; priority: number; sample: number; in_progress: number; won: number }
   | { kind: 'contacts'; rows: ContactRow[]; has_more: boolean }
   | { kind: 'contact_preview'; rows: ContactRow[]; total: number }
