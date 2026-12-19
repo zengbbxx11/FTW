@@ -523,6 +523,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retention_imports_wait_for_the_write_transaction() {
+        use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+        let (directory, service, contact) = setup().await;
+        let data = directory.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let service = service.with_send_ledger(&data).await;
+        let options = SqliteConnectOptions::new()
+            .filename(directory.path().join("workbench.db"))
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_millis(100));
+        let other_pool = SqlitePoolOptions::new().max_connections(1)
+            .connect_with(options).await.unwrap();
+        let mut other = service.clone();
+        other.pool = other_pool;
+        let object_root = service.objects().unwrap();
+        let asset_bytes = b"%PDF-1.4\nconcurrent asset\n%%EOF\n";
+        let document_bytes = b"%PDF-1.4\nconcurrent document\n%%EOF\n";
+        let asset_path = directory.path().join("asset.pdf");
+        let document_path = directory.path().join("document.pdf");
+        std::fs::write(&asset_path, asset_bytes).unwrap();
+        std::fs::write(&document_path, document_bytes).unwrap();
+        let asset = asset_path.to_str().unwrap().to_owned();
+        let document = document_path.to_str().unwrap().to_owned();
+        let asset_hash = super::super::attachments::hash(asset_bytes);
+        let document_hash = super::super::attachments::hash(document_bytes);
+
+        // A separate connection holds the same lock used by retention.
+        let tx = service.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        assert!(other.import_assets(vec![asset.clone()]).await.is_err());
+        assert!(other.import_customer_documents(&contact, vec![document.clone()]).await.is_err());
+        assert!(!object_root.join(&asset_hash).exists());
+        assert!(!object_root.join(&document_hash).exists());
+        tx.rollback().await.unwrap();
+
+        other.import_assets(vec![asset]).await.unwrap();
+        other.import_customer_documents(&contact, vec![document]).await.unwrap();
+        assert_eq!(super::super::attachments::read_object(object_root, &asset_hash, asset_bytes.len()).await.unwrap(), asset_bytes);
+        assert_eq!(super::super::attachments::read_object(object_root, &document_hash, document_bytes.len()).await.unwrap(), document_bytes);
+    }
+
+    #[tokio::test]
+    async fn retention_preserves_objects_shared_with_documents_and_external_mail() {
+        let (directory, service, contact) = setup().await;
+        let data = directory.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let service = service.with_send_ledger(&data).await;
+        let draft = new_draft(&service, contact.clone()).await;
+        let pool = &service.pool;
+        let object_root = service.objects().unwrap();
+        let files: [(&str, &[u8]); 4] = [
+            ("only", b"%PDF-1.4\nexclusive\n%%EOF\n"),
+            ("document", b"%PDF-1.4\ncustomer document\n%%EOF\n"),
+            ("external", b"%PDF-1.4\nexternal mail\n%%EOF\n"),
+            ("draft", b"%PDF-1.4\nshared draft\n%%EOF\n"),
+        ];
+        let mut hashes = Vec::new();
+        for (id, bytes) in files {
+            let hash = super::super::attachments::store(object_root, bytes).await.unwrap();
+            sqlx::query("INSERT INTO mail_assets(id,filename,sha256,size,content_type) VALUES(?,?,?,?,?)")
+                .bind(id).bind(format!("{id}.pdf")).bind(&hash).bind(bytes.len() as i64)
+                .bind("application/pdf").execute(pool).await.unwrap();
+            hashes.push(hash);
+        }
+        sqlx::query("UPDATE email_drafts SET state='smtp_accepted',asset_ids_json=? WHERE id=?")
+            .bind(r#"["only","document","external","draft"]"#).bind(&draft).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO email_drafts(id,contact_id,account_id,recipient,subject,body_text,attachments_json,source,asset_ids_json)
+            VALUES('other-draft',?,'acct','receiver@example.test','Fixture','body','[]','manual','[\"draft\"]')")
+            .bind(&contact).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO customer_documents(id,contact_id,filename,content_type,sha256,size) VALUES('doc',?,'doc.pdf','application/pdf',?,?)")
+            .bind(&contact).bind(&hashes[1]).bind(files[1].1.len() as i64).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO external_sent_messages(id,account_id,header_id,header_hash,sender,subject,sent_at,raw_header,trusted,object_hash,object_size)
+            VALUES('ext','acct','<external@example.test>','fixture-hash','sender@example.test','Fixture',1,X'00',1,?,?)")
+            .bind(&hashes[2]).bind(files[2].1.len() as i64).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO email_approvals(id,draft_id,revision,content_sha256,approved_by_user,expires_at) VALUES('ap',?,1,'hash','user',1)")
+            .bind(&draft).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO email_outbox_jobs(id,draft_id,approval_id,revision,message_id_header,state,business_purpose)
+            VALUES('job',?,'ap',1,'<fixture@example.test>','smtp_accepted','first_outreach')")
+            .bind(&draft).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO email_messages(id,contact_id,account_id,outbox_id,message_id_header,from_address,to_address,subject,body_text,submitted_at)
+            VALUES('sent',?,'acct','job','<fixture@example.test>','sender@example.test','receiver@example.test','fixture','body',unixepoch()-15552001)")
+            .bind(&contact).execute(pool).await.unwrap();
+        sqlx::raw_sql("INSERT INTO imap_sync_state(account_id,folder,uid_validity,last_uid,last_sync,outcome)
+            VALUES('acct','INBOX',1,1,unixepoch(),'ok'); UPDATE workbench_automation SET organize=1;")
+            .execute(pool).await.unwrap();
+
+        service.organize().await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM mail_retention").fetch_one(pool).await.unwrap(), 1);
+        assert!(!object_root.join(&hashes[0]).exists());
+        for index in 1..files.len() {
+            assert_eq!(super::super::attachments::read_object(object_root, &hashes[index], files[index].1.len()).await.unwrap(), files[index].1);
+        }
+    }
+
+    #[tokio::test]
     async fn autonomy_retention_only_cleans_after_backup() {
         let (directory, service, contact) = setup().await;
         let data=directory.path().join("data");

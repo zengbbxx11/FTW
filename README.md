@@ -4,7 +4,7 @@ FTW 是一款在 Windows 上运行的外贸客户管理软件。你可以在同�
 
 比如，客户来信问「第二批样品寄了哪些型号？运单号是多少？」你可以打开这位客户的寄送清单，核对每个型号的数量，复制运单号，再回到原邮件回复。
 
-**[下载 FTW 2.0.0 · Windows x64 便携版](https://github.com/zengbbxx11/FTW/releases/download/v2.0.0/FTW-Portable-win-x64.zip)**　·　[版本说明](https://github.com/zengbbxx11/FTW/releases/tag/v2.0.0)　·　[使用手册](docs/USER_GUIDE.md)　·　[界面截图](docs/ui-review/v2.0.0/README.md)
+**[下载 FTW 2.1.0 · Windows x64 便携版](https://github.com/zengbbxx11/FTW/releases/download/v2.1.0/FTW-Portable-win-x64.zip)**　·　[版本说明](https://github.com/zengbbxx11/FTW/releases/tag/v2.1.0)　·　[使用手册](docs/USER_GUIDE.md)　·　[界面截图](docs/ui-review/v2.0.0/README.md)
 
 ![FTW 客户工作清单，可同时查看客户列表和选中客户的资料](docs/ui-review/v2.0.0/customers.png)
 
@@ -27,6 +27,7 @@ FTW 是一款在 Windows 上运行的外贸客户管理软件。你可以在同�
 | 同时跟进一家公司的采购和工程师 | 在[公司档案](docs/USER_GUIDE.md#公司档案与联系人)里查看两人的沟通记录和关联单据。每个人的邮件往来分别保留。 |
 | 确认一封来信属于谁 | 在[客户来信待核对](docs/USER_GUIDE.md#核对客户来信)中对照原信、历史发件信息和客户资料。确认后关联已有客户，也可以从发件人新建档案。 |
 | 回复客户前核对承诺 | 打开[写信参考](docs/USER_GUIDE.md#写信与保存草稿)，对照近期跟进和客户需求，引用原信中的问题，检查附件。按 `Ctrl+S` 只保存草稿。 |
+| 查询给客户报过的价格 | 在客户档案的「报价记录」查看多型号报价。重新报价时保留旧记录，也可以更正录入错误。 |
 | 查某个型号分几批寄出 | 在客户档案的[样品与订单](docs/USER_GUIDE.md#样品与订单)中，按型号或运单号查找批次，核对每批登记的数量和寄送状态。 |
 
 客户阶段反映整体业务进展，邮件开发状态只统计开发用途的邮件。样品和订单各自记录进度。寄出一批样品后，客户阶段仍由你判断。
@@ -40,6 +41,8 @@ FTW 是一款在 Windows 上运行的外贸客户管理软件。你可以在同�
 > 找到客户 Alex Chen 最近一次询价和之后的跟进，列出客户还在等我们确认的问题。拟一封英文回复，只保存草稿，不要发送。没有确认的交期留给我填写。
 
 在「Agent 任务」里可以回看执行记录，在「草稿与审批」里核对邮件。你可以逐封审批，也可以在「Agent 发信权限」限定发件账户、用途和额度，保存持续授权。**同一 Windows 用户下的本机 MCP 客户端共享这份授权。** [更多任务示例](docs/FTW-Agent-Workflows.txt)
+
+按需开启完全自主模式后，本机 Agent 可以管理发信权限、邮箱、备份和客户线索。自动整理另有独立开关，启用后会按规则沉睡长期未回复的开发客户，并清理符合条件的旧开发信正文与独占附件。开启前请阅读[使用手册](docs/USER_GUIDE.md)中的说明。
 
 ## 常见问题
 

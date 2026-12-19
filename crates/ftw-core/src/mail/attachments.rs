@@ -18,8 +18,10 @@ pub const INBOX_LIMIT: usize = 16 * 1024 * 1024;
 
 impl MailService {
     pub(super) async fn import_assets(&self, paths: Vec<String>) -> Result<Reply> {
+        // Keep object creation and its database reference in the same write
+        // transaction so retention cannot delete a concurrently imported file.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let imported = import_objects(self.objects()?, paths).await?;
-        let mut tx = self.pool.begin().await?;
         let mut rows = Vec::new();
         for file in imported {
             let row = sqlx::query(

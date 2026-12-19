@@ -97,7 +97,7 @@ impl MailService {
                 .fetch_all(&mut *tx)
                 .await?;
         for (sha, size) in &objects {
-            let used:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mail_assets WHERE sha256=?1 UNION ALL SELECT 1 FROM customer_documents WHERE sha256=?1 UNION ALL SELECT 1 FROM inbox_messages WHERE full_sha256=?1)")
+            let used:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mail_assets WHERE sha256=?1 UNION ALL SELECT 1 FROM customer_documents WHERE sha256=?1 UNION ALL SELECT 1 FROM inbox_messages WHERE full_sha256=?1 UNION ALL SELECT 1 FROM external_sent_messages WHERE object_hash=?1)")
                 .bind(sha).fetch_one(&mut *tx).await?;
             if !used {
                 let root = self.objects()?;

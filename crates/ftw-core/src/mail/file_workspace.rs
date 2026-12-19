@@ -111,17 +111,12 @@ impl MailService {
         contact: &str,
         paths: Vec<String>,
     ) -> Result<Reply> {
-        let exists = "SELECT EXISTS(SELECT 1 FROM contacts WHERE id=? AND archived_at IS NULL)";
-        let active: bool = sqlx::query_scalar(exists)
-            .bind(contact)
-            .fetch_one(&self.pool)
-            .await?;
-        if !active {
-            return Err(Failure::Code("crm_not_found"));
-        }
+        // Serialize storing the object through committing its reference with
+        // retention and the other import paths.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        active_contact(&mut tx, contact).await?;
         let files = attachments::import_objects(self.objects()?, paths).await?;
         let mut count = 0;
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         for file in files {
             let (_, inserted) =
                 insert_document(&mut tx, contact, file, Source::Manual, "desktop-user").await?;
