@@ -233,7 +233,7 @@ fn validate_grants(
     Ok(())
 }
 
-async fn apply_policy(
+pub(super) async fn apply_policy(
     db: &mut SqliteConnection,
     policy: &AgentMailPolicy,
     desired: &[String],
@@ -283,7 +283,7 @@ pub(super) async fn current(db: &mut SqliteConnection) -> Result<AgentMailPolicy
     })
 }
 
-async fn validate(
+pub(super) async fn validate(
     db: &mut SqliteConnection,
     policy: &AgentMailPolicy,
     revision: i64,

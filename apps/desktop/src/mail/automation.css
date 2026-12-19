@@ -1,0 +1,6 @@
+.ftw-automation {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;margin-block:12px}
+.ftw-automation > div {display:grid;align-content:start;justify-items:start;gap:8px;border-inline-start:3px solid var(--primary,currentColor);padding-inline:14px}
+.ftw-automation p,.ftw-automation small {margin:0;line-height:1.6}
+.ftw-automation [role=alert] {padding-block:6px}
+.ftw-rest {font-size:13px;overflow-wrap:anywhere}
+.ftw-rest button {margin-inline:8px}

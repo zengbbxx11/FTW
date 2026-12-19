@@ -217,8 +217,13 @@ async fn append_match_conditions(
         }
         ArchiveFilter::All => {}
     }
+    if filters.quick_view=="sleeping" {
+        query.push(" AND EXISTS(SELECT 1 FROM customer_rest r WHERE r.contact_id=c.id AND r.sleeping)");
+    } else if keyword.is_empty() && matches!(filters.archive,ArchiveFilter::Active) {
+        query.push(" AND NOT EXISTS(SELECT 1 FROM customer_rest r WHERE r.contact_id=c.id AND r.sleeping)");
+    }
     match filters.quick_view.as_str() {
-        "" => {}
+        "" | "sleeping" => {}
         "worklist" => {
             query.push(" AND ").push(worklist_filter());
         }

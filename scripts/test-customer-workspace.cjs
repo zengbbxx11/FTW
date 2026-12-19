@@ -78,7 +78,14 @@ async function fixture(page, testColors = false) {
       'level.A': '#dbeafe', 'level.level-fixture-custom': '#fecaca', 'level.level-fixture-old': '#e9d5ff',
       'stage.prospect': '#fee2e2', 'sample.planned': '#bfdbfe', ...(testColors === 'strict' ? { 'level.S': '#e5484d' } : {}),
     }))
+    const quotes = []
     window.fixture = {
+      quoteChange() {
+        const row = quotes[0]
+        row.details = row.details.replace('3.10', '3.05')
+        row.revision++
+        versions = { ...versions, activity: versions.activity + 1 }
+      },
       counters,
       failColorUpdates(count) { colorFailures = count },
       delayColorUpdates(milliseconds) { colorDelay = milliseconds },
@@ -177,7 +184,17 @@ async function fixture(page, testColors = false) {
           activities: extraActivity ? [{ id: 'activity-agent', event_type: 'note', summary: 'Agent 新增的隔离跟进', occurred_at: 1700000000 }] : [],
           related_contacts: [], related_has_more: false } }
       }
-      if (action === 'list_activities') return { kind: 'activities', rows: [], has_more: false }
+      if (action === 'list_activities') return { kind: 'activities', rows: structuredClone(quotes.filter(q =>
+        q.contact_id === command.contact_id && (!command.event_type || command.event_type === 'quote_record'))), has_more: false }
+      if (['save_activity', 'update_activity'].includes(action) && command.input.followup_category === 'FTW:quote:v1') {
+        const old = quotes.find(q => q.id === command.id)
+        if (old && old.revision !== command.expected_revision) throw Error('conflict')
+        const row = { ...command.input, contact_name: '示例客户乙', source: 'manual', revision: (old?.revision || 0) + 1,
+          id: old?.id ?? 'quote-' + quotes.length }
+        if (old) Object.assign(old, row)
+        else quotes.unshift(row)
+        return { kind: 'saved', id: row.id }
+      }
       if (action === 'save_activity') { extraActivity = true; return { kind: 'saved', id: 'activity-saved' } }
       if (action === 'set_customer_priority') {
         for (const target of command.targets) {
@@ -534,6 +551,38 @@ async function run() {
       for (const label of ['查看客户资料 →', '查看采购需求 →', '查看跟进记录 →', '查看联系方式 →', '查看样品与订单 →']) {
         assert.equal(await page.getByRole('button', { name: label, exact: true }).count(), 1, '入口应说明目的地')
       }
+      const section = name => page.locator('.detail-sections').getByRole('button', { name, exact: true }).click()
+      await section('报价记录')
+      const panel = page.locator('.quote-records')
+      const quoteButton = name => panel.getByRole('button', { name, exact: true }).first().click()
+      await quoteButton('新增报价')
+      await panel.getByLabel('第1行型号').fill('AX-120')
+      await panel.getByLabel('第1行数量').fill('500')
+      await panel.getByLabel('第1行单价').fill('3.20')
+      await panel.getByLabel('第1行单价').press('Enter')
+      await panel.getByLabel('第2行型号').fill('AX-150')
+      await panel.getByLabel('贸易条款').fill('FOB')
+      await panel.getByLabel('运费').fill('120')
+      await quoteButton('保存报价')
+      await panel.getByText('AX-150').waitFor()
+      await quoteButton('另报新价')
+      await panel.getByLabel('第1行单价').fill('3.10')
+      await quoteButton('保存报价')
+      await panel.getByText('3.10').waitFor()
+      assert.equal(await panel.locator('.quote-entry').count(), 2)
+      await page.evaluate(() => window.fixture.quoteChange())
+      await panel.getByText('3.05').waitFor({ timeout: 8000 })
+      assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+      if (process.env.FTW_CUSTOMER_TEST_SCREENSHOTS) await panel.screenshot({ path: resolve(process.env.FTW_CUSTOMER_TEST_SCREENSHOTS, 'quotes-' + viewport.width + '.png') })
+      await section('跟进记录')
+      await page.getByRole('button', { name: '编辑报价' }).first().click()
+      await page.locator('.quote-editor').getByLabel('第1行数量').fill('600')
+      await page.getByRole('button', { name: '保存修改' }).click()
+      await page.locator('.quote-editor').waitFor({ state: 'hidden' })
+      await section('报价记录')
+      await panel.getByText('600').waitFor()
+      assert.equal(await panel.locator('.quote-entry').count(), 2)
+      await section('总览')
       await page.getByRole('button', { name: '查看联系方式 →', exact: true }).click()
       assert.match(await page.locator('.workspace').innerText(), /linkedin-fixture-2/)
       await page.getByRole('button', { name: '总览', exact: true }).click()

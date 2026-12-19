@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "ftw-core"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "async-imap",
  "base64 0.22.1",
@@ -1212,7 +1212,7 @@ dependencies = [
 
 [[package]]
 name = "ftw-desktop"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ftw-ipc",
  "ftw-updater",
@@ -1226,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "ftw-ipc"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "schemars 1.2.3",
  "serde",
@@ -1239,7 +1239,7 @@ dependencies = [
 
 [[package]]
 name = "ftw-mcp"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "ftw-ipc",
  "rmcp",
@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "ftw-updater"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.22.1",
  "ftw-ipc",

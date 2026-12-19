@@ -5,7 +5,7 @@ import { FlightMap } from './FlightMap'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ArrowRight, ArrowUp, Bot, Check, ClipboardCheck, Clock, FileText, History, Inbox, Mail,
-  MessageSquare, Package, Plus, RefreshCw, UserSearch, RotateCcw, Send, SlidersHorizontal, TriangleAlert, Upload, UsersRound, X } from 'lucide-react'
+  MessageSquare, Package, Plus, RefreshCw, RotateCcw, Send, SlidersHorizontal, TriangleAlert, Upload, UsersRound, X } from 'lucide-react'
 import { activityTypes, dateLabel, sourceLabel } from '../crm/api'
 import { Empty } from '../crm/components'
 import { IconButton } from '../ui/WorkbenchUI'
@@ -124,7 +124,6 @@ export function Dashboard({ navigate, openActivity }: { navigate: (link: Dashboa
       case 'quick': return <section className="panel dashboard-panel">
         <PanelHeading label={widgetLabels.quick} />
         <div className="dashboard-quick">
-          <button type="button" className="button" onClick={() => navigate('candidates')}><UserSearch aria-hidden="true" />候选客户</button>
           <button type="button" className="button" onClick={() => navigate('samples')}><Package aria-hidden="true" />样品与订单</button>
           <button type="button" className="button" onClick={() => navigate('new')}><Plus aria-hidden="true" />新增客户</button>
           <button type="button" className="button" onClick={() => navigate('csv')}><Upload aria-hidden="true" />导入客户 CSV</button>

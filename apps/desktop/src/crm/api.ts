@@ -130,7 +130,7 @@ export type ContactQuery = {
   page_size?: 20 | 50 | 100
   group?: [string, string | null] | null
   keyword: string
-  quick_view: '' | 'worklist' | 'priority' | 'sample' | 'in_progress'
+  quick_view: '' | 'sleeping' | 'worklist' | 'priority' | 'sample' | 'in_progress'
   country: string
   stage: string
   level: string
@@ -370,6 +370,7 @@ export async function request<Kind extends Result['kind']>(
 }
 
 const fieldLabels: Record<string, string> = {
+  quote_edit: '请在报价记录中重新打开原报价后编辑', quote_size: '报价明细最多 4,000 字节', quote_record: '报价型号、币种和数字格式',
   order_status_is_summary: '已有单据，请到具体样品单或订单中修改进度；其他客户资料可以正常保存。',
   order_title: '单据名称不能为空', order_kind: '请选择样品单或批量订单', order_status: '请选择有效的单据状态',
   order_revision: '请重新读取单据后编辑', order_epoch: '请重新读取工作台数据后编辑', order_contact: '请选择未归档的客户',

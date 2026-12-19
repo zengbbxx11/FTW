@@ -1,5 +1,7 @@
+use super::quote;
 use super::{audit, id_or_new, page, validation, Actor, Error, Result, PAGE_SIZE};
 use ftw_ipc::crm::{Activity, ActivityInput, Result as Reply, SampleActivity};
+use futures_util::TryStreamExt;
 use sqlx::{sqlite::SqliteRow, QueryBuilder, Row, SqlitePool};
 
 // Resolve only verified same-customer records by primary key. Do not load mail bodies.
@@ -27,7 +29,10 @@ pub async fn list(
     if let Some(contact) = contact {
         query.push(" AND a.contact_id=").push_bind(contact);
     }
-    if !event_type.is_empty() {
+    let quotes = event_type == "quote_record";
+    if quotes {
+        query.push(" AND a.event_type='note' AND a.source IN ('manual','agent') AND a.followup_category=").push_bind(quote::CATEGORY);
+    } else if !event_type.is_empty() {
         query.push(" AND a.event_type=").push_bind(event_type);
     }
     if let Some(source) = source {
@@ -58,6 +63,28 @@ pub async fn list(
             .push("))>0 OR instr(lower(a.sample_batch_ref),lower(")
             .push_bind(keyword)
             .push("))>0)");
+    }
+    if quotes {
+        // Skip damaged legacy payloads before counting the requested page.
+        query.push(" ORDER BY a.occurred_at DESC,a.created_at DESC,a.rowid DESC");
+        let mut stream = query.build().fetch(pool);
+        let mut skip = offset;
+        let mut rows = Vec::with_capacity(PAGE_SIZE + 1);
+        while let Some(row) = stream.try_next().await? {
+            if !quote::valid(row.get("details")) {
+                continue;
+            }
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
+            rows.push(activity(row));
+            if rows.len() > PAGE_SIZE {
+                break;
+            }
+        }
+        let (rows, has_more) = page(rows);
+        return Ok(Reply::Activities { rows, has_more });
     }
     query
         .push(" ORDER BY a.occurred_at DESC,a.id LIMIT ")
@@ -136,6 +163,7 @@ pub(super) async fn save_guarded(
     actor: Actor<'_>,
     expected_revision: Option<i64>,
 ) -> Result<Reply> {
+    quote::prepare(&mut input)?;
     validation::activity(&mut input)?;
     let (id, inserting) = id_or_new(id)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -149,21 +177,31 @@ pub(super) async fn save_guarded(
     }
 
     if !inserting {
-        let (owner, source, revision): (String, String, i64) =
-            sqlx::query_as("SELECT contact_id,source,record_revision FROM activities WHERE id=?")
-                .bind(&id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or(Error::NotFound)?;
+        let (owner, source, revision, category): (String, String, i64, String) = sqlx::query_as(
+            "SELECT contact_id,source,record_revision,followup_category FROM activities WHERE id=?",
+        )
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Error::NotFound)?;
         if owner != input.contact_id || source == "system" {
             return Err(Error::ReadOnly);
+        }
+        if (category == quote::CATEGORY) != (input.followup_category == quote::CATEGORY)
+            || (category == quote::CATEGORY && expected_revision.is_none())
+        {
+            return Err(Error::Invalid("quote_edit"));
         }
         if expected_revision.is_some_and(|expected| expected != revision) {
             return Err(Error::Conflict(revision));
         }
     }
     let has_sample = input.sample.is_some();
-    let relationship_activity = (input.contact_id.clone(), input.event_type.clone(), input.occurred_at);
+    let relationship_activity = (
+        input.contact_id.clone(),
+        input.event_type.clone(),
+        input.occurred_at,
+    );
     let sample = input.sample.unwrap_or_default();
     sqlx::query(
         "INSERT INTO activities(id,contact_id,event_type,occurred_at,summary,details,source,actor_id,agent_run_id,channel,followup_category,customer_feedback,counts_as_contact,sample_model,sample_quantity,sample_batch_ref,sample_progress)
@@ -183,10 +221,21 @@ pub(super) async fn save_guarded(
     .bind(input.followup_category)
     .bind(input.customer_feedback).bind(input.counts_as_contact)
     .bind(sample.model).bind(sample.quantity).bind(sample.batch_ref).bind(sample.progress).bind(has_sample).execute(&mut *tx).await?;
-    let counts_as_contact: Option<bool> = sqlx::query_scalar("SELECT counts_as_contact FROM activities WHERE id=?")
-        .bind(&id).fetch_one(&mut *tx).await?;
-    super::relationship::record_human_activity(&mut tx, actor, &relationship_activity.0, &id,
-        &relationship_activity.1, relationship_activity.2, counts_as_contact).await?;
+    let counts_as_contact: Option<bool> =
+        sqlx::query_scalar("SELECT counts_as_contact FROM activities WHERE id=?")
+            .bind(&id)
+            .fetch_one(&mut *tx)
+            .await?;
+    super::relationship::record_human_activity(
+        &mut tx,
+        actor,
+        &relationship_activity.0,
+        &id,
+        &relationship_activity.1,
+        relationship_activity.2,
+        counts_as_contact,
+    )
+    .await?;
     audit(
         &mut tx,
         actor,

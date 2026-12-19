@@ -523,6 +523,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn autonomy_retention_only_cleans_after_backup() {
+        let (directory, service, contact) = setup().await;
+        let data=directory.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let service=service.with_send_ledger(&data).await;
+        let draft=new_draft(&service,contact.clone()).await;
+        let pool=&service.pool;
+        sqlx::query("UPDATE email_drafts SET state='smtp_accepted'").execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO email_approvals(id,draft_id,revision,content_sha256,approved_by_user,expires_at) VALUES('ap',?,1,'hash','user',1)").bind(&draft).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO email_outbox_jobs(id,draft_id,approval_id,revision,message_id_header,state,business_purpose)
+         VALUES('job',?,'ap',1,'<fixture@example.test>','smtp_accepted','first_outreach')").bind(&draft).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO email_messages(id,contact_id,account_id,outbox_id,message_id_header,from_address,to_address,subject,body_text,submitted_at)
+          VALUES('sent',?,'acct','job','<fixture@example.test>','sender@example.test','receiver@example.test','fixture','body',unixepoch()-2592000)").bind(&contact).execute(pool).await.unwrap();
+        sqlx::raw_sql("INSERT INTO imap_sync_state(account_id,folder,uid_validity,last_uid,last_sync,outcome) VALUES('acct','INBOX',1,1,unixepoch(),'ok');
+            UPDATE workbench_automation SET organize=1;").execute(pool).await.unwrap();
+        service.organize().await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM customer_rest WHERE sleeping").fetch_one(pool).await.unwrap(),1);
+        assert_eq!(sqlx::query_scalar::<_,String>("SELECT body_text FROM email_messages").fetch_one(pool).await.unwrap(),"body");
+        sqlx::raw_sql("UPDATE email_messages SET submitted_at=unixepoch()-15552000; UPDATE workbench_automation SET last_run=NULL; UPDATE contacts SET is_priority=1").execute(pool).await.unwrap();
+        service.organize().await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM mail_retention").fetch_one(pool).await.unwrap(),0);
+        sqlx::raw_sql("UPDATE workbench_automation SET last_run=NULL; UPDATE contacts SET is_priority=0").execute(pool).await.unwrap();
+        service.organize().await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_,String>("SELECT body_text FROM email_messages").fetch_one(pool).await.unwrap(),"");
+        assert_eq!(sqlx::query_scalar::<_,String>("SELECT body_text FROM email_drafts").fetch_one(pool).await.unwrap(),"");
+    }
+
+    #[tokio::test]
     async fn rejected_draft_requires_new_human_approval_even_after_agent_edit_and_recycle() {
         use ftw_ipc::{agent::Collaboration, mail::{DraftFolder, DraftInput, Secret}};
 
@@ -576,6 +604,12 @@ mod tests {
         let edited_revision = returned_revision + 1;
         assert!(matches!(service.local_agent_session(send(edited_revision, "edited-send")).await,
             Response::Error { code, .. } if code == "mail_human_review_required"));
+        sqlx::query("UPDATE workbench_automation SET autonomous=1").execute(&service.pool).await.unwrap();
+        let mut db=service.pool.acquire().await.unwrap();
+        assert!(super::super::automation::edited_return(&mut db,ftw_ipc::agent::LOCAL_AGENT_ID,&draft).await.unwrap());
+        assert!(!super::super::automation::edited_return(&mut db,"other",&draft).await.unwrap());
+        drop(db);
+        sqlx::query("UPDATE workbench_automation SET autonomous=0").execute(&service.pool).await.unwrap();
         let trash = || Collaboration::SetDraftTrashed { request_id: "fixture-trash".into(), id: draft.clone(),
             expected_revision: edited_revision, expected_epoch: epoch.clone(), trashed: true };
         assert!(matches!(service.local_collaborate(trash()).await, Response::Mail { .. }));

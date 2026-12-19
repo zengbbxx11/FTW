@@ -55,7 +55,7 @@ async function exercise(protocol, token) {
     const listing = await send('tools/list')
     const tools = listing.result.tools
     assert.deepEqual(tools.map(tool => tool.name).sort(), [
-      'add_contact_evidence', 'add_customer_activity', 'add_lead_evidence', 'attach_email_assets', 'check_customer_outreach', 'create_customer', 'create_email_draft', 'create_lead_candidate', 'fetch_inbox_message',
+      'manage_workbench', 'add_contact_evidence', 'add_customer_activity', 'add_lead_evidence', 'attach_email_assets', 'check_customer_outreach', 'create_customer', 'create_email_draft', 'create_lead_candidate', 'fetch_inbox_message',
       'get_customer', 'get_customer_company', 'get_customer_field_values', 'get_customer_state_catalog', 'get_customer_timeline', 'get_email_draft', 'get_email_thread', 'submit_mail_discovery',
       'get_pending_approvals', 'list_contact_evidence', 'list_customer_fields', 'list_customer_views', 'list_customers', 'list_email_accounts', 'list_email_assets', 'list_email_drafts',
       'list_email_templates', 'list_inbox', 'list_lead_candidates', 'list_lead_evidence', 'query_customers', 'read_inbox_body', 'render_email_template', 'request_email_approval', 'send_approved_email', 'send_authorized_email', 'set_customer_field_values',
@@ -97,8 +97,10 @@ async function exercise(protocol, token) {
       assert.ok(!response.error && !response.result?.isError, JSON.stringify(response))
       return JSON.parse(response.result.content[0].text)
     }
+    const access = await call('manage_workbench', {operation:'status'})
+    assert.equal(access.value.autonomous, false)
     const context = await call('get_workbench_context')
-    assert.equal(context.schema_version, 40)
+    assert.equal(context.schema_version, 41)
     assert.equal(context.agent.id, 'local-mcp')
     assert.deepEqual(context.sender_accounts, [])
     const full = await call('get_workbench_definitions', { kind: 'states' })
@@ -299,6 +301,35 @@ async function exercise(protocol, token) {
     await call('add_customer_activity', { ...activity, request_id: 'sample-' + protocol, event_type: 'sample', sample })
     const samples = await call('get_customer_timeline', { contact_id: saved.id, event_type: 'sample' })
     assert.deepEqual(samples.rows[0].sample, sample)
+    {
+      const quoteInput = { contact_id: saved.id, event_type: 'note', occurred_at: activity.occurred_at,
+        followup_category: 'FTW:quote:v1', summary: '报价', details: JSON.stringify({
+          currency: 'USD', terms: 'FOB', items: [{ model: 'Q-120', unit_price: '3.20' }, { model: 'Q-150', quantity: '400' }],
+        }) }
+      const offer = { ...quoteInput, request_id: 'quote-' + protocol }
+      const firstOffer = await call('add_customer_activity', offer)
+      assert.deepEqual(await call('add_customer_activity', offer), firstOffer)
+      const quotes = async () => (await call('get_customer_timeline', { contact_id: saved.id, event_type: 'quote_record' })).rows
+      const [first] = await quotes()
+      assert.equal(first.id, firstOffer.id)
+      assert.equal(first.counts_as_contact, false)
+      assert.equal(first.source, 'agent')
+      assert.match(first.summary, /Q-120/)
+      const correction = { activity_id: first.id, expected_revision: first.revision, input: {
+        ...quoteInput, details: quoteInput.details.replace('400', '500'),
+      } }
+      await call('edit_customer_activity', correction)
+      const conflict = await send('tools/call', { name: 'edit_customer_activity', arguments: correction })
+      assert.match(conflict.result.content[0].text, /crm_revision_conflict/)
+      const revised = await call('add_customer_activity', { ...offer, request_id: 'reprice-' + protocol,
+        details: correction.input.details.replace('3.20', '3.10') })
+      const history = await quotes()
+      assert.deepEqual(history.map(row => row.id), [revised.id, first.id])
+      assert.equal(JSON.parse(history[1].details).items[1].quantity, '500')
+      assert.equal(JSON.parse(history[1].details).items[0].unit_price, '3.20')
+      const allEvents = (await call('get_customer_timeline', { contact_id: saved.id })).rows
+      assert.equal(allEvents.filter(row => row.id === first.id).length, 1)
+    }
     const templates = await call('list_email_templates', { purpose: 'first_outreach' })
     assert.equal(templates.rows[0].id, 'mcp-template-fixture')
     assert.deepEqual((await call('list_email_templates', { archived: true })).rows, [])
@@ -345,6 +376,33 @@ async function exercise(protocol, token) {
       mailDb.prepare("DELETE FROM lead_candidates WHERE email_normalized=? AND mail_discovery=1").run(fakeMail)
       mailDb.close()
     }
+    // Only the isolated fixture simulates a desktop opt-in.
+    if (protocol === '2025-11-25') {
+      const scratch = new DatabaseSync(path.join(profile, 'data', 'workbench.db'))
+      try {
+        const deny = async args => {
+          const failure = await send('tools/call', {name:'manage_workbench', arguments:args})
+          assert.ok(failure.error || failure.result?.isError)
+        }
+        await deny({operation:'autonomous',enabled:true,request_id:'escalate',reason:'fixture',expected_revision:1})
+        scratch.exec("UPDATE workbench_automation SET autonomous=1")
+        const ids = scratch.prepare("SELECT id FROM contacts WHERE archived_at IS NULL LIMIT 2").all()
+        assert.equal(ids.length,2)
+        for (const {id} of ids) scratch.prepare("INSERT INTO customer_rest(contact_id,last_outreach) VALUES(?,1)").run(id)
+        const manage = async args => (await call('manage_workbench',args)).value
+        const list = async () => manage({operation:'sleeping'})
+        assert.equal((await list()).length,2)
+        const action = {operation:'wake',subject:ids[0].id,expected_revision:1,reason:'Fixture',request_id:'wake-one'}
+        assert.equal((await manage(action)).saved,true)
+        await deny(action)
+        assert.deepEqual((await list()).map(x=>x.id),[ids[1].id])
+        await call('manage_workbench',{operation:'pause',request_id:'pause-one',reason:'fixture'})
+        assert.equal((await manage({operation:'status'})).paused,true)
+        await deny({operation:'sleeping'})
+        await call('manage_workbench',{operation:'resume',request_id:'resume-one',reason:'fixture'})
+        assert.equal((await manage({operation:'status'})).paused,false)
+      } finally {scratch.close()}
+    }
     const forbidden = await send('tools/call', { name: 'approve_email', arguments: { draft_id: 'fixture' } })
     assert.ok(forbidden.error || forbidden.result?.isError)
     console.log('FTW stdio tool discovery, invocation and approval isolation passed for ' + protocol)
@@ -369,7 +427,7 @@ try {
     }
     throw new Error('Core did not start for the isolated MCP fixture')
   })()
-  assert.equal(health.schemaVersion, 40)
+  assert.equal(health.schemaVersion, 41)
   await exercise('2025-06-18')
   for (const protocol of ['2025-06-18', '2025-11-25']) {
     const token = randomBytes(32).toString('hex')

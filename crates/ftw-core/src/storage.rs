@@ -104,7 +104,7 @@ mod migration_tests {
         pool.close().await;
 
         let upgraded = open(dir.path(), dir.path()).await.unwrap();
-        assert_eq!(schema_version(&upgraded).await.unwrap(), 40);
+        assert_eq!(schema_version(&upgraded).await.unwrap(), 41);
         let after: Vec<(String, String, String, String, i64)> = sqlx::query_as(
             "SELECT id,kind,value,label,position FROM contact_methods WHERE contact_id=? ORDER BY position")
             .bind(&id).fetch_all(&upgraded).await.unwrap();

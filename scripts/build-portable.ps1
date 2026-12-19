@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$ForRelease,
+    [switch]$ReuseNodeModules,
     [string]$SigningKey = $env:FTW_RELEASE_KEY_FILE
 )
 
@@ -25,7 +26,11 @@ try {
     $binaries = Join-Path $workspace.target_directory 'release'
 
     Set-Location -LiteralPath (Join-Path $root 'apps\desktop')
-    Invoke-Checked npm.cmd @('ci', '--no-audit', '--no-fund')
+    if ($ForRelease -or -not $ReuseNodeModules) {
+        Invoke-Checked npm.cmd @('ci', '--no-audit', '--no-fund')
+    } else {
+        Invoke-Checked npm.cmd @('ls', '--depth=0')
+    }
     Invoke-Checked npm.cmd @('run', 'tauri', '--', 'build', '--no-bundle', '--ci', '--', '--locked')
 } finally {
     Pop-Location

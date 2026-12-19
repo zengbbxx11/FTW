@@ -42,7 +42,8 @@ impl MailService {
         Ok(json!({
             "kind": "workbench_context", "connected": true, "status": "ready",
             "version": env!("CARGO_PKG_VERSION"), "schema_version": schema_version,
-            "agent": {"id": id, "name": name},
+            "agent": {"id": id, "name": name, "autonomous": id==ftw_ipc::agent::LOCAL_AGENT_ID &&
+                sqlx::query_scalar::<_,bool>("SELECT autonomous FROM workbench_automation").fetch_one(&mut *db).await?},
             "modules": ["crm", "mail", "files", "reports", "tasks", "audit"],
             "definitions": {"fields": DefinitionKind::Fields.version(&versions),
                 "states": DefinitionKind::States.version(&versions), "views": DefinitionKind::Views.version(&versions)},

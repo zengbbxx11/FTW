@@ -14,6 +14,7 @@ mod orders;
 mod priority;
 pub(crate) mod quality;
 mod query;
+mod quote;
 pub(crate) mod relationship;
 mod samples;
 mod status_colors;

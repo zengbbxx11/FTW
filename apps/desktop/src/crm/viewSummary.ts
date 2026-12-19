@@ -44,7 +44,7 @@ export function filterText(filter: Filter, columns: AvailableColumn[], catalog: 
 
 export function queryParts(q: ContactQuery, columns: AvailableColumn[], catalog: StateOption[]) {
   const parts: Array<{ label: string; value: string; clear: Partial<ContactQuery> }> = []
-  if (q.quick_view) parts.push({ label: '范围', value: { worklist: '客户工作清单', priority: '重点客户', sample: '样品客户', in_progress: '跟进中' }[q.quick_view], clear: { quick_view: '' } })
+  if (q.quick_view) parts.push({ label: '范围', value: { sleeping: '沉睡客户', worklist: '客户工作清单', priority: '重点客户', sample: '样品客户', in_progress: '跟进中' }[q.quick_view], clear: { quick_view: '' } })
   if (q.keyword) parts.push({ label: '搜索', value: q.keyword, clear: { keyword: '' } })
   if (q.country) parts.push({ label: '地区', value: q.country, clear: { country: '' } })
   if (q.stage) parts.push({ label: '阶段', value: fieldValue('stage', q.stage, columns, catalog), clear: { stage: '' } })

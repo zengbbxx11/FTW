@@ -1,3 +1,4 @@
+import { markedQuote } from './quote'
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { OrderMailTrace, type OpenOrderAttachment } from './OrderMailTrace'
@@ -77,7 +78,7 @@ function LinkColumn({ type, ids, fromBatch, inspect, contact, readOnly, busy, ch
       const result = await request(linkedId ? { action: 'get_activity', id: linkedId }
         : { action: 'list_activities', contact_id: contact, event_type: '', offset, keyword }, 'activities')
       return { more: result.has_more, items: result.rows.filter(row => row.contact_id === contact && (!linkedId || linkedId === row.id))
-        .map(row => ({ id: row.id, title: row.summary, when: row.occurred_at, details: row.details, file: null })) }
+        .map(row => ({ id: row.id, title: row.summary, when: row.occurred_at, details: markedQuote(row) ? row.summary : row.details, file: null })) }
     },
   })
   const column = useRef<HTMLElement>(null)

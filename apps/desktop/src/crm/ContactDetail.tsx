@@ -1,3 +1,5 @@
+import { SleepNotice } from '../mail/Automation'
+import { QuoteRecords } from './Quotes'
 import { useWorkspaceCommands } from '../ui/workspaceCommands'
 import { CompanyPager, type CompanyNavigation } from './CompanyPager'
 import { useLeave } from '../ui/LeaveGuard'
@@ -25,10 +27,10 @@ import { ContactOverview } from './ContactOverview'
 import { stateLabel, textFields, useStateCatalog } from './contactState'
 import './contact-profile.css'
 
-const detailSections = { overview: '总览', basic: '基本资料', channels: '联系渠道', interests: '采购需求', orders: '样品与订单', activity: '跟进记录', mail: '邮件往来', evidence: '调查证据', changes: '变更历史' } as const
+const detailSections = { overview: '总览', basic: '基本资料', channels: '联系渠道', interests: '采购需求', quotes: '报价记录', orders: '样品与订单', activity: '跟进记录', mail: '邮件往来', evidence: '调查证据', changes: '变更历史' } as const
 type FollowupSource = { activity: string; title: string; trigger: HTMLElement | null }
 export type DetailSection = keyof typeof detailSections
-const detailIcons = { overview: 'grid', basic: 'contact', channels: 'mail', interests: 'box', orders: 'box', activity: 'activity', mail: 'send', evidence: 'note', changes: 'clock' } as const
+const detailIcons = { overview: 'grid', basic: 'contact', channels: 'mail', interests: 'box', quotes: 'note', orders: 'box', activity: 'activity', mail: 'send', evidence: 'note', changes: 'clock' } as const
 const quickFields = [
   ['company', 'company_name'], ['country', 'country_region'], ['stage', 'stage'],
   ['level', 'customer_level'], ['sample', 'sample_status'],
@@ -242,6 +244,7 @@ export function ContactDetail({ id, entry, companyPage, initialSection, initialA
       <div className="customer-identity">
         <span className="customer-avatar" aria-hidden="true">{Array.from(input.display_name)[0]?.toUpperCase()}</span>
         <div><h1>{input.display_name}</h1>
+          {!archived && <SleepNotice id={id} />}
           <p>{input.company_name && input.company_name.trim().toLowerCase() !== input.display_name.trim().toLowerCase() && <button className="text-button" onClick={() => leave(() => company(id))}>{input.company_name}</button>}{input.company_name && input.company_name.trim().toLowerCase() !== input.display_name.trim().toLowerCase() && input.country_region && ' · '}{input.country_region}{archived && ' · 已归档'}</p>
           <span className="stage-tag" data-stage={input.stage}>{stages[input.stage]}</span>
           <CustomerLevel value={input.customer_level} catalog={catalog} />
@@ -283,6 +286,7 @@ export function ContactDetail({ id, entry, companyPage, initialSection, initialA
       </button>
       <span>{(inspection ?? origin)?.title}</span>
     </div>}
+    {section === 'quotes' && <QuoteRecords key={id} contactId={id} archived={archived} />}
     {section === 'evidence' && <LeadEvidencePanel id={id} contact readOnly={archived} />}
     {section === 'changes' && <ContactHistory id={id} />}
     {(section === 'orders' || inspection) && <div ref={orderPanel} hidden={section !== 'orders'}>

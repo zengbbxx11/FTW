@@ -367,7 +367,7 @@ pub async fn read_object(root: &Path, sha: &str, size: usize) -> io::Result<Vec<
     Ok(data)
 }
 
-async fn object_path(root: &Path, sha: &str) -> io::Result<PathBuf> {
+pub(super) async fn object_path(root: &Path, sha: &str) -> io::Result<PathBuf> {
     if sha.len() != 64
         || !sha.bytes().all(|c| c.is_ascii_hexdigit())
         || reparse(&fs::symlink_metadata(root).await?)

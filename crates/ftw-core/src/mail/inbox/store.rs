@@ -681,7 +681,7 @@ pub(super) async fn thread(pool: &SqlitePool, id: &str, offset: u32) -> Result<R
     let query = format!(
         "{RECEIVE} WHERE i.thread_id=?
          UNION ALL SELECT e.id,e.account_id,e.contact_id,c.display_name,COALESCE(e.conversation_id,'sent:' || e.id),
-            e.from_address,e.subject,e.submitted_at,'smtp_accepted',0,e.body_text,'[]','outgoing','thread',1,NULL,0,1,0
+            e.from_address,e.subject,e.submitted_at,'smtp_accepted',0,coalesce((SELECT '本地开发信正文已于 '||strftime('%Y-%m-%d',cleaned_at,'unixepoch','localtime')||' 清理' FROM mail_retention WHERE message_id=e.id),e.body_text),'[]','outgoing','thread',1,NULL,0,1,0
          FROM email_messages e JOIN contacts c ON c.id=e.contact_id
            WHERE COALESCE(e.conversation_id,'sent:' || e.id)=?
          ORDER BY 8,1 LIMIT ? OFFSET ?",

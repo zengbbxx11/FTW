@@ -1,6 +1,11 @@
 FTW · 可直接粘贴给 Codex 或 WorkBuddy 的任务模板
 
-适用于 FTW 2.0.0。使用同一 Windows 用户的本机 Agent，无需登记令牌。资料来源和证据按实际需要保留，不要求每次额外创建。客户等级可由 Agent 维护；重点客户由工作台用户单独标记。
+2.1.0 自主协作示例
+在用户开启完全自主后，先查询 manage_workbench(operation=status) 和 policy。核对当前邮箱、用途及额度，按任务用 send_authorized_email 发送。发送结果未知时先核对，无法确定则保持原状。处理退订时查看上下文并记录判断依据。
+用 operation=sleeping 分页检查 pending 大于零的客户，核对来信。用 wake 唤醒，或用 keep 保持沉睡。传 subject 客户 ID、expected_revision、唯一 request_id 及 reason。用 discovery 提交有版本的 target 和 resolution 处理线索。遇到冲突时重读，不覆盖人工处理结果。后文逐封批准说明适用于原有模式。
+
+
+适用于 FTW 2.0.1。使用同一 Windows 用户的本机 Agent，无需登记令牌。资料来源和证据按实际需要保留，不要求每次额外创建。客户等级可由 Agent 维护；重点客户由工作台用户单独标记。
 
 每次选择一段。把方括号中的内容换成实际目标。先按 FTW-Agent-Quickstart.txt 连接 MCP。会话开始时可用 get_workbench_context 获取定义版本和发件规则，已有定义时把版本交给 get_workbench_definitions，按需更新。
 
@@ -49,3 +54,11 @@ FTW · 可直接粘贴给 Codex 或 WorkBuddy 的任务模板
 用户可在「邮件中心 → 外部已发送」按需同步，默认回溯 90 天。Agent 用 list_inbox 的 discovery 筛选找来信，按需读取正文。用 get_reply_link_candidates 的 discovery 模式获取审核目标和关联依据，通过 submit_mail_discovery 提交分类、证据和客户资料。由桌面人工核对后建档或关联。相同收件地址已有可信外部发信且用途待核对时，先请用户确认用途再尝试首次开发。
 
 分页处理时把 next_cursor 原样作为下次 after，数据恢复后从头检查。发现队列默认不重复分析已可靠关联的历史，按需传 include_linked: true；普通历史邮件和已有客户仍可通过原有工具查询。无 Agent 在线时，已同步且符合可靠引用线索的来信也会进入人工待核对。
+
+客户报价记录
+
+“给这个客户记录今天的报价，FOB，美元，AX-120 报 500 个，单价 3.20，AX-150 报 1000 个，单价 4.50，运费 120。”
+“把上次报价中的 AX-120 调整为 3.10 美元，另报新价，保留旧记录。总价暂不填写。”
+“上一条报价数量录错了，AX-120 从 500 改为 600，直接更正原记录。”
+
+先确认唯一客户和目标报价。按 FTW-Agent-Quickstart.txt 中的 FTW:quote:v1 格式写入。一份多型号报价只记一条跟进。改价用 add_customer_activity，更正用 edit_customer_activity。报价内容有变化时核对总价，不能推算运费是否已含在单价内。记录报价不发信，不改客户阶段，不处理 PI 文件。

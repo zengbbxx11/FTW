@@ -4,7 +4,7 @@ export const destinations = [
   { label: '客户与跟进', icon: UsersRound, items: [
     ['新增客户', 'new-contact', '', '新建 客户建档'],
     ['客户工作清单', 'contacts', 'worklist'], ['全部联系人', 'contacts', 'all'], ['公司管理', 'contacts', 'companies'],
-    ['客户质量', 'customer-quality', '', '重复 资料'], ['候选客户', 'leads'], ['新增候选客户', 'new-lead'],
+    ['客户质量', 'customer-quality', '', '重复 资料'],
     ['跟进记录', 'activities'], ['历史样品跟进', 'samples', '', '样品与订单'],
   ] },
   { label: '邮件中心', icon: Mail, items: [

@@ -274,10 +274,12 @@ pub(super) async fn resolve(
     target: DiscoveryTarget,
     resolution: DiscoveryResolution,
 ) -> Result<Reply> {
+    resolve_as(pool,target,resolution,Actor::DESKTOP).await
+}
+pub(crate) async fn resolve_as(pool:&SqlitePool,target:DiscoveryTarget,resolution:DiscoveryResolution,actor:Actor<'_>)->Result<Reply>{
     let mut db = pool.begin_with("BEGIN IMMEDIATE").await?;
     let (mail, current) = checked(&mut db, &target).await?;
     let id = target.message_id;
-    let actor = Actor::DESKTOP;
     let mut lead_id = current.as_ref().and_then(|item| item.lead_id.clone());
     if matches!(resolution, DiscoveryResolution::Reopen) {
         let prior = current.ok_or(Failure::Code("mail_discovery_invalid"))?;
@@ -301,7 +303,7 @@ pub(super) async fn resolve(
                     WHERE id=? AND mail_discovery=1 AND promoted_contact_id IS NULL AND (mail_discovery_closed=1 OR review_status='rejected')")
                     .bind(&lead).execute(&mut *db).await?.rows_affected();
                 if n > 0 {
-                    super::audit(&mut db, Source::Manual, "lead", &lead, "reopen").await?;
+                    super::audit(&mut db, actor.source, "lead", &lead, "reopen").await?;
                 }
             }
         }
@@ -429,9 +431,9 @@ pub(super) async fn resolve(
                 WHERE id=? AND mail_discovery=1 AND review_status='pending' AND NOT EXISTS(SELECT 1 FROM lead_candidates WHERE promoted_contact_id=?)")
                 .bind(contact).bind(lead).bind(contact).execute(&mut *db).await?.rows_affected();
             if n > 0 {
-                super::audit(&mut db, Source::Manual, "lead", lead, "promote").await?;
+                super::audit(&mut db, actor.source, "lead", lead, "promote").await?;
             } else {
-                close_lead(&mut db, lead).await?;
+                close_lead(&mut db, lead, actor.source).await?;
             }
         } else if state == "rejected" {
             let n = sqlx::query("UPDATE lead_candidates SET review_status='rejected',record_revision=record_revision+1,updated_at=unixepoch()
@@ -439,10 +441,10 @@ pub(super) async fn resolve(
                 AND NOT EXISTS(SELECT 1 FROM inbox_discoveries WHERE lead_id=? AND state='pending')")
                 .bind(lead).bind(lead).execute(&mut *db).await?.rows_affected();
             if n > 0 {
-                super::audit(&mut db, Source::Manual, "lead", lead, "reject").await?;
+                super::audit(&mut db, actor.source, "lead", lead, "reject").await?;
             }
         } else if state == "confirmed" {
-            close_lead(&mut db, lead).await?;
+            close_lead(&mut db, lead, actor.source).await?;
         }
     }
     if state == "rejected" {
@@ -468,13 +470,13 @@ pub(super) async fn resolve(
     })
 }
 
-async fn close_lead(db: &mut SqliteConnection, lead: &str) -> Result<()> {
+async fn close_lead(db: &mut SqliteConnection, lead: &str, source: Source) -> Result<()> {
     let n = sqlx::query("UPDATE lead_candidates SET mail_discovery_closed=1,record_revision=record_revision+1,updated_at=unixepoch()
         WHERE id=? AND mail_discovery=1 AND review_status='pending' AND mail_discovery_closed=0
         AND NOT EXISTS(SELECT 1 FROM inbox_discoveries WHERE lead_id=? AND state='pending')")
         .bind(lead).bind(lead).execute(&mut *db).await?.rows_affected();
     if n > 0 {
-        super::audit(db, Source::Manual, "lead", lead, "close_mail_discovery").await?;
+        super::audit(db, source, "lead", lead, "close_mail_discovery").await?;
     }
     Ok(())
 }

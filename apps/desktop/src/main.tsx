@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StatusColorProvider } from './crm/StatusColors'
-import { Activity, BookOpen, Bot, Building2, ClipboardList, ContactRound, Database, DatabaseBackup, FilePenLine, FileSpreadsheet, History, Inbox, LayoutDashboard, ListChecks, Mail, MailCheck, Paperclip, Search, Send, Settings, ShieldCheck, UserSearch, UsersRound, type LucideIcon } from 'lucide-react'
+import { Activity, BookOpen, Bot, Building2, ClipboardList, ContactRound, Database, DatabaseBackup, FilePenLine, FileSpreadsheet, History, Inbox, LayoutDashboard, ListChecks, Mail, MailCheck, Paperclip, Search, Send, Settings, ShieldCheck, UsersRound, type LucideIcon } from 'lucide-react'
 import { LeaveGuard, useHasPendingEdit, useLeave } from './ui/LeaveGuard'
 import { AppShell } from './AppShell'
 import { OpenActivityMail, OpenActivityOrder, type ActivityMail } from './crm/activityMail'
@@ -87,7 +87,6 @@ const navigation: { kind: 'dashboard' | 'contacts' | 'leads' | 'activities' | 'm
     { id: 'worklist', label: '客户工作清单', icon: ListChecks }, { id: 'all', label: '全部联系人', icon: ContactRound },
     { id: 'companies', label: '公司管理', icon: Building2 },
   ] },
-  { kind: 'leads', label: '候选客户', sections: ['leads','lead','new-lead'], icon: UserSearch },
   { kind: 'activities', label: '跟进记录', sections: ['activities'], icon: History },
   { kind: 'mail', label: '邮件中心', sections: ['mail', 'mail-analysis'], icon: Mail, children: [
     { id: 'inbox', label: '收件箱', icon: Inbox }, { id: 'review', label: '客户来信待核对', icon: MailCheck },

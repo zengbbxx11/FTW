@@ -31,7 +31,7 @@ const defaultQuery: ContactQuery = {
 }
 const contactSorts = { updated: '最近更新', name: '客户名称', last_contact: '最近联系' } as const
 const presetLabels: Record<string, string> = {
-  active: '全部联系人', worklist: '客户工作清单', priority: '重点客户', sample: '样品客户', in_progress: '跟进中',
+  sleeping: '沉睡客户', active: '全部联系人', worklist: '客户工作清单', priority: '重点客户', sample: '样品客户', in_progress: '跟进中',
   mail_no_reply: '已发未见回复', mail_replied: '已回复', mail_bounced: '已退信',
 }
 
@@ -337,6 +337,7 @@ export function ContactList({ compose, company, create, importCsv, quality, samp
       <div className="row-actions">
         <button className="button" onClick={importCsv}><CustomerIcon name="upload" />导入 CSV</button>
         <button className="button primary" onClick={create}><CustomerIcon name="plus" />新增客户</button>
+        <button className="button" aria-pressed={query.quick_view === 'sleeping'} onClick={() => query.quick_view === 'sleeping' ? selectMetric('active', '全部联系人') : selectMetric('sleeping', '沉睡客户')}>{query.quick_view === 'sleeping' ? '返回活跃客户' : '沉睡客户'}</button>
         <StatusColorSettings />
         <ActionMenu trigger={<IconButton label="更多客户操作"><CustomerIcon name="more" /></IconButton>}>
           <MenuAction onSelect={samples}><CustomerIcon name="box" />历史样品跟进</MenuAction>

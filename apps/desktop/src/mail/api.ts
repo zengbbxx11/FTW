@@ -71,7 +71,9 @@ export type AgentMailSettings = {
   review: { id: string; state: 'waiting' | 'saved' | 'cancelled' | 'failed'; outcome: string | null } | null
 }
 
+export type AutomationInput = { operation: string; enabled?: boolean; expected_revision?: number; reason?: string; subject?: string }
 export type MailCommand =
+  | { action: 'automation'; input: AutomationInput }
   | { action: 'list_templates'; purpose: Purpose | ''; offset: number; archived: boolean }
   | { action: 'get_template'; id: string }
   | { action: 'save_template'; id: string | null; expected_revision: number | null; input: TemplateInput }
@@ -112,6 +114,7 @@ export type MailCommand =
   | { action: 'set_suppression'; target: string; blocked: boolean }
 
 type MailResult =
+  | { kind: 'automation'; value: unknown }
   | { kind: 'purpose_suggestion'; purpose: Purpose | null }
   | { kind: 'document_chunk'; id: string; content_base64: string; offset: number; next_offset: number | null; size: number; sha256: string }
   | AgentMailSettings

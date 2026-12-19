@@ -66,6 +66,9 @@ pub async fn apply(
                 !original.is_empty()
                     && field_ref(&mut input, field).is_ok_and(|value| value != original)
             }));
+    let autonomous=actor.id==ftw_ipc::agent::LOCAL_AGENT_ID && expected_revision.is_some() && expected_epoch.is_some()
+        && sqlx::query_scalar::<_,bool>("SELECT autonomous FROM workbench_automation").fetch_one(&mut *tx).await?;
+    let review_only=patch.review_only.unwrap_or(false) || (review_only && !autonomous);
     let state = if conflict || review_only {
         "pending"
     } else {
@@ -237,7 +240,8 @@ pub async fn list(pool: &SqlitePool, offset: u32, scope: &str) -> Result<Reply> 
 }
 
 pub async fn resolve(pool: &SqlitePool, actor: Actor<'_>, id: &str, accept: bool) -> Result<Reply> {
-    if !matches!(actor.source, Source::Manual) {
+    if !matches!(actor.source, Source::Manual) &&
+        !(actor.id==ftw_ipc::agent::LOCAL_AGENT_ID && sqlx::query_scalar::<_,bool>("SELECT autonomous FROM workbench_automation").fetch_one(pool).await?) {
         return Err(Error::ReadOnly);
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;

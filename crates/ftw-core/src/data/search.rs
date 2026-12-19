@@ -54,7 +54,8 @@ async fn search_records(
             FROM email_drafts d WHERE d.trashed_at IS NULL
             UNION ALL
             SELECT 'activity','activity',a.id,a.contact_id,0,a.summary,c.display_name,
-                   coalesce(nullif(a.customer_feedback,''),a.details),
+                   CASE WHEN a.event_type='note' AND a.followup_category='FTW:quote:v1' THEN a.summary
+                        ELSE coalesce(nullif(a.customer_feedback,''),a.details) END,
                    a.details || ' ' || a.customer_feedback || ' ' || a.sample_model,a.occurred_at
             FROM activities a JOIN contacts c ON c.id=a.contact_id
             UNION ALL

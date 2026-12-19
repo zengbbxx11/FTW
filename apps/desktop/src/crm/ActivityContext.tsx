@@ -1,3 +1,5 @@
+import { markedQuote } from './quote'
+import { QuoteDetails } from './Quotes'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { FileText, FolderOpen, Layers, Package } from 'lucide-react'
@@ -8,6 +10,7 @@ import { Pagination } from './components'
 import { FileCheck } from './OrderLinks'
 
 export function ActivityText({ event }: { event: Activity }) {
+  if (markedQuote(event)) return <QuoteDetails event={event} />
   return <>
     {event.details && <section className="followup-content" aria-label="沟通详情">
       <h3>沟通详情</h3><p>{event.details}</p>

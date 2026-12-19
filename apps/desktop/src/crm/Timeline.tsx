@@ -1,3 +1,5 @@
+import { QuoteEditor } from './Quotes'
+import { markedQuote, quoteCategory } from './quote'
 import { activityMail, OpenActivityMail, type ActivityMail } from './activityMail'
 import './activity-mail.css'
 import { ActivityContext, ActivityText, type ActivityLinks } from './ActivityContext'
@@ -171,7 +173,9 @@ export function Timeline({ contact, openContact, startNew = false, initialActivi
       {(search || source || eventType) && <button type="button" className="text-button" onClick={clearFilters}>清除筛选</button>}
     </div>}
     {editor !== null && (
-      <ActivityEditor key={editor.activity?.id ?? editor.contactId} activity={editor.activity}
+      editor.activity && markedQuote(editor.activity)
+        ? <QuoteEditor key={editor.activity.id} activity={editor.activity} contactId={editor.contactId} close={() => setEditor(null)} />
+        : <ActivityEditor key={editor.activity?.id ?? editor.contactId} activity={editor.activity}
         contactId={editor.contactId} contactName={editor.activity?.contact_name ?? editor.name ?? contact?.input.display_name}
         close={() => setEditor(null)} />
     )}
@@ -215,7 +219,7 @@ export function Timeline({ contact, openContact, startNew = false, initialActivi
                 </div>
                 {editor === null && event.source !== 'system' && (!contact || contact.archived_at === null) &&
                   <button type="button" className="text-button followup-edit" onClick={() => { setSelected(event.id); setEditor({ contactId: event.contact_id, activity: event }) }}>
-                    <CustomerIcon name="edit" />编辑跟进
+                    <CustomerIcon name="edit" />{markedQuote(event) ? '编辑报价' : '编辑跟进'}
                   </button>}
               </div>
               <div className="followup-meta">
@@ -225,7 +229,7 @@ export function Timeline({ contact, openContact, startNew = false, initialActivi
                 {openMail && activityMail(event) && <span className="followup-tag" data-kind="mail-source">可查原信</span>}
                 {linked.has(event.id) && <span className="followup-tag" data-kind="linked">关联单据 {linked.get(event.id)}</span>}
                 {event.channel && <span className="followup-tag">{event.channel}</span>}
-                {event.followup_category && <span className="followup-tag">{event.followup_category}</span>}
+                {event.followup_category && <span className="followup-tag">{markedQuote(event) ? '报价记录' : event.followup_category}</span>}
                 {links && !editor && event.event_type === 'sample' &&
                   <button type="button" className="text-button" onClick={() => { select(event.id); links.visit('orders', event) }}>查看客户样品与订单 →</button>}
                 {links && !editor && (event.event_type === 'email_received' || event.event_type === 'email_sent') &&
@@ -291,7 +295,7 @@ export function Timeline({ contact, openContact, startNew = false, initialActivi
         {!contact && <div><dt>发生时间</dt><dd>{dateLabel(current.occurred_at)}</dd></div>}
         {current.counts_as_contact != null && <div><dt>计入联系日期</dt><dd>{current.counts_as_contact ? '是' : '否'}</dd></div>}
         {current.channel && <div><dt>沟通渠道</dt><dd>{current.channel}</dd></div>}
-        {current.followup_category && <div><dt>跟进类型</dt><dd>{current.followup_category}</dd></div>}
+        {current.followup_category && <div><dt>跟进类型</dt><dd>{markedQuote(current) ? '报价记录' : current.followup_category}</dd></div>}
         {current.sample?.model && <div><dt>样品型号</dt><dd>{current.sample.model}</dd></div>}
         {current.sample?.quantity != null && <div><dt>样品数量</dt><dd>{current.sample.quantity} 件</dd></div>}
         {current.sample?.batch_ref && <div><dt>样品批次</dt><dd>{current.sample.batch_ref}</dd></div>}
@@ -356,6 +360,7 @@ export function ActivityEditor({ activity, contactId, contactName, close, initia
   const cache = useQueryClient()
   const mutation = useMutation({
     mutationFn: () => {
+      if (input.followup_category.trim() === quoteCategory) throw Error('请在客户详情的「报价记录」中新增报价。')
       const details = { ...input, sample: input.event_type === 'sample' ? sample : undefined }
       return activity && revision !== undefined
         ? request({ action: 'update_activity', id: activity.id, expected_revision: revision, input: details }, 'saved')

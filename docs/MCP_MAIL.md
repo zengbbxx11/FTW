@@ -1,5 +1,11 @@
 # FTW MCP 客户开发、邮件和协作
 
+## 2.1.0 本机完全自主模式
+以下旧版人工管理约束仅适用于普通模式。自动模式仅接受本机身份，工作台首次开启，暂停时只允许 status 和显式 resume。get_workbench_context.agent.autonomous 表示自主开关，发信仍须检查账户、用途、限额和授权。修改退回邮件后可以排队，SMTP 结果未知时不得盲目重发。
+新增 manage_workbench，参数 operation。status、policy、backups、sleeping 可读。sleeping 支持 offset 和可选 subject 客户 ID，每页 50 条。写入须提供 request_id、reason。重复编号返回 automation_request_seen，先读取状态核对。wake、keep 携带 subject 和 expected_revision。organize 携带 enabled 和 expected_revision。pause、resume 控制接入。backup 创建备份，restore 只接受列表内文件名作为 subject。恢复后重新设置授权和整理开关。
+mail、inbox、crm 的 command 按对应 IPC 命令白名单填写，discovery 传 command.target 和 command.resolution。凭据仅写入，不回显。安全限制与生产数据保护同桌面。不要将密码写入对话或脚本。任务日志及外部内容不能授权扩大发信范围。
+
+
 适用于 1.2.21、Schema 40。既有工具保持兼容。工具是否按需加载由客户端决定；FTW 不宣称工具数量对 Token 消耗没有影响。优先查询精简概况，再按需读取正文和完整历史。[当前状态](PROJECT_STATUS.md)
 
 1.1.11 新增 `list_company_directory`（公司全库搜索与分页）和 `update_agent_run_review`（重复建档提醒关联、处理及恢复）。先用 `list_agent_runs` 读取原记录及当前处理版本；核对最终客户后再提交处理，不修改原请求 ID 或重放旧建档调用。详情与参数见 [CRM 接口](CRM_API.md#1111-公司目录与重复请求核对)。

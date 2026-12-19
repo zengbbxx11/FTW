@@ -5,7 +5,7 @@ mod tests;
 #[cfg(test)]
 mod discovery_tests;
 mod transport;
-mod discovery;
+pub(super) mod discovery;
 mod sent;
 pub(super) use sent::external_history;
 

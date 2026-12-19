@@ -32,6 +32,8 @@ IPC 响应返回 `{"status":"crm","data":{...}}`。桌面命令直接返回 `dat
 | `list_lead_evidence` / `list_contact_evidence` | `lead_id` 或 `contact_id`，及 `offset` | `lead_evidence`，含证据、核验状态、统计及 `epoch` |
 | `contact_history` / `custom_field_history` | `id`、`offset` | 客户字段变更记录及来源 |
 
+报价记录沿用活动接口。查询 `list_activities` 或 `get_customer_timeline` 时传 `contact_id`、`event_type=quote_record` 和 `offset`。此筛选仅返回人工或 Agent 的 note、专属分类 `FTW:quote:v1` 且明细有效的记录，在分页前按发生时间、创建时间和插入顺序倒序排列。写入格式见[随包指南](FTW-Agent-Quickstart.txt)。Core 生成摘要并将 counts_as_contact 设为 false。修订需带原 ID、同客户和 expected_revision，不允许普通跟进和报价互相转换。异常明细保留在时间线。没有新增表、迁移或 MCP 参数。
+
 常规列表分页结果含 `has_more`，客户视图可选择下文的分页大小。联系时间和发生时间使用 UTC Unix 秒，桌面按本地时区显示。归档后的联系人及跟进仍可读取，恢复后可继续编辑。候选写入的 `expected` 由当前 `record_revision` 和 `data_epoch` 组成，字段名为 `revision` 与 `epoch`。转正在同一事务中创建联系人、写入关联并记录审计，重复调用返回已有联系人。调查摘要、备注和置信度留在候选记录中，正式客户证据列表包含转正候选的证据并标记来源。
 
 查重查询可按规范化邮箱、网站域名、公司与国家组合提示。建档仅阻断邮箱相同的匹配，由调用者复核后按现有规则提交 `allow_duplicate: true`；同公司或同域名允许不同联系人正常建档，源记录不会合并或删除。每种渠道最多设一个主要账号。产品兴趣为自由文本，数量用非负整数，可标记为估算。联系方式和产品兴趣随联系人事务提交并保留已有子项 ID。

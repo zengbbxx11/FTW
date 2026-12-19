@@ -1,4 +1,6 @@
 mod accounts;
+mod automation;
+mod retention;
 mod agent_context;
 mod approval;
 pub(crate) mod attachments;
@@ -97,6 +99,7 @@ pub struct MailService {
     pool: SqlitePool,
     diagnostics: Option<ftw_ipc::diagnostics::Log>,
     ledger: Option<ledger::Ledger>,
+    workspace: Option<std::path::PathBuf>,
     object_root: Option<std::path::PathBuf>,
     prompt: Arc<Mutex<()>>,
     imap: Arc<Mutex<()>>,
@@ -125,7 +128,7 @@ impl MailService {
             pool,
             diagnostics: None,
             ledger: None,
-            object_root: None,
+            workspace: None, object_root: None,
             prompt: Arc::new(Mutex::new(())),
             imap: Arc::new(Mutex::new(())),
             delivery: Arc::new(Mutex::new(())),
@@ -156,6 +159,7 @@ impl MailService {
     }
 
     pub async fn with_send_ledger(mut self, data: &std::path::Path) -> Self {
+        self.workspace = data.parent().map(std::path::Path::to_owned);
         self.object_root = Some(data.join("mail-objects"));
         let path = data.join("agent-send-safety.sqlite");
         let required = sqlx::query_scalar::<_, bool>(
@@ -199,8 +203,15 @@ impl MailService {
             let mut tick = tokio::time::interval(Duration::from_millis(450));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut last_error = None;
+            let mut upkeep = tokio::time::Instant::now();
             loop {
                 tick.tick().await;
+                if upkeep <= tokio::time::Instant::now() {
+                    upkeep = tokio::time::Instant::now()+Duration::from_secs(30);
+                    if let Err(e)=Box::pin(service.organize()).await {
+                        let _=sqlx::query("UPDATE workbench_automation SET last_error=?,organize=0 WHERE id=1").bind(e.code()).execute(&service.pool).await;
+                    }
+                }
                 let Ok(_delivery) = service.delivery.try_lock() else {
                     continue;
                 };
@@ -235,11 +246,16 @@ impl MailService {
         identity: policy::AgentIdentity<'_>,
         command: AgentCommand,
     ) -> Response {
+        if let AgentCommand::Automation { input } = command {
+            if !matches!(identity,policy::AgentIdentity::Local) {return response(Err(Failure::Code("agent_not_authorized")))}
+            return response(Box::pin(self.automation(input,true)).await);
+        }
         let actor_id = match self.identity_actor(identity).await {
             Ok(id) => id,
             Err(error) => return response(Err(error)),
         };
         let result = match command {
+            AgentCommand::Automation { .. } => unreachable!(),
             AgentCommand::ListTemplates { purpose, offset } => {
                 templates::list(&self.pool, &purpose, offset, false).await
             }
@@ -504,6 +520,7 @@ impl MailService {
                     self.disable_asset_access(id).await
                 }
             }
+            Command::Automation {input} => Box::pin(self.automation(input,false)).await,
             Command::AgentMailSettings => self.policy_settings().await,
             Command::ListSuppression { offset } => self.suppressions(offset).await,
             Command::SetAgentMailPolicy { policy, agent_ids } => {
@@ -717,6 +734,7 @@ impl MailService {
         } else {
             query.push(" AND trashed_at IS NULL");
         }
+        if contact.is_none() { query.push(" AND (d.state<>'smtp_accepted' OR NOT EXISTS(SELECT 1 FROM customer_rest r WHERE r.contact_id=d.contact_id AND r.sleeping AND coalesce((SELECT coalesce(j.business_purpose,j.purpose) FROM email_outbox_jobs j WHERE j.draft_id=d.id AND j.revision=d.revision),d.business_purpose) IN ('first_outreach','outreach_followup')))"); }
         if let Some(contact) = contact.as_deref() {
             query
                 .push(" AND (contact_id=")
@@ -796,7 +814,7 @@ impl MailService {
 
     async fn get(&self, id: &str) -> Result<Reply> {
         let row = sqlx::query(
-            "SELECT d.*,COALESCE((SELECT e.from_address FROM email_messages e JOIN email_outbox_jobs o ON o.id=e.outbox_id WHERE o.draft_id=d.id),a.email_address) email_address,a.archived_at IS NULL account_active,(SELECT expires_at FROM email_approvals WHERE draft_id=d.id AND revision=d.revision) expires_at,
+            "SELECT d.*,(SELECT strftime('%Y-%m-%d',cleaned_at,'unixepoch','localtime') FROM mail_retention WHERE draft_id=d.id) cleaned_on,COALESCE((SELECT e.from_address FROM email_messages e JOIN email_outbox_jobs o ON o.id=e.outbox_id WHERE o.draft_id=d.id),a.email_address) email_address,a.archived_at IS NULL account_active,(SELECT expires_at FROM email_approvals WHERE draft_id=d.id AND revision=d.revision) expires_at,
              r.reason rejection_reason, r.created_at rejected_at, r.revision rejected_revision,
              (SELECT json_group_array(json_object('operation',operation,'source',source,'created_at',created_at))
               FROM (SELECT operation,source,created_at FROM audit_logs
@@ -846,7 +864,7 @@ impl MailService {
             rejected_at: row.get("rejected_at"),
             account_active: row.get("account_active"),
             sender: row.get("email_address"),
-            body: row.get("body_text"),
+            body: row.get::<Option<String>,_>("cleaned_on").map(|date|format!("本地开发信正文已于 {date} 清理")).unwrap_or_else(||row.get("body_text")),
             attachments,
             expires_at: row.get("expires_at"),
             thread_id: row.get("thread_id"),

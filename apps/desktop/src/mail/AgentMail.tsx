@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Ban, Bot, Check, CircleCheck, ClipboardCheck, FileUp, LockKeyhole, Mail, ShieldCheck } from 'lucide-react'
 import { usePendingEdit } from '../ui/LeaveGuard'
 import { Field } from '../crm/components'
+import { AutomationPanel } from './Automation'
 import { chooseMailAssets, mailCall, mailError, mailPurposes as purposes, type Account, type AgentMailPolicy, type MailCommand, type RegisteredAgent } from './api'
 
 type SettingsCommand = Extract<MailCommand, {
@@ -39,6 +40,7 @@ export function AgentMail({ manageSuppression, showRecords }: { manageSuppressio
     {(settings.isError || change.isError || accounts.isError) &&
       <p className="alert error" role="alert">{mailError(settings.error ?? change.error ?? accounts.error)}</p>}
     {policyNotice && <p className="agent-policy-notice" role="status"><CircleCheck aria-hidden="true" />{policyNotice}</p>}
+    <AutomationPanel />
     <div className="agent-settings-layout">
       {current && accounts.data ? <PolicyEditor key={current.policy.revision} policy={current.policy} accounts={accounts.data.rows}
         agents={current.agents.filter(agent => !agent.revoked)}
@@ -52,14 +54,14 @@ export function AgentMail({ manageSuppression, showRecords }: { manageSuppressio
             '逐封核对授权账户、用途、收件人和内容快照',
             '首次开发按邮箱去重，限制任务用量和实际发送频率',
             '拒发规则在入队和发送前生效',
-            '提交结果未知时保留记录，等待人工核对',
+            '提交结果未知时保留记录，核对前不自动重发',
             '队列、SMTP 结果与 Agent 来源写入审计',
           ].map(rule => <li key={rule}><CircleCheck aria-hidden="true" />{rule}</li>)}</ul>
           <button className="button" onClick={manageSuppression}><Ban aria-hidden="true" />查看拒发名单</button>
         </section>
         <section className="panel">
           <h2><LockKeyhole aria-hidden="true" />工作台授权</h2>
-          <p className="muted">由工作台用户登记身份并保存发送权限。Agent 按保存时的账户、用途、上限和速率执行。</p>
+          <p className="muted">完全自主模式下，本机 Agent 可管理发信权限。Agent 按保存时的账户、用途、上限和速率执行。</p>
           <button className="text-button" onClick={showRecords}>查看发信记录<ArrowRight aria-hidden="true" /></button>
         </section>
       </aside>
