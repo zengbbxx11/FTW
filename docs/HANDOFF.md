@@ -4,7 +4,7 @@
 
 ## 2.1.0 发行构建 · 2026-12-19
 
-发行前修复自动整理并发导入附件和外部邮件共用对象的保护问题，相关隔离测试通过。正式签名构建为 20261219-145404-0717e7，固定体验目录已原地同步，一致性备份为 `.ftw-dev/backups/before-v2.1.0-release-1797663264705`，数据保持 Schema 41。具体文件、哈希和验证边界见[项目状态](PROJECT_STATUS.md)。GitHub 发布及自动更新状态以 [Release 页面](https://github.com/zengbbxx11/FTW/releases/tag/v2.1.0)和当次核验为准。
+发行前修复自动整理并发导入附件和外部邮件共用对象的保护问题，相关隔离测试通过。正式签名构建为 20261219-145404-0717e7，固定体验目录已原地同步，一致性备份为 `.ftw-dev/backups/before-v2.1.0-release-1797663264705`，数据保持 Schema 41。[GitHub Release v2.1.0](https://github.com/zengbbxx11/FTW/releases/tag/v2.1.0) 已发布，标签指向 `17ba1b59546cf7665bf3b1acba831c1c79179247`。隔离验证了旧版升级与线上更新下载，GitHub API 测试走直连，资产走代理。具体文件、哈希和验证边界见[项目状态](PROJECT_STATUS.md)。
 
 ## 2.1.0 本地体验版 · 2026-12-18
 
