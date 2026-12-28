@@ -55,9 +55,9 @@ async function exercise(protocol, token) {
     const listing = await send('tools/list')
     const tools = listing.result.tools
     assert.deepEqual(tools.map(tool => tool.name).sort(), [
-      'manage_workbench', 'add_contact_evidence', 'add_customer_activity', 'add_lead_evidence', 'attach_email_assets', 'check_customer_outreach', 'create_customer', 'create_email_draft', 'create_lead_candidate', 'fetch_inbox_message',
+      'get_customer_briefs','discover_workflows','get_today_work','coordinate_work','list_shared_work','manage_workbench', 'add_contact_evidence', 'add_customer_activity', 'add_lead_evidence', 'attach_email_assets', 'check_customer_outreach', 'create_customer', 'create_email_draft', 'create_lead_candidate', 'fetch_inbox_message',
       'get_customer', 'get_customer_company', 'get_customer_field_values', 'get_customer_state_catalog', 'get_customer_timeline', 'get_email_draft', 'get_email_thread', 'submit_mail_discovery',
-      'get_pending_approvals', 'list_contact_evidence', 'list_customer_fields', 'list_customer_views', 'list_customers', 'list_email_accounts', 'list_email_assets', 'list_email_drafts',
+      'get_pending_approvals', 'manage_customer_operations', 'manage_opportunities', 'list_contact_evidence', 'list_customer_fields', 'list_customer_views', 'list_customers', 'list_email_accounts', 'list_email_assets', 'list_email_drafts',
       'list_email_templates', 'list_inbox', 'list_lead_candidates', 'list_lead_evidence', 'query_customers', 'read_inbox_body', 'render_email_template', 'request_email_approval', 'send_approved_email', 'send_authorized_email', 'set_customer_field_values',
       'suggest_customer_detail', 'sync_mailbox', 'update_customer',
       'archive_customer_view', 'edit_customer_activity', 'edit_email_draft', 'get_customer_change_history', 'get_mail_task', 'list_customer_documents', 'query_customer_view', 'read_customer_document', 'save_customer_view', 'upload_customer_document',
@@ -80,6 +80,15 @@ async function exercise(protocol, token) {
       'add_customer_activities_batch', 'get_email_statuses', 'update_customer_profile', 'update_customers_batch', 'set_email_business_purpose', 'set_email_draft_trashed',
     ].sort())
     assert.ok(tools.every(tool => tool.inputSchema.type === 'object'))
+    // WorkBuddy rejects boolean property schemas when loading the entire tool list.
+    for (const { name, inputSchema } of tools) {
+      for (const [key, schema] of Object.entries(inputSchema.properties ?? {})) {
+        assert.ok(schema && typeof schema === 'object' && !Array.isArray(schema), name + '.' + key)
+      }
+    }
+    const workbench = tools.find(tool => tool.name === 'manage_workbench').inputSchema
+    assert.ok([workbench.properties.command.type].flat().includes('object'))
+    assert.ok(!workbench.required.includes('command'))
     assert.deepEqual(tools.find(tool => tool.name === 'save_email_template').inputSchema.required,
       ['request_id', 'input'])
     if (!token) {
@@ -100,7 +109,7 @@ async function exercise(protocol, token) {
     const access = await call('manage_workbench', {operation:'status'})
     assert.equal(access.value.autonomous, false)
     const context = await call('get_workbench_context')
-    assert.equal(context.schema_version, 41)
+    assert.equal(context.schema_version, 56)
     assert.equal(context.agent.id, 'local-mcp')
     assert.deepEqual(context.sender_accounts, [])
     const full = await call('get_workbench_definitions', { kind: 'states' })
@@ -174,6 +183,7 @@ async function exercise(protocol, token) {
     draftDb.prepare("INSERT INTO email_drafts(id,contact_id,account_id,recipient,subject,body_text,attachments_json,state,source,manual_review_required) VALUES (?,?,?,?,?,'fixture','[]','draft','agent',1)")
       .run(draftId, saved.id, accountId, customer.email, 'Returned fixture')
     draftDb.close()
+    assert.equal((await call('get_workbench_context')).sender_accounts[0].quota, null)
     const draft = (await call('get_email_draft', { draft_id: draftId })).record
     assert.equal(draft.manual_review_required, true)
     assert.ok((await call('list_email_drafts', { folder: 'returned' })).rows.some(row => row.id === draftId))
@@ -267,7 +277,10 @@ async function exercise(protocol, token) {
     assert.equal((await call('get_customer', { contact_id: saved.id })).record.is_priority, false)
     const summary = (await call('list_customers', { quick_view: 'worklist', level: 'A', sample_status: 'in_transit' })).rows.find(row => row.id === saved.id)
     assert.equal(summary.is_priority, false)
-    assert.deepEqual(Object.keys(summary.mail_outreach), ['status'])
+    assert.deepEqual(Object.keys(summary.mail_outreach).sort(), ['address_issue','invalid_address','stale_inbox','status','sync_at'])
+    assert.equal(summary.mail_outreach.address_issue,null)
+    assert.equal(summary.mail_outreach.invalid_address,false)
+    assert.equal(summary.mail_outreach.stale_inbox,false)
     assert.ok(!('input' in summary) && !('custom_values' in summary))
     const views = await call('list_customer_views')
     const priorityView = views.views.find(view => view.id === 'priority')
@@ -286,6 +299,11 @@ async function exercise(protocol, token) {
       request_id: 'activity-' + protocol, contact_id: saved.id, event_type: 'note',
       occurred_at: 1700000000, summary: 'Agent fixture follow-up',
     }
+    const badFeedback = await send('tools/call', { name: 'add_customer_activity', arguments: {
+      ...activity, request_id: 'bad-feedback-' + protocol, customer_feedback: '无新增客户反馈；我方已报价',
+    } })
+    assert.equal(badFeedback.result?.isError, true)
+    assert.match(badFeedback.result.content[0].text, /customer_feedback/)
     const logged = await call('add_customer_activity', activity)
     assert.deepEqual(await call('add_customer_activity', activity), logged)
     const timeline = await call('get_customer_timeline', { contact_id: saved.id })
@@ -294,6 +312,7 @@ async function exercise(protocol, token) {
     assert.equal(timeline.rows[0].id, logged.id)
     assert.equal(timeline.rows[0].summary, activity.summary)
     const batch = await call('add_customer_activities_batch', { items: [activity, { ...activity, request_id: 'missing-' + protocol, contact_id: 'missing' }] })
+    assert.equal(batch.summary.status,'partial_success')
     assert.equal(batch.rows[0].id, logged.id)
     assert.equal(batch.rows[1].code, 'crm_not_found')
     assert.equal((await call('get_email_statuses', { items: ['missing'] })).rows[0].code, 'mail_not_found')
@@ -315,6 +334,8 @@ async function exercise(protocol, token) {
       assert.equal(first.counts_as_contact, false)
       assert.equal(first.source, 'agent')
       assert.match(first.summary, /Q-120/)
+      assert.equal((await call('edit_customer_activity', { activity_id: first.id, expected_revision: first.revision, input: quoteInput })).kind,'no_change')
+      assert.deepEqual(await quotes(), [first])
       const correction = { activity_id: first.id, expected_revision: first.revision, input: {
         ...quoteInput, details: quoteInput.details.replace('400', '500'),
       } }
@@ -386,6 +407,20 @@ async function exercise(protocol, token) {
         }
         await deny({operation:'autonomous',enabled:true,request_id:'escalate',reason:'fixture',expected_revision:1})
         scratch.exec("UPDATE workbench_automation SET autonomous=1")
+        scratch.prepare("UPDATE email_accounts SET archived_at=NULL WHERE id=?").run(accountId)
+        const settings = await call('manage_workbench', {operation:'policy'})
+        const update = {operation:'mail', request_id:'quota-update', reason:'fixture',
+          command:{action:'set_agent_mail_policy', policy:{...settings.policy, mode:'automatic',
+            accounts:[accountId], purposes:['first_outreach'], daily_limit:50}, agent_ids:['local-mcp'],
+            account_limits:[{id:accountId, expected_limit:30, daily_limit:40}]}}
+        await call('manage_workbench', update)
+        const sender = (await call('get_workbench_context')).sender_accounts[0]
+        assert.equal(sender.authorized, true)
+        assert.equal(sender.quota.account_limit, 40)
+        assert.equal(sender.quota.agent_remaining, 50)
+        assert.equal(sender.quota.remaining, 40)
+        assert.equal(sender.quota.next_release_at, null)
+        await deny(update)
         const ids = scratch.prepare("SELECT id FROM contacts WHERE archived_at IS NULL LIMIT 2").all()
         assert.equal(ids.length,2)
         for (const {id} of ids) scratch.prepare("INSERT INTO customer_rest(contact_id,last_outreach) VALUES(?,1)").run(id)
@@ -396,9 +431,67 @@ async function exercise(protocol, token) {
         assert.equal((await manage(action)).saved,true)
         await deny(action)
         assert.deepEqual((await list()).map(x=>x.id),[ids[1].id])
+        // Delivery exceptions are historical jobs. No queued jobs, real credentials or SMTP.
+        const seedException = (key, state, task = 'review-task') => {
+          scratch.prepare("INSERT INTO email_drafts(id,contact_id,account_id,recipient,subject,body_text,attachments_json,state,source) VALUES (?,?,?,?,?,'fixture','[]',?,'agent')")
+            .run(key, saved.id, accountId, customer.email, key, state)
+          scratch.prepare("INSERT INTO email_outbox_jobs(id,draft_id,revision,message_id_header,state,policy_revision,agent_id,task_id,request_id,content_sha256,normalized_recipient,outcome) VALUES (?,?,1,?,?,1,'local-mcp',?,?,'fixture',?,?)")
+            .run(key, key, key, state, task, key, customer.email, state === 'failed' ? 'smtp_rejected' : null)
+        }
+        for (let i=0; i<21; i++) seedException('failure-'+i,'failed','old-failures')
+        seedException('uncertain','delivery_unknown','uncertain-task')
+        seedException('bounce','smtp_accepted')
+        scratch.prepare("INSERT INTO inbox_messages(id,account_id,thread_id,message_id_header,raw_sha256,sender,subject,body_text,attachment_names,received_at,raw,kind,message_role,match_state) VALUES ('report',?,'report','report','report','report@example.test','Report','','[]',unixepoch(),x'00','message','correspondence','pending')").run(accountId)
+        scratch.exec("INSERT INTO mail_delivery_events(inbox_id,outbox_id,action,status) VALUES ('report','bounce','failed','5.1.1')")
+        const folder = async (folder,offset=0) => (await call('list_email_drafts',{folder,offset})).rows
+        const readDraft = async draft_id => (await call('get_email_draft',{draft_id})).record
+        const mark = (row,action='archive') => ({action,job_id:row.job_id,expected_revision:row.handling_revision,expected_epoch:row.data_epoch})
+        const refuse = async args => {
+          const reply=await send('tools/call',{name:'update_mail_job',arguments:args})
+          assert.equal(reply.result?.isError,true)
+        }
+        const failures = [...await folder('failed'), ...await folder('failed',20)]
+        assert.equal(failures.length,21)
+        const first=failures[0]
+        await refuse(mark(await readDraft('uncertain')))
+        await refuse({...mark(first),expected_epoch:'stale'})
+        await refuse({job_id:first.job_id,action:'archive'})
+        for (const row of failures) assert.equal((await call('update_mail_job',mark(row))).state,'archived')
+        await call('update_mail_job',mark(first))
+        assert.equal((await folder('failed')).length,0)
+        assert.equal((await folder('handled',20)).length,1)
+        const historical=await readDraft(first.id)
+        assert.ok(historical.handled_at)
+        assert.equal(historical.state,'failed')
+        assert.equal(historical.revision,first.revision)
+        assert.equal(historical.outcome,'smtp_rejected')
+        await refuse({job_id:first.job_id,action:'reopen'})
+        const attention=async keyword => (await call('list_agent_runs',{keyword,filter:'attention'})).rows.length
+        assert.equal(await attention('old-failures'),0)
+        assert.equal(await attention('uncertain-task'),1)
+        assert.equal(await attention('review-task'),1)
+        await call('update_mail_job',mark((await folder('bounced'))[0]))
+        assert.equal(await attention('review-task'),0)
+        assert.equal((await folder('bounced')).length,0)
+        const summary = await send('tools/call',{name:'get_email_statuses',arguments:{items:[first.id,'bounce']}})
+        assert.equal(summary.result.structuredContent.requires_human,false)
+        assert.equal(summary.result.structuredContent.delivery.handled,2)
+        assert.equal(summary.result.structuredContent.delivery.failed,1)
+        assert.equal(summary.result.structuredContent.delivery.bounced,1)
+        assert.equal((await call('get_mail_task',{task_id:'review-task'})).rows[0].state,'bounced')
+        await call('update_mail_job',mark(historical,'unarchive'))
+        await refuse(mark(first))
+        assert.equal((await folder('failed')).length,1)
+        assert.equal(await attention('old-failures'),1)
+        assert.equal(scratch.prepare("SELECT count(*) n FROM audit_logs WHERE operation='archive_mail_job' AND source='agent'").get().n,22)
+        assert.equal(scratch.prepare("SELECT count(*) n FROM email_outbox_jobs WHERE state IN ('queued','sending')").get().n,0)
         await call('manage_workbench',{operation:'pause',request_id:'pause-one',reason:'fixture'})
         assert.equal((await manage({operation:'status'})).paused,true)
         await deny({operation:'sleeping'})
+        const pausedOpportunity = await send('tools/call', {name:'manage_opportunities', arguments:{command:{action:'list'}}})
+        assert.equal(pausedOpportunity.result?.isError,true)
+        const pausedOps = await send('tools/call', {name:'manage_customer_operations', arguments:{command:{action:'page',section:'companies'}}})
+        assert.equal(pausedOps.result?.isError,true)
         await call('manage_workbench',{operation:'resume',request_id:'resume-one',reason:'fixture'})
         assert.equal((await manage({operation:'status'})).paused,false)
       } finally {scratch.close()}
@@ -427,7 +520,7 @@ try {
     }
     throw new Error('Core did not start for the isolated MCP fixture')
   })()
-  assert.equal(health.schemaVersion, 41)
+  assert.equal(health.schemaVersion, 56)
   await exercise('2025-06-18')
   for (const protocol of ['2025-06-18', '2025-11-25']) {
     const token = randomBytes(32).toString('hex')

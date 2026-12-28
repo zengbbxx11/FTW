@@ -8,7 +8,7 @@ pub(crate) const CAN_CANCEL: &str =
     "j.state='queued' AND d.state='queued' AND j.revision=d.revision
     AND j.attempt_count=0 AND j.last_attempt_at IS NULL";
 pub(crate) const CAN_REOPEN: &str =
-    "j.state='failed' AND d.state='failed' AND j.revision=d.revision
+    "j.state='failed' AND j.handled_at IS NULL AND d.state='failed' AND j.revision=d.revision
     AND j.outcome IS NOT 'cancelled_before_submission'
     AND (j.attempt_count=0 OR COALESCE(j.outcome='smtp_rejected',0))";
 
@@ -19,6 +19,10 @@ struct Job {
     task_id: Option<String>,
     can_cancel: bool,
     can_reopen: bool,
+    can_handle: bool,
+    handled_at: Option<i64>,
+    handling_revision: i64,
+    data_epoch: String,
 }
 
 impl MailService {
@@ -27,21 +31,80 @@ impl MailService {
         actor: Actor<'_>,
         id: &str,
         action: MailJobAction,
+        expected_revision: Option<i64>,
+        expected_epoch: Option<&str>,
     ) -> std::result::Result<Reply, &'static str> {
-        self.update_job(actor, id, action)
+        self.update_job(actor, id, action, expected_revision, expected_epoch)
             .await
             .map_err(|error| error.code())
     }
 
-    async fn update_job(&self, actor: Actor<'_>, id: &str, action: MailJobAction) -> Result<Reply> {
+    async fn update_job(
+        &self,
+        actor: Actor<'_>,
+        id: &str,
+        action: MailJobAction,
+        expected_revision: Option<i64>,
+        expected_epoch: Option<&str>,
+    ) -> Result<Reply> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let job: Job = sqlx::query_as(&format!(
-            "SELECT j.draft_id,j.revision,j.task_id, ({CAN_CANCEL}) can_cancel, ({CAN_REOPEN}) can_reopen
+            "SELECT j.draft_id,j.revision,j.task_id, ({CAN_CANCEL}) can_cancel, ({CAN_REOPEN}) can_reopen,
+             j.handled_at,j.handling_revision,(SELECT epoch FROM app_change_epoch WHERE singleton=1) data_epoch,
+             ((j.state='failed' AND j.outcome IS NOT '{CANCELLED}') OR (j.state='smtp_accepted'
+                AND EXISTS(SELECT 1 FROM mail_bounces b WHERE b.outbox_id=j.id))) can_handle
              FROM email_outbox_jobs j JOIN email_drafts d ON d.id=j.draft_id
              WHERE j.id=?"
         )).bind(id)
             .fetch_optional(&mut *tx).await?.ok_or(Failure::Code("mail_not_found"))?;
         let (operation, state, available) = match action {
+            MailJobAction::Archive | MailJobAction::Unarchive => {
+                let archive = matches!(action, MailJobAction::Archive);
+                if !job.can_handle {
+                    return Err(Failure::Code("mail_job_action_unavailable"));
+                }
+                let revision = expected_revision.ok_or(Failure::Code("mail_revision_conflict"))?;
+                if expected_epoch != Some(job.data_epoch.as_str()) {
+                    return Err(Failure::Code("mail_revision_conflict"));
+                }
+                if archive != job.handled_at.is_some() {
+                    if revision != job.handling_revision {
+                        return Err(Failure::Code("mail_revision_conflict"));
+                    }
+                    sqlx::query(
+                        "UPDATE email_outbox_jobs SET handled_at=CASE WHEN ? THEN unixepoch() END,
+                            handling_revision=handling_revision+1 WHERE id=?",
+                    )
+                    .bind(archive)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                    audit_as(
+                        &mut tx,
+                        actor.source,
+                        actor.id,
+                        "email_outbox",
+                        id,
+                        if archive {
+                            "archive_mail_job"
+                        } else {
+                            "unarchive_mail_job"
+                        },
+                        job.task_id.as_deref(),
+                    )
+                    .await?;
+                    tx.commit().await?;
+                } else if revision != job.handling_revision && revision != job.handling_revision - 1
+                {
+                    return Err(Failure::Code("mail_revision_conflict"));
+                }
+                return Ok(Reply::MailJobUpdated {
+                    job_id: id.into(),
+                    draft_id: job.draft_id,
+                    draft_revision: job.revision,
+                    state: if archive { "archived" } else { "unarchived" }.into(),
+                });
+            }
             MailJobAction::Cancel => ("cancel_mail_job", "cancelled", job.can_cancel),
             MailJobAction::Reopen => ("prepare_mail_retry", "draft_ready", job.can_reopen),
         };

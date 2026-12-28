@@ -12,11 +12,11 @@ import { FileCheck } from './OrderLinks'
 export function ActivityText({ event }: { event: Activity }) {
   if (markedQuote(event)) return <QuoteDetails event={event} />
   return <>
-    {event.details && <section className="followup-content" aria-label="沟通详情">
-      <h3>沟通详情</h3><p>{event.details}</p>
-    </section>}
     {event.customer_feedback && <section className="followup-content" data-kind="feedback" aria-label="客户反馈或需求">
       <h3>客户反馈或需求</h3><p>{event.customer_feedback}</p>
+    </section>}
+    {event.details && <section className="followup-content" aria-label="沟通详情">
+      <h3>沟通详情</h3><p>{event.details}</p>
     </section>}
   </>
 }
@@ -31,10 +31,9 @@ export function ActivityContext({ event, links, editing }: { event: Activity; li
   const [files, setFiles] = useState(false)
   const linked = links.orders?.filter(order => order.input.contact_id === event.contact_id && order.activity_ids.includes(event.id))
   return <div className="followup-relations">
-    <section>
+    {(links.failed || !linked || linked.length > 0) && <section>
       <h3><Layers aria-hidden="true" />关联单据{linked && !links.failed && <span>{linked.length}</span>}</h3>
       {links.failed ? <p role="alert">暂时无法核对关联单据。</p> : !linked ? <p role="status">正在读取单据…</p>
-        : !linked.length ? <p>这条跟进尚未关联样品单或订单。</p>
         : linked.map(order => {
           const { input } = order
           return <button type="button" key={input.id} disabled={editing || !input.id} className="activity-order"
@@ -46,7 +45,7 @@ export function ActivityContext({ event, links, editing }: { event: Activity; li
             <span aria-hidden="true">→</span>
           </button>
         })}
-    </section>
+    </section>}
     <button type="button" className="text-button" aria-expanded={files} onClick={() => setFiles(!files)}>
       <FolderOpen aria-hidden="true" />{files ? '收起客户文件' : '查阅客户文件'}</button>
     {files && <ReferenceFiles key={event.contact_id} contact={event.contact_id} />}

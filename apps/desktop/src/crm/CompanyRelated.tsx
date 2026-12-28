@@ -44,12 +44,12 @@ export function CompanyRelated({ anchor, category, openContact, openActivity, fi
   const { matches, search, resetPerson } = useCompanyRows(rows, row => [dateLabel(row.occurred_at)])
   const shown = origin ? matches.filter(item => item.category === origin) : matches
   return <section className="panel company-related" onKeyDown={moveCompanyFocus}>
-    <h2>{documents ? '相关文件' : '沟通记录'}</h2>
+    <h2>{documents ? '相关文件' : '跟进记录'}</h2>
     <p className="muted">{documents ? '点击文件名查看客户资料或定位原邮件附件。' : '按已关联联系人汇总，原始记录仍属于各自的联系人。'}</p>
     {query.isError && <Problem error={query.error} />}{query.isPending && <Empty>正在读取…</Empty>}
     {query.data && !rows.length && <Empty>暂无相关记录。</Empty>}
     {rows.length > 0 && <>
-      <CompanyFind label={documents ? '本页查找文件' : '本页查找沟通记录'}
+      <CompanyFind label={documents ? '本页查找文件' : '本页查找跟进记录'}
         hint={documents ? '联系人、文件名或日期' : '联系人、跟进标题或日期'} {...search} count={shown.length} />
       {documents && <div className="company-file-sources" role="group" aria-label="本页文件来源">
         <button type="button" aria-pressed={!origin} onClick={() => setOrigin('')}>全部 <span>{matches.length}</span></button>

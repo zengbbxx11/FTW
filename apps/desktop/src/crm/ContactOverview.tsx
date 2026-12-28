@@ -1,12 +1,12 @@
-import { dateLabel, methodKinds, outreachLabels, sourceLabel, stages, type Contact, type DevelopmentOverview, type StateOption } from './api'
+import { dateLabel, methodKinds, addressIssueLabel, outreachLabels, sourceLabel, type Contact, type DevelopmentOverview } from './api'
+import {OperationsButton} from './OperationsEntry'
 import { CustomerIcon } from './CustomerIcon'
 import type { ReactNode } from 'react'
-import { CustomerLevel } from './CustomerLevel'
 
 export type OverviewSection = 'basic' | 'channels' | 'interests' | 'orders' | 'activity' | 'mail'
 
-export function ContactOverview({ record, overview, loading, failed, catalog, customerSource, sync, open, journey, summary, company, files, copy }: {
-  record: Contact; overview?: DevelopmentOverview; loading: boolean; failed: boolean; catalog: StateOption[]; customerSource: string; sync: string
+export function ContactOverview({ record, overview, loading, failed, customerSource, sync, open, journey, summary, company, files, copy }: {
+  record: Contact; overview?: DevelopmentOverview; loading: boolean; failed: boolean; customerSource: string; sync: string
   journey: ReactNode; summary: ReactNode
   open: (section: OverviewSection) => void; company: () => void; files: () => void; copy: (value: string) => void
 }) {
@@ -26,6 +26,7 @@ export function ContactOverview({ record, overview, loading, failed, catalog, cu
           <li key={interest.id ?? index}>{interest.product_text}{interest.intent_quantity !== null ? ` · ${interest.quantity_is_estimate ? '约 ' : ''}${interest.intent_quantity.toLocaleString('zh-CN')} 件` : ''}</li>)}</ul>}
       </section>
       {summary}
+      <div className="row-actions"><OperationsButton contact={record.id} section="tracking" label="跟进复盘"/><OperationsButton contact={record.id} section="health" label="资料核对"/></div>
     </div>
     <div className="contact-home-column panel contact-facts-column">
       <section className="contact-home-card">
@@ -40,6 +41,8 @@ export function ContactOverview({ record, overview, loading, failed, catalog, cu
         <div className="section-heading"><h2><CustomerIcon name="send" />邮件开发</h2><button type="button" className="text-button" onClick={() => open('mail')}>查看邮件</button></div>
         {loading && <p className="muted" role="status">正在读取开发概况…</p>}
         {failed && <p className="alert warning" role="status">开发概况暂不可用，请稍后重试。</p>}
+        {record.mail_outreach.invalid_address&&<p className="alert warning">{addressIssueLabel(record.mail_outreach.address_issue)}</p>}
+        {record.mail_outreach.stale_inbox&&<p className="alert warning">收件同步有缺口，最新回复尚待核实。</p>}
         {overview && <dl className="profile-grid">
           <div><dt>邮件开发状态</dt><dd><span className="customer-status" data-status={overview.mail_outreach.status}>{overview.mail_outreach.status === 'not_started' ? '暂无主动开发记录' : outreachLabels[overview.mail_outreach.status]}</span></dd></div>
           <div><dt>最近发信</dt><dd>{dateLabel(overview.mail_outreach.last_sent_at)}</dd></div>
@@ -51,11 +54,7 @@ export function ContactOverview({ record, overview, loading, failed, catalog, cu
       <section className="contact-home-card">
         <div className="section-heading"><h2><CustomerIcon name="contact" />客户资料</h2><button type="button" className="text-button" onClick={() => open('basic')}>查看客户资料 →</button></div>
         <dl className="profile-grid">
-          <div><dt>公司或店铺</dt><dd>{input.company_name ? <button type="button" className="text-button" onClick={company}>{input.company_name}</button> : '—'}</dd></div>
-          <div><dt>国家或地区</dt><dd>{input.country_region || '—'}</dd></div>
           <div><dt>客户来源</dt><dd>{customerSource}</dd></div>
-          <div><dt>客户阶段</dt><dd><span className="stage-tag" data-stage={input.stage}>{stages[input.stage]}</span></dd></div>
-          <div><dt>客户等级</dt><dd>{input.customer_level ? <CustomerLevel value={input.customer_level} catalog={catalog} /> : '—'}</dd></div>
           <div><dt>最近联系</dt><dd>{dateLabel(record.effective_last_contact_at)}</dd></div>
           <div><dt>记录来源</dt><dd>{sourceLabel(record.source)}</dd></div>
         </dl>

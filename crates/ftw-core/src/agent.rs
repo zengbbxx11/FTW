@@ -14,6 +14,14 @@ struct Caller<'a> {
 pub async fn crm_call(pool: &SqlitePool, command: Command, actor_id: Option<&str>) -> Response {
     let caller = Caller { pool, actor_id };
     match command {
+        Command::Operations { command } => {
+            let request = command.request_id().map(str::to_owned);
+            caller.run(crm::Command::Operations { command }, request.as_deref()).await
+        }
+        Command::Opportunities { command } => {
+            let request = command.request_id().map(str::to_owned);
+            caller.run(crm::Command::Opportunities { command }, request.as_deref()).await
+        }
         Command::Orders {
             command,
             request_id,

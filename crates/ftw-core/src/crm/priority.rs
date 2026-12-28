@@ -1,17 +1,11 @@
 use super::{audit, contacts, Actor, Error, Result};
 use ftw_ipc::{
-    crm::{Result as Reply, Source},
+    crm::Result as Reply,
     views::CellTarget,
 };
 use sqlx::{SqliteConnection, SqlitePool};
 use std::collections::HashSet;
 
-pub(super) fn require_manual(actor: Actor<'_>) -> Result<()> {
-    if !matches!(actor.source, Source::Manual) {
-        return Err(Error::ReadOnly);
-    }
-    Ok(())
-}
 
 pub(super) async fn set(
     pool: &SqlitePool,
@@ -19,11 +13,11 @@ pub(super) async fn set(
     targets: Vec<CellTarget>,
     priority: bool,
 ) -> Result<Reply> {
-    require_manual(actor)?;
     if targets.is_empty() || targets.len() > 1000 {
         return Err(Error::Invalid("cell_targets"));
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if !actor.manages_crm(&mut tx).await? { return Err(Error::ReadOnly); }
     let mut seen = HashSet::new();
     for target in &targets {
         if !seen.insert(&target.id) {
@@ -44,7 +38,6 @@ pub(super) async fn write(
     id: &str,
     priority: bool,
 ) -> Result<()> {
-    require_manual(actor)?;
     let current: Option<(bool, Option<i64>)> =
         sqlx::query_as("SELECT is_priority,archived_at FROM contacts WHERE id=?")
             .bind(id)

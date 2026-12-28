@@ -178,8 +178,27 @@ pub(super) async fn full_message_in_folder(settings: &Settings, folder: &str, va
             .find(|item| item.uid == Some(uid))
             .and_then(|item| item.size)
             .ok_or(Failure::Code("mail_not_found"))? as usize;
-        if total == 0 || total > crate::mail::attachments::INBOX_LIMIT {
+        if folder != FOLDER && total > crate::mail::attachments::SENT_ORIGINAL_LIMIT {
+            return Err(Failure::Code("imap_sent_download_limit"));
+        }
+        if total == 0 || (folder == FOLDER && total > crate::mail::attachments::INBOX_LIMIT) {
             return Err(Failure::Code("imap_download_limit"));
+        }
+        // Some Sent servers report a storage size inconsistent with the IMAP literal.
+        // Request the complete message in one read-only fetch and verify the actual size.
+        if folder != FOLDER {
+            let mut parts = session.uid_fetch(&uid_set, "(UID BODY.PEEK[])").await
+                .map_err(|_| Failure::Code("imap_fetch_failed"))?;
+            while let Some(part) = parts.try_next().await.map_err(|_| Failure::Code("imap_fetch_failed"))? {
+                if part.uid != Some(uid) { continue; }
+                if let Some(raw) = part.body().filter(|v| !v.is_empty()) {
+                    if raw.len() > crate::mail::attachments::SENT_ORIGINAL_LIMIT {
+                        return Err(Failure::Code("imap_sent_download_limit"));
+                    }
+                    return Ok(raw.to_vec());
+                }
+            }
+            return Err(Failure::Code("imap_download_incomplete"));
         }
         let mut data = Vec::with_capacity(total);
         while data.len() < total {

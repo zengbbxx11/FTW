@@ -173,7 +173,7 @@ pub async fn related_records(
 ) -> Result<Reply> {
     let statement = match category {
         "activities" => format!("SELECT a.id,a.contact_id,c.display_name contact_name,a.summary title,a.event_type category,a.occurred_at occurred_at
-            FROM activities a JOIN contacts c ON c.id=a.contact_id WHERE a.contact_id IN (SELECT c.id {MEMBERS})
+            FROM opportunity_activities a JOIN contacts c ON c.id=a.contact_id WHERE a.contact_id IN (SELECT c.id {MEMBERS})
             ORDER BY occurred_at DESC,a.id DESC LIMIT 21 OFFSET ?"),
         "documents" => format!("WITH files AS ({}) SELECT coalesce(f.document_id,f.message_id)||':'||f.origin||':'||f.file_index id,
             coalesce(f.document_id,f.message_id) source_id,f.file_index,
@@ -863,7 +863,7 @@ mod tests {
             .execute(&pool).await.unwrap();
         pool.close().await;
         let pool = crate::storage::open(&data, dir.path()).await.unwrap();
-        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 41);
+        assert_eq!(crate::storage::schema_version(&pool).await.unwrap(), 56);
         let Reply::CompanyRecord { profile, details } = get_profile(&pool, "legacy").await.unwrap()
         else {
             panic!("profile")

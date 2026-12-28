@@ -90,7 +90,7 @@ pub struct AccountUpdate {
     pub password: Option<Secret>,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct AgentMailPolicy {
     pub revision: i64,
@@ -100,6 +100,29 @@ pub struct AgentMailPolicy {
     pub daily_limit: u16,
     pub task_limit: u16,
     pub interval_seconds: u16,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountLimitChange {
+    pub id: String,
+    pub expected_limit: u16,
+    pub daily_limit: u16,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct SendQuota {
+    pub account_id: String,
+    pub account_limit: u16,
+    pub account_used: usize,
+    pub account_queued: usize,
+    pub account_remaining: usize,
+    pub account_next_release_at: Option<i64>,
+    pub agent_used: usize,
+    pub agent_queued: usize,
+    pub agent_remaining: usize,
+    pub remaining: usize,
+    pub next_release_at: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -134,6 +157,8 @@ pub enum DraftFolder {
     Failed,
     Unknown,
     Bounced,
+    Handled,
+    Unclassified,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -218,6 +243,8 @@ pub enum Command {
         policy: AgentMailPolicy,
         #[serde(default)]
         agent_ids: Option<Vec<String>>,
+        #[serde(default)]
+        account_limits: Vec<AccountLimitChange>,
     },
     CancelMailPolicyReview {
         id: String,
@@ -255,7 +282,7 @@ pub enum Command {
     },
     SetAccountPreferences {
         id: String,
-        daily_limit: u16,
+        daily_limit: Option<u16>,
         signature: String,
     },
     SetDefaultSender {
@@ -309,6 +336,11 @@ pub enum Command {
         id: String,
         #[serde(default)]
         expected: Option<DraftVersion>,
+    },
+    ApproveReviewed {
+        id: String,
+        expected: DraftVersion,
+        digest: String,
     },
     OpenApproval {
         id: String,
@@ -453,6 +485,22 @@ pub struct CustomerMailFile {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct DraftRow {
     #[serde(default)]
+    pub handled_at: Option<i64>,
+    #[serde(default)]
+    pub handling_revision: i64,
+    #[serde(default)]
+    pub bounced: bool,
+    #[serde(default)]
+    pub bounce_message_id: Option<String>,
+    #[serde(default)]
+    pub bounce_status: Option<String>,
+    #[serde(default)]
+    pub bounce_reason: Option<String>,
+    #[serde(default)]
+    pub bounce_origin: Option<String>,
+    #[serde(default)]
+    pub submission_source: Option<String>,
+    #[serde(default)]
     pub data_epoch: String,
     #[serde(default)]
     pub trashed_at: Option<i64>,
@@ -527,6 +575,8 @@ pub struct DraftEvent {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Draft {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_digest: Option<String>,
     #[serde(default)]
     pub rejected_revision: Option<i64>,
     #[serde(default)]
@@ -606,6 +656,8 @@ pub enum Result {
     },
     AgentMailSettings {
         policy: AgentMailPolicy,
+        #[serde(default)]
+        quotas: Vec<SendQuota>,
         agents: Vec<RegisteredAgent>,
         review: Option<PolicyReview>,
         automatic_available: bool,
@@ -656,6 +708,8 @@ pub struct Automation {
     pub reason: Option<String>,
     pub enabled: Option<bool>,
     pub offset: Option<u32>,
+    // WorkBuddy requires an object schema for each tool parameter.
+    #[schemars(with = "Option<std::collections::BTreeMap<String, serde_json::Value>>")]
     pub command: Option<serde_json::Value>,
 }
 impl std::fmt::Debug for Automation {

@@ -1,7 +1,7 @@
 use super::{audit, check_text, new_id, Failure, MailService, Reply, Result};
 use ftw_ipc::{
     crm::Source,
-    mail::{AgentMailPolicy, PolicyReview, RegisteredAgent},
+    mail::{AccountLimitChange, AgentMailPolicy, PolicyReview, RegisteredAgent},
 };
 use sha2::{Digest, Sha256};
 use sqlx::{Row, SqliteConnection};
@@ -26,6 +26,7 @@ impl MailService {
         expire_review(&mut connection).await?;
         let policy = current(&mut connection).await?;
         let agents = agents(&mut connection).await?;
+        let quotas = self.send_quotas(&mut connection, policy.daily_limit, None).await?;
         let review = sqlx::query(
             "SELECT id,state,outcome FROM mail_agent_reviews ORDER BY rowid DESC LIMIT 1",
         )
@@ -38,6 +39,7 @@ impl MailService {
         .await?;
         Ok(Reply::AgentMailSettings {
             policy,
+            quotas,
             agents,
             review,
             automatic_available: self.ledger.is_some(),
@@ -131,6 +133,7 @@ impl MailService {
         &self,
         policy: AgentMailPolicy,
         selected: Option<Vec<String>>,
+        account_limits: Vec<AccountLimitChange>,
     ) -> Result<Reply> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let old = current(&mut tx).await?;
@@ -150,7 +153,24 @@ impl MailService {
         if policy.mode == "automatic" && self.ledger.is_none() {
             return Err(Failure::Code("agent_send_history_unavailable"));
         }
-        apply_policy(&mut tx, &policy, &desired).await?;
+        let mut changed = std::collections::HashSet::new();
+        for limit in &account_limits {
+            if !(1..=500).contains(&limit.daily_limit) || !changed.insert(&limit.id) {
+                return Err(Failure::Code("invalid_account_preferences"));
+            }
+            let result = sqlx::query(
+                "UPDATE email_accounts SET daily_limit=? WHERE id=? AND archived_at IS NULL AND daily_limit=?",
+            ).bind(limit.daily_limit).bind(&limit.id).bind(limit.expected_limit)
+                .execute(&mut *tx).await?;
+            if result.rows_affected() != 1 {
+                return Err(Failure::Code("account_limit_changed"));
+            }
+            audit(&mut tx, Source::Manual, "email_account", &limit.id, "set_daily_limit").await?;
+        }
+        // Account-only changes must not invalidate an existing queued authorization.
+        if old != policy || desired != current_grants || account_limits.is_empty() {
+            apply_policy(&mut tx, &policy, &desired).await?;
+        }
         tx.commit().await?;
         Ok(Reply::Saved {
             id: "profile".into(),
@@ -292,7 +312,7 @@ pub(super) async fn validate(
         return Err(Failure::Code("agent_policy_changed"));
     }
     if !matches!(policy.mode.as_str(), "automatic" | "manual" | "disabled")
-        || !(1..=30).contains(&policy.daily_limit)
+        || !(1..=100).contains(&policy.daily_limit)
         || !(1..=20).contains(&policy.task_limit)
         || !(60..=3600).contains(&policy.interval_seconds)
         || policy.accounts.len() > 20

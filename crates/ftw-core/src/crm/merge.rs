@@ -1,6 +1,6 @@
 use super::{audit, contacts, validation, Actor, Error, Result};
 use ftw_ipc::{
-    crm::{Result as Reply, Source},
+    crm::Result as Reply,
     views::CellTarget,
 };
 use sqlx::SqlitePool;
@@ -24,7 +24,7 @@ pub async fn merge(
         return Err(Error::ReadOnly);
     }
     let transfer_priority = old.is_priority && !keep.is_priority;
-    if transfer_priority && matches!(actor.source, Source::Agent) {
+    if transfer_priority && !actor.manages_crm(&mut tx).await? {
         return Err(Error::Invalid("priority_manual_merge_required"));
     }
 
@@ -179,6 +179,7 @@ pub async fn merge(
     .bind(&secondary.id)
     .execute(&mut *tx)
     .await?;
+    super::opportunities::merge_members(&mut tx, actor, &primary.id, &secondary.id, &primary.epoch).await?;
     audit(
         &mut tx,
         actor,

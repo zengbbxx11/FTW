@@ -10,6 +10,8 @@ pub(crate) mod history;
 pub(crate) mod leads;
 mod levels;
 mod merge;
+mod opportunities;
+mod operations;
 mod orders;
 mod priority;
 pub(crate) mod quality;
@@ -39,6 +41,19 @@ pub struct Actor<'a> {
 }
 
 impl Actor<'_> {
+    /// Check the effective role at the point of use without changing the audit identity.
+    pub(crate) async fn manages_crm(self, db: &mut SqliteConnection) -> std::result::Result<bool, sqlx::Error> {
+        match self.source {
+            Source::Manual => Ok(true),
+            Source::Agent if self.id == ftw_ipc::agent::LOCAL_AGENT_ID => {
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM workbench_automation w
+                    JOIN mail_agent_clients a ON a.id=? WHERE w.autonomous AND NOT a.paused AND NOT a.revoked)")
+                    .bind(self.id).fetch_one(db).await
+            }
+            _ => Ok(false),
+        }
+    }
+
     pub const DESKTOP: Self = Self {
         source: Source::Manual,
         id: "desktop-user",
@@ -88,13 +103,15 @@ pub(crate) fn response(result: Result<Reply>) -> Response {
     }
 }
 
-async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Result<Reply> {
+pub(crate) async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Result<Reply> {
     match command {
         Command::GetStatusColors => status_colors::get(pool).await,
         Command::SaveStatusColors { colors } => status_colors::save(pool, actor, colors).await,
         Command::UpdateStatusColor { key, color } => {
             status_colors::update(pool, actor, key, color).await
         }
+        Command::Operations { command } => Ok(Reply::Operations { data: Box::new(Box::pin(operations::execute(pool, *command, actor)).await?) }),
+        Command::Opportunities { command } => Ok(Reply::Opportunities { data: Box::new(Box::pin(opportunities::execute(pool, *command, actor)).await?) }),
         Command::Orders { command } => Ok(Reply::Orders {
             data: Box::new(orders::execute(pool, *command, actor).await?),
         }),
@@ -229,6 +246,7 @@ async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Resul
                 company,
                 confirmed_relationship,
                 actor,
+                None,
             )
             .await?;
             tx.commit().await?;
@@ -319,6 +337,7 @@ async fn execute(pool: &SqlitePool, command: Command, actor: Actor<'_>) -> Resul
             keyword,
             source,
         } => timeline::list(pool, contact_id, &event_type, offset, keyword, source).await,
+        Command::LocateActivity { contact_id, id } => timeline::locate(pool, &contact_id, &id).await,
         Command::GetActivity { id } => timeline::get(pool, &id).await,
         Command::SaveActivity { id, input } => timeline::save(pool, id, input, actor).await,
         Command::UpdateActivity {
@@ -461,11 +480,12 @@ pub(crate) async fn create_contact(
     company: Option<ftw_ipc::views::CellTarget>,
     confirmed_relationship: bool,
     actor: Actor<'_>,
+    reviewed_sender: Option<&str>,
 ) -> Result<Reply> {
     if confirmed_relationship && !matches!(actor.source, Source::Manual) {
         return Err(Error::ReadOnly);
     }
-    let result = contacts::save(tx, None, input, allow_duplicate, actor).await?;
+    let result = contacts::save_checked(tx, None, input, allow_duplicate, actor, reviewed_sender).await?;
     if let Reply::Saved { id } = &result {
         fields::apply(tx, actor, id, 1, entries).await?;
         if confirmed_relationship {

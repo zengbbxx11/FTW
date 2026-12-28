@@ -12,7 +12,7 @@ export type Stage = keyof typeof stages
 
 export const activityTypes = {
   note: '备注', call: '电话', meeting: '会议', chat: '即时沟通', sample: '样品', other: '其他',
-  email_sent: '邮件发送', email_received: '邮件回复',
+  email_sent: '邮件发送', email_received: '收到邮件',
 } as const
 export type ActivityType = keyof typeof activityTypes
 export const editableActivityTypes = ['note', 'call', 'meeting', 'chat', 'sample', 'other'] as const
@@ -61,6 +61,16 @@ export type ContactInput = {
   interests: Interest[]
 }
 
+export function addressIssueLabel(issue?: string | null) {
+  switch (issue) {
+    case 'mailbox_full': return '邮箱已满，暂缓发信。不能据此判定地址无效。'
+    case 'recipient_not_found': return '收件方报告找不到该收件人，请核实地址。'
+    case 'address_rejected': return '收件方拒收该地址，具体原因待核实。'
+    case 'invalid_label': return '当前地址有无效标记，请核实原始依据。'
+    default: return '邮箱异常，请核对原始退信和地址标记。'
+  }
+}
+
 export const outreachLabels = {
   not_started: '—', history_unclassified: '历史用途待确认', discovery_replied: '已确认来信', external_sent: '外部已发 · 回复待核对', reply_link_pending: '有来信 · 待核对', pending: '待发送', sent_no_reply_seen: '已发 · 暂未发现回复',
   sent_reply_pending_sync: 'SMTP 已接受 · 回复待同步', replied: '已回复', failed: '发送失败',
@@ -71,16 +81,18 @@ export type Outreach = {
   status: keyof typeof outreachLabels; last_sent_at: number | null; last_reply_at: number | null
   outreach_count: number; recent_subject: string | null; thread_id: string | null
   sync_outcome: string | null; sync_at: number | null
-  outreach_last_sent_at: number | null; outreach_last_reply_at: number | null; has_unclassified: boolean; has_unmatched_reply: boolean
+  outreach_last_sent_at: number | null; outreach_last_reply_at: number | null; invalid_address?: boolean; address_issue?: string | null; stale_inbox?: boolean; has_unclassified: boolean; has_unmatched_reply: boolean
   outreach_sync_outcome: string | null; outreach_sync_at: number | null
 }
 
 export type DevelopmentOverview = {
+  focus_opportunity_id?: string | null; focus_opportunity_title?: string | null; activities_has_more?: boolean
+  open_opportunities: number; opportunity_progress: string | null; next_commitment_at: number | null
   id: string; record_revision: number; data_epoch: string; display_name: string; company_name: string
   country_region: string; stage: string; customer_level: string; is_priority: boolean; email: string | null; mail_outreach: Outreach
   business_relationship: { confirmed: boolean; source: string }
   sample_status: string; main_need: string; main_need_truncated: boolean; product_interests: string[]; interests_has_more: boolean
-  activities: { id: string; event_type: string; summary: string; occurred_at: number }[]
+  activities: { id: string; source?: string; counts_as_contact?: boolean; event_type: string; summary: string; occurred_at: number }[]
   related_contacts: { id: string; display_name: string; company_name: string; reason: string; last_contact_at: number | null; mail_status: Outreach['status'] }[]
   related_has_more: boolean
 }
@@ -290,6 +302,7 @@ type Result =
   | { kind: 'lead_workspace'; rows: LeadWorkspaceRow[]; has_more: boolean }
   | { kind: 'lead_evidence'; rows: LeadEvidence[]; total: number; verified: number; pending: number; has_more: boolean; epoch: string }
   | { kind: 'lead'; record: Lead; duplicates: Duplicate[] }
+  | { kind: 'activity_page'; rows: Activity[]; has_more: boolean; offset: number }
   | { kind: 'activities'; rows: Activity[]; has_more: boolean }
   | { kind: 'contact_history'; rows: ContactRevision[]; has_more: boolean }
   | { kind: 'custom_field_history'; rows: CustomFieldChange[]; has_more: boolean }
@@ -352,6 +365,7 @@ type Command =
   | { action: 'set_lead_review'; id: string; rejected: boolean; expected: LeadVersion }
   | { action: 'promote_lead'; id: string; allow_duplicate: boolean; expected: LeadVersion }
   | { action: 'list_activities'; contact_id: string | null; event_type: string; offset: number; keyword?: string; source?: string }
+  | { action: 'locate_activity'; contact_id: string; id: string }
   | { action: 'get_activity'; id: string }
   | { action: 'save_activity'; id: string | null; input: ActivityInput }
   | { action: 'update_activity'; id: string; expected_revision: number; input: ActivityInput }
@@ -370,6 +384,14 @@ export async function request<Kind extends Result['kind']>(
 }
 
 const fieldLabels: Record<string, string> = {
+  lesson_changed:'原案例的结果或产品已变，请从新案例重新提炼',
+  sample_date:'请填写真实且不晚于今天的样品收款日期',
+  pending_evidence:'待核对需求不能登记承诺、复购或单据，正式商机不能转回待核对',enterprise_attribution:'企业首次来源请在客户经营中核对并填写更正理由',
+  attribution_reason:'请在客户经营的商机来源中填写更正原因',attribution_changed:'来源已更新，请重新打开资料核对',
+  operations_input:'请核对必填内容、观察时间和有效时间范围', older_research:'已有更新的确认资料，请重新核对', condition_value:'起订量或交期请填写正整数，其他条件请填写明确要求', review_scope:'请先指定回溯范围', unfinished_batch:'仍有未覆盖或资料有变的成员，请先核查或说明跳过原因', request_id_reused:'请求编号已被其他内容使用，请先核对操作记录',
+  opportunity:'客户、具体需求、发生时间和依据', opportunity_epoch:'工作台数据已恢复，请重新打开商机', opportunity_membership:'请核对联系人合并及独立公司归属，必要时恢复原关联',
+  source_missing:'原件不可用，请核对归属', source_changed:'原件已变化，请重新选择并核对版本与参与人', duplicate_opportunity:'已有相同需求引用这条原件，请先核对原商机',
+  allocation:'请核对订单状态、金额、币种与分配总额', pause_reason:'请记录暂缓原因或恢复条件', correction_reason:'请填写成交更正原因', commitment:'承诺事项、责任方、时间与依据', open_commitment:'仍有待完成承诺，请先完成或取消', decision_basis:'请填写明确下单依据，成交时间不能早于需求',
   quote_edit: '请在报价记录中重新打开原报价后编辑', quote_size: '报价明细最多 4,000 字节', quote_record: '报价型号、币种和数字格式',
   order_status_is_summary: '已有单据，请到具体样品单或订单中修改进度；其他客户资料可以正常保存。',
   order_title: '单据名称不能为空', order_kind: '请选择样品单或批量订单', order_status: '请选择有效的单据状态',
@@ -428,7 +450,7 @@ export function errorMessage(error: unknown): string {
     if (code === 'crm_revision_conflict') return '这条记录已由其他操作更新。本次修改仍在表单中，请核对最新资料后再保存。'
     if (detail === 'field_in_use_by_view') return '此字段仍用于在用视图的筛选、排序或分组。请先调整该视图的配置，再归档字段。'
     if (detail === 'merge_open_mail') return '待归档客户仍有草稿、审批或发送任务，请先处理这些邮件。'
-    if (detail === 'priority_manual_merge_required') return '待合并客户已标记重点，请由人工核对并合并，保留重点标记。'
+    if (detail === 'priority_manual_merge_required') return '待合并客户已标记重点，请在工作台或完全自主模式下核对并合并，保留重点标记。'
     if (detail === 'company_identity_conflict') return '所选客户已有不同的公司或地区。请在客户资料中核对后再关联。'
     if (detail === 'company_incomplete') return '请先在当前客户资料中补全公司和国家或地区。'
     if (detail === 'company_contact') return '该客户已经在当前公司中。'
@@ -471,6 +493,12 @@ export function fromDateInput(value: string) {
   return value ? Math.floor(new Date(value).getTime() / 1000) : null
 }
 
+export function activityCaption(event: DevelopmentOverview['activities'][number]) {
+  const type = activityTypes[event.event_type as ActivityType] ?? event.event_type
+  if (event.counts_as_contact === false) return type + ' · 不计联系'
+  return type
+}
+
 export function sourceLabel(source: string) {
-  return source === 'agent' ? 'Agent' : source === 'system' ? '系统' : '手动'
+  return source === 'agent' ? 'Agent' : source === 'system' ? '系统' : source === 'manual' ? '手动' : source === 'import' ? '导入' : '来源待核实'
 }

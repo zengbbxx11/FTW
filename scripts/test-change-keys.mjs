@@ -41,7 +41,16 @@ test('refreshes mail on approval expiration and all profile views on restore', (
 test('refreshes external mail and review after a committed mail change', () => {
   const next = { ...before, domains: { ...before.domains, mail: 4 } }
   const refreshed = changedQueryKeys(before, next)
-  for (const key of ['mail-discovery', 'external-sent', 'external-sent-detail', 'external-sent-status', 'inbox', 'contacts']) {
+  for (const key of ['agent-mail-settings', 'mail-discovery', 'external-sent', 'external-sent-detail', 'external-sent-status', 'inbox', 'contacts']) {
     assert.ok(refreshed.has(key), key)
   }
+})
+
+test('refreshes opportunities and the compact handoff without reloading customer lists', () => {
+  const updated = { ...before, domains: { ...before.domains, opportunities: 1 } }
+  assert.deepEqual(changedQueryKeys(before, updated), new Set(['opportunities', 'development-overview']))
+})
+
+test('operations updates only the matching workspace and reminders', () => {
+  assert.deepEqual(changedQueryKeys(before, { ...before, domains: { ...before.domains, operations: 5 } }), new Set(['operations']))
 })

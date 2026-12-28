@@ -207,6 +207,10 @@
 .agent-policy-form .agent-mode-option :is(strong, small) { grid-column: 1/-1; margin: 0; }
 .agent-policy-form .agent-mode-option > input { accent-color: var(--ftw-accent); margin: 0; position: static; }
 .agent-policy-form h3 { margin: .8rem 0 .36rem; font-size: .85rem; }
+.sender-quota { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .55rem; align-items: start; margin-top: .65rem; padding: .7rem; border: 1px solid var(--ftw-border); border-radius: .55rem; background: var(--ftw-bg); font-size: .8rem; }
+.sender-quota-usage { display: grid; gap: .25rem; overflow-wrap: anywhere; }
+.sender-quota-usage span { color: var(--ftw-muted); }
+.sender-quota-match { grid-column: 1/-1; display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; }
 .policy-current, .policy-review { display: grid; gap: .3rem; margin-block: .6rem; padding: .65rem .8rem; font-size: .8rem; border-inline-start: 3px solid var(--ftw-accent); background: var(--ftw-accent-soft); overflow-wrap: anywhere; }
 .policy-review { background: var(--ftw-sand-soft); border-color: var(--ftw-sand); }
 .policy-review dl > div { display: grid; grid-template-columns: 4rem minmax(0,1fr); padding-block: .18rem; }

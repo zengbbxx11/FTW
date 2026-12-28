@@ -1,9 +1,12 @@
+import { VisitCustomer } from './crm/operationsApi'
+import { OperationsModal } from './crm/OperationsEntry'
+import { OpportunityModal } from './crm/OpportunityEntry'
 import { Activity as WorkspaceActivity, lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StatusColorProvider } from './crm/StatusColors'
-import { Activity, BookOpen, Bot, Building2, ClipboardList, ContactRound, Database, DatabaseBackup, FilePenLine, FileSpreadsheet, History, Inbox, LayoutDashboard, ListChecks, Mail, MailCheck, Paperclip, Search, Send, Settings, ShieldCheck, UsersRound, type LucideIcon } from 'lucide-react'
+import { Activity, BookOpen, Bot, Building2, ChartNoAxesCombined, Target, PackageOpen, UserRoundSearch, ClipboardList, ContactRound, Database, DatabaseBackup, FilePenLine, FileSpreadsheet, History, Inbox, LayoutDashboard, ListChecks, Mail, MailCheck, Paperclip, Search, Send, Settings, ShieldCheck, UsersRound, type LucideIcon } from 'lucide-react'
 import { LeaveGuard, useHasPendingEdit, useLeave } from './ui/LeaveGuard'
 import { AppShell } from './AppShell'
 import { OpenActivityMail, OpenActivityOrder, type ActivityMail } from './crm/activityMail'
@@ -65,7 +68,7 @@ type Source = 'dashboard' | 'search' | TaskReturn | { changes: ChangePosition; p
 type FileReturn = { files: FilePosition; customers?: WorkspaceReturn<CustomerPage>; previous?: Source }
 type AnalysisPage = { kind: 'mail-analysis'; fromMail?: WorkspaceReturn<MailPage> }
 type CustomerPage = { kind: 'contacts'; report?: WorkspaceReturn<AnalysisPage>; initialView?: 'worklist' | 'all' | 'mail_no_reply' | 'mail_replied'; section?: 'contacts' | 'companies'; navSequence?: number }
-type ContactPage = { kind: 'contact'; sourceActivity?: string; id: string; history?: boolean; mail?: WorkspaceReturn<MailPage>; orderId?: string; sourceDocument?: string; sourceBatch?: string; entry?: 'edit' | 'edit-channels' | 'edit-business' | 'orders' | 'activity'; returnTo?: { kind: 'company'; id: string } | { kind: 'customer-quality' } | { kind: 'samples' } }
+type ContactPage = { kind: 'contact'; sourceActivity?: string; id: string; history?: boolean; mail?: WorkspaceReturn<MailPage>; orderId?: string; sourceDocument?: string; sourceBatch?: string; entry?: 'edit' | 'edit-channels' | 'edit-business' | 'orders' | 'activity'; returnTo?: ActivitiesPage | { kind: 'company'; id: string } | { kind: 'customer-quality' } | { kind: 'samples' } }
 type ActivitiesPage = { kind: 'activities'; activityId?: string }
 type MailPage = { kind: 'mail'; report?: WorkspaceReturn<AnalysisPage>; accountId?: string; activityMail?: ActivityMail; timelineReturn?: WorkspaceReturn<ActivitiesPage>; profileReturn?: WorkspaceReturn<ContactPage>; job?: JobPosition; contact?: Contact; inboxContact?: string; draftContact?: string; draftId?: string; draftOffset?: number; inboxMessage?: string; attachment?: AttachmentLocation; inboxOnly?: boolean; reviewInbox?: boolean; folder?: Folder; navSequence?: number; customers?: WorkspaceReturn<CustomerPage> }
 type Page =
@@ -83,9 +86,15 @@ type Page =
 
 const navigation: { kind: 'dashboard' | 'contacts' | 'leads' | 'activities' | 'mail' | 'system' | 'settings' | 'data' | 'search' | 'agent-runs' | 'guide'; label: string; sections: Page['kind'][]; icon: LucideIcon; children?: { id: string; label: string; icon: LucideIcon }[] }[] = [
   { kind: 'dashboard', label: '工作台', sections: ['dashboard'], icon: LayoutDashboard },
-  { kind: 'contacts', label: '客户管理', sections: ['contacts','customer-quality','contact','company','new-contact','samples'], icon: UsersRound, children: [
+  { kind: 'search', label: '全局搜索', sections: ['search'], icon: Search },
+  { kind: 'agent-runs', label: 'Agent 任务', sections: ['agent-runs'], icon: Bot },
+  { kind: 'contacts', label: '客户管理', sections: ['contacts','customer-quality','contact','company','new-contact','samples','leads','new-lead'], icon: UsersRound, children: [
     { id: 'worklist', label: '客户工作清单', icon: ListChecks }, { id: 'all', label: '全部联系人', icon: ContactRound },
     { id: 'companies', label: '公司管理', icon: Building2 },
+    { id: 'leads', label: '候选客户', icon: UserRoundSearch },
+    { id: 'opportunities', label: '商业机会', icon: Target },
+    { id: 'samples', label: '样品与订单', icon: PackageOpen },
+    { id: 'operations', label: '客户经营', icon: ChartNoAxesCombined },
   ] },
   { kind: 'activities', label: '跟进记录', sections: ['activities'], icon: History },
   { kind: 'mail', label: '邮件中心', sections: ['mail', 'mail-analysis'], icon: Mail, children: [
@@ -93,14 +102,12 @@ const navigation: { kind: 'dashboard' | 'contacts' | 'leads' | 'activities' | 'm
     { id: 'drafts', label: '草稿与审批', icon: FilePenLine }, { id: 'records', label: '发信记录', icon: Send },
     { id: 'accounts', label: '邮箱账户', icon: Settings }, { id: 'agent', label: 'Agent 发信权限', icon: ShieldCheck },
   ] },
-  { kind: 'agent-runs', label: 'Agent 任务', sections: ['agent-runs'], icon: Bot },
   { kind: 'system', label: '系统状态', sections: ['system'], icon: Activity },
   { kind: 'data', label: '数据与审计', sections: ['data'], icon: Database, children: [
     { id: 'backup', label: '备份与恢复', icon: DatabaseBackup }, { id: 'csv', label: '客户 CSV', icon: FileSpreadsheet },
     { id: 'files', label: '客户附件', icon: Paperclip }, { id: 'agent-changes', label: 'Agent 数据变更', icon: Bot },
     { id: 'audit', label: '操作审计', icon: ClipboardList },
   ] },
-  { kind: 'search', label: '全局搜索', sections: ['search'], icon: Search },
   { kind: 'settings', label: '工作台设置', sections: ['settings'], icon: Settings },
   { kind: 'guide', label: '使用指南', sections: ['guide'], icon: BookOpen },
 ]
@@ -138,6 +145,8 @@ function App() {
   const [customerNavigation, setCustomerNavigation] = useState<'worklist' | 'all' | 'companies' | null>(null)
   const [mailNavigation, setMailNavigation] = useState<Folder>('inbox')
   const [dataNavigation, setDataNavigation] = useState<DataTab>('overview')
+  const [operations, setOperations] = useState(false)
+  const [opportunities, setOpportunities] = useState(false)
   const [commands, setCommands] = useState<'all' | 'actions'>()
   const [searchFocus, setSearchFocus] = useState(0)
   const [searchKeyword, setSearchKeyword] = useState('')
@@ -146,7 +155,7 @@ function App() {
   const reportReturn = page.kind === 'contacts' ? page.report : mailPage?.report ?? mailPage?.customers?.page.report
   const analysis = page.kind === 'mail-analysis' ? page : reportReturn?.page
   const readers = mailReaders(origin, mailPage ?? analysis?.fromMail?.page)
-  const timeline = page.kind === 'activities' ? page : readers[0]?.timelineReturn?.page
+  const timeline = page.kind === 'activities' ? page : page.kind === 'contact' && page.returnTo?.kind === 'activities' ? page.returnTo : readers[0]?.timelineReturn?.page
   const profiles = readers.flatMap(reader => reader.profileReturn ? [reader.profileReturn.page] : [])
   if (page.kind === 'contact') profiles.push(page)
   const fileReturn = page.kind === 'data' ? page.customers : undefined
@@ -155,9 +164,12 @@ function App() {
   const customerPage = page.kind === 'contacts' ? page : (customerReturn ?? fileOrigin?.customers ?? readers[0]?.customers)?.page
   const openSearch = useCallback(() => { setPage({ kind: 'search' }); setSearchFocus(value => value + 1) }, [])
   function navigateSidebar(kind: string, child?: string) {
+    if (kind === 'contacts' && child === 'operations') return setOperations(true)
+    if (kind === 'contacts' && child === 'opportunities') return setOpportunities(true)
     leave(() => { setOrigin(undefined); changeSection(kind, child) })
   }
   function changeSection(kind: string, child?: string) {
+    if (kind === 'contacts' && (child === 'samples' || child === 'leads')) return setPage({ kind: child })
     if (kind === 'samples' || kind === 'mail-analysis' || kind === 'new-lead' || kind === 'customer-quality') return setPage({ kind })
     const root = navigation.find(item => item.kind === kind)
     if (!root) return
@@ -340,7 +352,7 @@ function App() {
     return openSearchTarget({ record_type: target.record_type, id: target.id })
   }
 
-  const selectedMail = ['accepted', 'queue', 'failed', 'unknown', 'bounced', 'submissions', 'records'].includes(mailNavigation) ? 'records'
+  const selectedMail = ['accepted', 'queue', 'failed', 'unknown', 'bounced', 'unclassified', 'submissions', 'records'].includes(mailNavigation) ? 'records'
     : mailNavigation === 'imap' ? 'accounts' : mailNavigation
   function returnToSource() {
     leave(() => {
@@ -360,9 +372,17 @@ function App() {
   }
   return <AppShell back={source ? { label: source.label, action: () => leave(returnOneStep) } : origin && origin !== page.kind ? { label: typeof origin === 'object' ? ('files' in origin ? '返回客户附件' : 'changes' in origin ? '返回字段核对' : '返回 Agent 任务') : origin === 'search' ? '返回搜索结果' : '返回今日工作', action: returnToSource } : undefined}
     commands={() => setCommands('all')} page={page.kind} navigate={navigateSidebar}
-    navigation={navigation.map(({ sections, children, ...item }) => ({ ...item, active: sections.includes(page.kind),
-      children: children?.map(child => ({ ...child, active: item.kind === 'contacts' ? (page.kind === 'company' ? child.id === 'companies' : page.kind === 'contacts' && child.id === customerNavigation)
-        : item.kind === 'mail' ? page.kind === 'mail' && child.id === selectedMail : item.kind === 'data' && page.kind === 'data' && child.id === dataNavigation })) }))}>
+    navigation={navigation.map(({ sections, children, ...item }) => ({ ...item, active: operations || opportunities ? item.kind === 'contacts' : sections.includes(page.kind),
+      children: children?.map(child => ({ ...child, active: item.kind === 'contacts' ? (operations ? child.id === 'operations' : opportunities ? child.id === 'opportunities' : page.kind === 'company' ? child.id === 'companies' : page.kind === 'samples' ? child.id === 'samples' : page.kind === 'leads' || page.kind === 'new-lead' ? child.id === 'leads' : page.kind === 'contacts' && child.id === customerNavigation)
+        : !operations && !opportunities && (item.kind === 'mail' ? page.kind === 'mail' && child.id === selectedMail : item.kind === 'data' && page.kind === 'data' && child.id === dataNavigation) })) }))}>
+      <VisitCustomer.Provider value={(id,close,order)=>leave(()=>{
+        close()
+        setOrigin(page.kind==='dashboard'?'dashboard':undefined)
+        if(order)setPage({kind:'contact',id,entry:'orders',orderId:order})
+        else openContact(id)
+      })}>
+      {operations && <OperationsModal close={() => setOperations(false)} />}
+      {opportunities && <OpportunityModal close={() => setOpportunities(false)} />}
       {commands && <CommandCenter initial={commands} close={() => setCommands(undefined)} navigate={navigateSidebar}
         open={(hit, keyword, category, action) => leave(() => {
           setSearchKeyword(keyword)
@@ -415,7 +435,7 @@ function App() {
       {page.kind === 'samples' && <SampleWorkspace openOrders={id => setPage({ kind: 'contact', id, entry: 'orders', returnTo: { kind: 'samples' } })} back={contacts} openContact={openContact} openActivity={openActivity} />}
       {profiles.map((profile, level) => <WorkspaceActivity key={level} mode={page === profile ? 'visible' : 'hidden'}>
         <ContactDetail sourceActivity={profile.sourceActivity} initialSection={profile.history ? 'changes' : undefined} initialOrder={profile.orderId} sourceDocument={profile.sourceDocument} initialBatch={profile.sourceBatch} openDraft={openCustomerDraft} key={profile.id + (profile.history ? 'changes' : profile.entry ?? '')} id={profile.id} entry={profile.entry}
-        back={() => profile.mail ? returnOneStep() : profile.returnTo ? setPage(profile.returnTo) : contacts()} backLabel={profile.mail ? '返回邮件阅读' : profile.returnTo?.kind === 'samples' ? '返回样品与订单' : profile.returnTo?.kind === 'company' ? '返回公司' : profile.returnTo?.kind === 'customer-quality' ? '返回客户质量' : '返回客户列表'}
+        back={() => profile.mail ? returnOneStep() : profile.returnTo ? setPage(profile.returnTo) : contacts()} backLabel={profile.mail ? '返回邮件阅读' : profile.returnTo?.kind === 'activities' ? '返回跟进记录' : profile.returnTo?.kind === 'samples' ? '返回样品与订单' : profile.returnTo?.kind === 'company' ? '返回公司' : profile.returnTo?.kind === 'customer-quality' ? '返回客户质量' : '返回客户列表'}
         openRelated={openContact} compose={compose} history={history} files={files} company={openCompany} />
       </WorkspaceActivity>)}
       {page.kind === 'new-contact' && <ContactEditor saved={openContact} cancel={contacts} />}
@@ -426,7 +446,8 @@ function App() {
       {page.kind === 'lead' && <LeadDetail key={page.id} id={page.id} back={leads} openContact={openContact} openDiscovery={id => setPage({ kind: 'mail', folder: 'review', inboxMessage: id })} />}
       {page.kind === 'new-lead' && <LeadEditor saved={openLead} cancel={leads} />}
       {timeline && <WorkspaceActivity mode={page === timeline ? 'visible' : 'hidden'}>
-        <Timeline key={timeline.activityId ?? 'activities'} openContact={openContact} initialActivity={timeline.activityId} />
+        <Timeline key={timeline.activityId ?? 'activities'} openContact={id => setPage({ kind: 'contact', id, returnTo: timeline })} initialActivity={timeline.activityId}
+          openOrder={(id, orderId) => setPage({ kind: 'contact', id, entry: 'orders', orderId, returnTo: timeline })} />
       </WorkspaceActivity>}
       <OpenActivityOrder.Provider value={openActivityOrder}>
       {readers.map((reader, level) => <WorkspaceActivity key={level} mode={page === reader ? 'visible' : 'hidden'}>
@@ -448,6 +469,7 @@ function App() {
       }} />}
       </Suspense>
       </OpenActivityMail.Provider>
+      </VisitCustomer.Provider>
   </AppShell>
 }
 

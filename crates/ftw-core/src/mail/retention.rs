@@ -44,7 +44,7 @@ impl MailService {
         }
         sqlx::query(
             "INSERT INTO customer_rest(contact_id,last_outreach)
-            SELECT contact_id,last_outreach FROM outreach_only WHERE true
+            SELECT contact_id,last_outreach FROM outreach_only o WHERE NOT EXISTS(SELECT 1 FROM opportunity_members om WHERE om.contact_id=o.contact_id)
             ON CONFLICT(contact_id) DO UPDATE SET last_outreach=excluded.last_outreach,
             since=unixepoch(),sleeping=1,reason='no_reply',revision=revision+1
             WHERE customer_rest.last_outreach<excluded.last_outreach",
@@ -55,7 +55,7 @@ impl MailService {
             FROM outreach_only o JOIN customer_rest r ON r.contact_id=o.contact_id AND r.sleeping
             JOIN email_messages e ON e.contact_id=o.contact_id JOIN email_outbox_jobs j ON j.id=e.outbox_id
             JOIN email_drafts d ON d.id=j.draft_id AND d.revision=j.revision AND d.contact_id=e.contact_id
-            WHERE o.last_outreach<=unixepoch()-15552000 AND d.state='smtp_accepted'
+            WHERE NOT EXISTS(SELECT 1 FROM opportunity_members om WHERE om.contact_id=o.contact_id) AND o.last_outreach<=unixepoch()-15552000 AND d.state='smtp_accepted'
             AND NOT EXISTS(SELECT 1 FROM mail_retention t WHERE t.draft_id=d.id)
             ORDER BY e.submitted_at,e.id LIMIT 50").fetch_all(&mut *tx).await?;
         for row in &rows {

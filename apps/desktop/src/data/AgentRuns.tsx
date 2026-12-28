@@ -49,7 +49,7 @@ const operations: Record<string, { label: string; link?: AgentRecordLink }> = {
   save_email_template: { label: '保存邮件模板' }, set_email_template_archived: { label: '更改邮件模板归档状态' },
 }
 const requestResults: Record<string, string> = { uncertain: '结果未记录，请核对', error: '调用返回错误', duplicates: '检测到重复资料',
-  agent_review_pending: '更新建议待人工确认', saved: '已保存', field_values: '已返回字段记录', template_saved: '已保存模板', lead_updated: '已更新候选客户',
+  agent_review_pending: '资料建议待核对', review_completed: '资料建议已处理', saved: '已保存', field_values: '已返回字段记录', template_saved: '已保存模板', lead_updated: '已更新候选客户',
   cells_updated: '已批量更新客户' }
 const filterIcons = { all: ClipboardList, active: Clock, recorded: CircleCheck, attention: TriangleAlert }
 function resultLabel(item: AgentRun) {
@@ -329,9 +329,10 @@ function RequestReview({ record, open }: { record: Extract<AgentRunRecord, { run
   </section>
 }
 
-const jobScopes = { all: '全部', attention: '需核对', active: '处理中', accepted: '已接受', cancelled: '已取消' }
+const jobScopes = { all: '全部', attention: '需核对', active: '处理中', accepted: '已接受', cancelled: '已取消', handled: '已处理' }
 
-function jobGroup(state: string) {
+function jobGroup({ state, handled_at }: AgentMailJob) {
+  if (handled_at) return 'handled'
   if (state === 'smtp_accepted') return 'accepted'
   if (state === 'sending' || state === 'queued') return 'active'
   return state === 'cancelled' ? 'cancelled' : 'attention'
@@ -342,7 +343,7 @@ function JobReceipt({ receipt, onOpen, link }: {
 }) {
   return <section className="job-receipt" aria-label="邮件操作回执">
     <CircleCheck aria-hidden="true" />
-    <div role="status"><strong>{receipt.state === 'cancelled' ? '已取消发送' : '已准备重试草稿'} · 修订 {receipt.draft_revision}</strong>
+    <div role="status"><strong>{({ cancelled: '已取消发送', draft_ready: '已准备重试草稿', archived: '已处理异常', unarchived: '已恢复待处理' })[receipt.state]} · 修订 {receipt.draft_revision}</strong>
       <small>任务明细 {receipt.job_id} · 本次操作未发信</small></div>
     <button type="button" className="text-button" ref={link} onClick={onOpen}>
       核对草稿<ArrowRight aria-hidden="true" />
@@ -359,8 +360,9 @@ function MailJobList({ agent, task, open, initial, lookup, handledJob }: { handl
   const [evidence] = useState(() => initial?.target.evidence ? initial.target.id : undefined)
   const cache = useQueryClient()
   const update = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: MailJobAction }) =>
-      send({ action: 'update_mail_job', job_id: id, job_action: action }, 'mail_job_updated'),
+    mutationFn: ({ row, action }: { row: AgentMailJob; action: MailJobAction }) =>
+      send({ action: 'update_mail_job', job_id: row.id, job_action: action,
+        expected_revision: row.handling_revision, expected_epoch: row.data_epoch }, 'mail_job_updated'),
     onSuccess: async result => {
       setReceipt(result)
       handledJob({ task, offset, scope, term, receipt: result,
@@ -380,8 +382,8 @@ function MailJobList({ agent, task, open, initial, lookup, handledJob }: { handl
   const keyword = term.trim().toLowerCase()
   const matched = rows.filter(row => !keyword || [row.subject, row.contact_name, row.id, row.draft_id]
     .some(value => value.toLowerCase().includes(keyword)))
-  const visible = matched.filter(row => scope === 'all' || jobGroup(row.state) === scope)
-  const attention = visible.filter(row => jobGroup(row.state) === 'attention')
+  const visible = matched.filter(row => scope === 'all' || jobGroup(row) === scope)
+  const attention = visible.filter(row => jobGroup(row) === 'attention')
   const [inspected, setInspected] = useState(initial?.target?.id)
   const cursor = attention.findIndex(row => row.id === inspected)
   const source = lookup && rows.find(row => row.draft_id === lookup.draft && (!lookup.job || row.id === lookup.job))
@@ -446,7 +448,7 @@ function MailJobList({ agent, task, open, initial, lookup, handledJob }: { handl
       <div role="group" aria-label="本页执行状态" title="按本页搜索结果计数">
         {Object.entries(jobScopes).map(([key, label]) => <button type="button" key={key} aria-pressed={scope === key}
           onClick={() => { setReturnTarget(undefined); setScope(key) }}>
-          {label}{ready && <span>{key === 'all' ? matched.length : matched.filter(row => jobGroup(row.state) === key).length}</span>}
+          {label}{ready && <span>{key === 'all' ? matched.length : matched.filter(row => jobGroup(row) === key).length}</span>}
         </button>)}
       </div>
       <input type="search" aria-label="查找本页执行记录" placeholder="本页客户、主题、任务明细 ID 或草稿 ID"
@@ -479,11 +481,11 @@ function MailJobList({ agent, task, open, initial, lookup, handledJob }: { handl
       inspectAt(index + (event.key === 'ArrowUp' ? -1 : 1))
     }}>{visible.map(row => <li key={row.id} data-job={row.id} data-source={source?.id === row.id || undefined}
       data-inspected={attention[cursor]?.id === row.id || undefined}
-      data-returned={returned === row || undefined} data-group={jobGroup(row.state)}>
-      <span className="job-mark" aria-hidden="true">{jobGroup(row.state) === 'attention' ? <TriangleAlert /> :
+      data-returned={returned === row || undefined} data-group={jobGroup(row)}>
+      <span className="job-mark" aria-hidden="true">{jobGroup(row) === 'attention' ? <TriangleAlert /> :
         row.state === 'smtp_accepted' ? <CircleCheck /> : row.state === 'cancelled' ? <Square /> : <Clock />}</span>
       <div><button type="button" className="text-button" data-link="draft" onFocus={() => setInspected(row.id)} onClick={() => visit('draft', row)}>{row.subject || '无主题'}</button>
-        <small>{row.state === 'bounced' ? '明确退信' : row.state === 'cancelled' ? '已取消' : states[row.state as keyof typeof states] ?? row.state} · {mailPurposes[row.purpose as keyof typeof mailPurposes] ?? row.purpose}</small>
+        <small>{row.handled_at ? '已处理 · ' : ''}{row.state === 'bounced' ? '明确退信' : row.state === 'cancelled' ? '已取消' : states[row.state as keyof typeof states] ?? row.state} · {mailPurposes[row.purpose as keyof typeof mailPurposes] ?? row.purpose}</small>
         <small>{dateLabel(row.occurred_at)}{row.outcome && ` · ${mailError(row.outcome)}`}</small>
         <button type="button" className="text-button" data-link="contact" onClick={() => visit('contact', row, row.contact_id)}><UserRound aria-hidden="true" />{row.contact_name}</button>
         {source?.id === row.id && <small className="job-origin-label">来源邮件</small>}
@@ -504,10 +506,13 @@ function MailJobList({ agent, task, open, initial, lookup, handledJob }: { handl
           {row.state === 'smtp_accepted' && <p>SMTP 服务已接受邮件，实际送达情况需另行确认。</p>}
           {row.state === 'bounced' && <p>请核对退信原因和客户邮箱。</p>}
         </details>
+        {(row.state === 'bounced' || row.state === 'failed') && <button type="button" className="button" disabled={update.isPending}
+          onClick={() => update.mutate({ row, action: row.handled_at ? 'unarchive' : 'archive' })}>
+          {row.handled_at ? '恢复待处理' : '标为已处理'}</button>}
         {row.can_cancel && <ConfirmButton label="取消这项未发送邮件，并将内容退回草稿？" disabled={update.isPending}
-          onConfirm={() => update.mutate({ id: row.id, action: 'cancel' })}><Square aria-hidden="true" />取消发送</ConfirmButton>}
+          onConfirm={() => update.mutate({ row, action: 'cancel' })}><Square aria-hidden="true" />取消发送</ConfirmButton>}
         {row.can_reopen && <ConfirmButton label="创建可编辑的新草稿版本，以便人工核对后再提交？" disabled={update.isPending}
-          onConfirm={() => update.mutate({ id: row.id, action: 'reopen' })}><RotateCcw aria-hidden="true" />准备重试</ConfirmButton>}
+          onConfirm={() => update.mutate({ row, action: 'reopen' })}><RotateCcw aria-hidden="true" />准备重试</ConfirmButton>}
       </div>
     </li>)}</ol>
     {query.data && <Pagination offset={offset} more={query.data.has_more} change={next => { setReturnTarget(undefined); setOffset(next); setInspected(undefined); setTerm(''); setScope('all') }} />}

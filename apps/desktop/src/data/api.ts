@@ -41,9 +41,10 @@ export type AgentRunRecord =
       duplicates: { id: string; display_name: string; entity: string; reason: string }[]; review: RunReview | null; review_epoch: string }
 export type AgentRun = { record: AgentRunRecord; state: Exclude<AgentRunFilter, 'all'>; occurred_at: number }
 export type AgentMailJob = { id: string; draft_id: string; contact_id: string; contact_name: string; subject: string;
-  purpose: string; state: string; outcome: string | null; occurred_at: number; can_cancel: boolean; can_reopen: boolean }
-export type MailJobReceipt = { kind: 'mail_job_updated'; job_id: string; draft_id: string; draft_revision: number; state: 'cancelled' | 'draft_ready' }
-export type MailJobAction = 'cancel' | 'reopen'
+  purpose: string; state: string; outcome: string | null; occurred_at: number; can_cancel: boolean; can_reopen: boolean
+  handled_at: number | null; handling_revision: number; data_epoch: string }
+export type MailJobReceipt = { kind: 'mail_job_updated'; job_id: string; draft_id: string; draft_revision: number; state: 'cancelled' | 'draft_ready' | 'archived' | 'unarchived' }
+export type MailJobAction = 'cancel' | 'reopen' | 'archive' | 'unarchive'
 export type MailAnalytics = {
   days: number; include_legacy: boolean
   totals: { accepted: number; replied: number; bounced: number; waiting: number; unsynced: number; failed: number;
@@ -79,7 +80,7 @@ type Command =
   | { action: 'search'; keyword: string; category: SearchCategory; offset: number }
   | { action: 'agent_runs'; filter: AgentRunFilter; keyword: string; offset: number }
   | { action: 'agent_run_mail'; agent_id: string; task_id: string; offset: number }
-  | { action: 'update_mail_job'; job_id: string; job_action: MailJobAction }
+  | { action: 'update_mail_job'; job_id: string; job_action: MailJobAction; expected_revision?: number; expected_epoch?: string }
   | { action: 'mail_analytics' | 'export_mail_analytics'; days: number; include_legacy: boolean }
   | { action: 'restore'; filename: string }
   | { action: 'inspect_backup'; filename: string }

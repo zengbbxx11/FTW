@@ -43,11 +43,12 @@ export function orderFields(props: Props) {
     if (input.kind === 'sample') {
       add('main', 'test_status', '测试情况', original.test_status, input.test_status)
       add('main', 'feedback', '客户反馈', original.feedback, input.feedback)
-    } else {
-      add('payment', 'currency', '币种', original.currency, input.currency)
+    }
+    add('payment', 'currency', '币种', original.currency, input.currency)
       add('payment', 'total_override', '总金额', original.total_override ?? '按明细计算', input.total_override ?? '按明细计算')
       add('payment', 'paid_amount', '已付金额', original.paid_amount, input.paid_amount)
       add('payment', 'payment_status', '付款情况', original.payment_status, input.payment_status)
+    if (input.kind === 'bulk') {
       add('factory', 'production_status', '生产情况', original.production_status, input.production_status)
       add('factory', 'quality_status', '质检情况', original.quality_status, input.quality_status)
     }
@@ -58,10 +59,10 @@ export function orderFields(props: Props) {
       const line = (i + 1) + ' · '
       add('lines', 'model-' + i, line + '型号', previous?.model ?? '', row.model, previous ? undefined : '新增')
       add('lines', 'quantity-' + i, line + (row.model || '未填型号') + ' 数量', previous?.quantity ?? null, row.quantity)
-      if (input.kind === 'bulk') add('lines', 'price-' + i, line + (row.model || '未填型号') + ' 单价', previous?.unit_price ?? null, row.unit_price)
+      add('lines', 'price-' + i, line + (row.model || '未填型号') + ' 单价', previous?.unit_price ?? null, row.unit_price)
     })
     for (const row of remaining.values()) {
-      add('lines', 'add', '产品明细', [row.model, '数量 ' + (row.quantity ?? '—'), ...(input.kind === 'bulk' ? ['单价 ' + (row.unit_price ?? '—')] : [])].join(' · '), null, '移除')
+      add('lines', 'add', '产品明细', [row.model, '数量 ' + (row.quantity ?? '—'), '单价 ' + (row.unit_price ?? '—')].join(' · '), null, '移除')
     }
   }
   return items

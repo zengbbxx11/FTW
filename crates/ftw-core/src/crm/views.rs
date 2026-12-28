@@ -1,6 +1,8 @@
 use super::{audit, new_id, query, validation, Actor, Error, Result};
+#[cfg(test)]
+use ftw_ipc::crm::Source;
 use ftw_ipc::{
-    crm::{Result as Reply, Source},
+    crm::Result as Reply,
     views::{Config, SavedView, ViewInput},
 };
 use sqlx::{FromRow, QueryBuilder, SqliteConnection, SqlitePool};
@@ -134,8 +136,8 @@ async fn list_with_status(
     actor: Actor<'_>,
     archived: Option<bool>,
 ) -> Result<Reply> {
-    let desktop = matches!(actor.source, Source::Manual);
     let mut tx = pool.begin().await?;
+    let desktop = actor.manages_crm(&mut tx).await?;
     let rows: Vec<ViewRow> = sqlx::query_as(
         "SELECT id,name,revision,hidden,is_default,archived,config_json
         FROM crm_views WHERE (?1 IS NULL OR archived=?1) AND (?2 OR NOT hidden) ORDER BY position,id",
@@ -192,7 +194,8 @@ async fn name_available(db: &mut SqliteConnection, id: &str, name: &str) -> Resu
 }
 
 pub async fn save(pool: &SqlitePool, actor: Actor<'_>, mut input: ViewInput) -> Result<Reply> {
-    let agent = matches!(actor.source, Source::Agent);
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let agent = !actor.manages_crm(&mut tx).await?;
     if agent && (input.hidden || input.is_default) {
         return Err(Error::ReadOnly);
     }
@@ -207,7 +210,6 @@ pub async fn save(pool: &SqlitePool, actor: Actor<'_>, mut input: ViewInput) -> 
             validation::text(label, "view_column_label", 96, true)?;
         }
     }
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let catalog = query::catalog_on(&mut tx, actor).await?;
     let archived_column_ids = archived_fields(&mut tx).await?;
     omit_archived_columns(&mut input.config, &archived_column_ids);
@@ -288,7 +290,7 @@ pub async fn archive(
     archived: bool,
 ) -> Result<Reply> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    if matches!(actor.source, Source::Agent) {
+    if !actor.manages_crm(&mut tx).await? {
         let catalog = query::catalog_on(&mut tx, actor).await?;
         check_shared(&mut tx, id, &catalog, !archived).await?;
     }
@@ -304,7 +306,7 @@ pub async fn archive(
                     .fetch_one(&mut *tx)
                     .await?;
             name_available(&mut tx, id, &name).await?;
-            if matches!(actor.source, Source::Manual) {
+            if actor.manages_crm(&mut tx).await? {
                 let mut config =
                     serde_json::from_str(&config).map_err(|_| Error::Invalid("view_config"))?;
                 omit_archived_columns(&mut config, &archived_fields(&mut tx).await?);
@@ -355,7 +357,7 @@ pub async fn delete(pool: &SqlitePool, actor: Actor<'_>, id: &str, revision: i64
     ) {
         return Err(Error::Invalid("view_builtin_delete"));
     }
-    if matches!(actor.source, Source::Agent) {
+    if !actor.manages_crm(&mut tx).await? {
         let catalog = query::catalog_on(&mut tx, actor).await?;
         check_shared(&mut tx, id, &catalog, true).await?;
     }
@@ -400,7 +402,7 @@ pub async fn move_view(
         _ => return Err(Error::Invalid("view_direction")),
     };
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let desktop = matches!(actor.source, Source::Manual);
+    let desktop = actor.manages_crm(&mut tx).await?;
     let shared = if desktop {
         None
     } else {

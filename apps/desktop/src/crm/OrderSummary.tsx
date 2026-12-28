@@ -2,16 +2,26 @@ import type { Ref } from 'react'
 import { dateLabel } from './api'
 import { Problem } from './components'
 import { CustomerIcon } from './CustomerIcon'
-import { batchStates, orderLabel, orderStates, type Order, type OrderKind } from './orderApi'
+import { batchStates, hasShipment, orderLabel, orderTitle, orderStates, type Order, type OrderKind } from './orderApi'
 import type { useOrders } from './Orders'
 import './order-summary.css'
 
 export type SummaryTarget = { kind?: OrderKind; order?: string; status?: string; batch?: string }
 export const kindLabels = { sample: '样品单', bulk: '批量订单' }
 
-function sampleTime(order: Order) {
-  return order.legacy_import && order.revision === 1
-    ? order.latest_activity_at ?? order.updated_at : Math.max(order.updated_at, order.latest_activity_at ?? 0)
+function latestEvent(orders: Order[]) {
+  let recent: { order: Order; at: number; label: string; summary?: string | null } | undefined
+  for (const order of orders) {
+    for (const { input } of order.batches) {
+      if (input.order_id === order.input.id && hasShipment(input) && input.shipped_at > (recent?.at ?? 0)) {
+        recent = { order, at: input.shipped_at, label: '最近寄送' }
+      }
+    }
+    if (order.latest_activity_at && order.latest_activity_at >= (recent?.at ?? 0)) {
+      recent = { order, at: order.latest_activity_at, label: '最近关联跟进', summary: order.latest_activity_summary }
+    }
+  }
+  return recent
 }
 
 function counts(values: string[]) {
@@ -32,24 +42,22 @@ export function OrderSummary({ query, panel, open }: {
     {active.length ? <div className="order-lanes">{(['sample', 'bulk'] as const).map(kind => {
       const rows = active.filter(order => order.input.kind === kind)
       const batches = rows.flatMap(order => order.batches)
-      const sample = kind === 'sample'
-      const latest = sample ? rows.reduce<Order | undefined>((last, row) =>
-        !last || sampleTime(row) > sampleTime(last) ? row : last, undefined) : rows[0]
+      const recent = latestEvent(rows)
       return <div className="order-lane" role="group" aria-label={kindLabels[kind]} key={kind} data-kind={kind}>
-        <header><strong>{kindLabels[kind]}</strong><span>{rows.length} 单 · {batches.length} 批</span></header>
-        {!latest ? <span className="muted">暂无在用单据</span> : <>
+        <header><strong>{kindLabels[kind]}</strong><span>{rows.length} 单{batches.length > 0 && ' · ' + batches.length + ' 批'}</span></header>
+        {!rows.length ? <span className="muted">暂无在用单据</span> : <>
           <div className="order-breakdown"><span>单据</span>{counts(rows.map(row => row.input.status)).map(([status, n]) =>
             <button type="button" key={status} data-summary-key={JSON.stringify({ kind, status })}
               onClick={() => open({ kind, status })}>{orderStates[kind][status] ?? status} <b>{n}</b></button>)}</div>
-          <div className="order-breakdown"><span>批次</span>{batches.length ? counts(batches.map(row => row.input.status)).map(([batch, n]) =>
+          {batches.length > 0 && <div className="order-breakdown"><span>批次</span>{counts(batches.map(row => row.input.status)).map(([batch, n]) =>
             <button type="button" key={batch} data-summary-key={JSON.stringify({ kind, batch })}
-              onClick={() => open({ kind, batch })}>{batchStates[batch] ?? batch} <b>{n}</b></button>) : <span>尚无批次</span>}</div>
-          <button type="button" className="order-recent" data-summary-key={JSON.stringify({ kind, order: latest.input.id })}
-            onClick={() => open({ kind, order: latest.input.id! })}>
-            <small>{sample ? '最近样品动态' : '最近订单'} · {dateLabel(sample ? sampleTime(latest) : latest.updated_at)}</small>
-            <strong>{latest.input.title}</strong><CustomerIcon name="arrow" />
-            <span>{sample && latest.latest_activity_summary || orderLabel(latest)}</span>
-          </button>
+              onClick={() => open({ kind, batch })}>{batchStates[batch] ?? batch} <b>{n}</b></button>)}</div>}
+          {recent && <button type="button" className="order-recent" data-summary-key={JSON.stringify({ kind, order: recent.order.input.id })}
+            onClick={() => open({ kind, order: recent.order.input.id! })}>
+            <small>{recent.label} · {dateLabel(recent.at)}</small>
+            <strong>{orderTitle(recent.order)}</strong><CustomerIcon name="arrow" />
+            <span>{recent.summary || orderLabel(recent.order)}</span>
+          </button>}
         </>}
       </div>
     })}</div> : <p className="muted">暂无在用样品单或批量订单。</p>}

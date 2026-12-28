@@ -48,12 +48,13 @@ impl MailService {
         .fetch_all(&mut *db)
         .await?;
         let (sent, active) = outreach_history(&mut db, &recipient, None).await?;
-        let (unreviewed, external, _) = super::inbox::external_history(&mut db, &recipient, "", "").await?;
+        let (unreviewed, external, _, business) = super::inbox::external_history(&mut db, &recipient, "", "").await?;
         let outcome = match check_suppression(&mut db, &recipient).await {
             Err(Failure::Code(code)) => Some(code.to_owned()),
             Err(error) => return Err(error),
             Ok(()) if sent || active || external => Some("outreach_already_recorded".to_owned()),
             Ok(()) if unreviewed => Some("outreach_external_review_required".to_owned()),
+            Ok(()) if business => Some("outreach_external_business".to_owned()),
             Ok(()) => match &self.ledger {
                 Some(ledger) if ledger.has_active(&recipient, true).await? => {
                     Some("outreach_already_recorded".to_owned())
@@ -94,8 +95,13 @@ impl MailService {
             }
             return Ok(Reply::Queued { id: submission.id, job_id: row.get("id"), state: row.get("state") });
         }
-        if state != "draft" {
+        // A request for review is not a send request. Only an explicit authorized
+        // submission can use this path, including a draft already in the review queue.
+        if !matches!(state.as_str(), "draft" | "pending_approval" | "approved") {
             return Err(Failure::Code("mail_read_only"));
+        }
+        if state != "draft" && self.approval_in_progress() {
+            return Err(Failure::Code("approval_already_open"));
         }
         check_scope(
             &mut tx,
@@ -121,14 +127,6 @@ impl MailService {
         {
             return Err(Failure::Code("outreach_already_recorded"));
         }
-        let queued_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FILTER(WHERE j.state='queued' OR last_attempt_at>unixepoch()-86400)
-             FROM email_outbox_jobs j JOIN email_drafts d ON d.id=j.draft_id
-             WHERE j.agent_id IS NOT NULL AND d.account_id=?",
-        )
-        .bind(&draft.account_id)
-        .fetch_one(&mut *tx)
-        .await?;
         let total_task: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM email_outbox_jobs WHERE agent_id IS NOT NULL AND task_id=?",
         )
@@ -138,9 +136,7 @@ impl MailService {
         if total_task >= i64::from(config.task_limit) {
             return Err(Failure::Code("agent_task_limit"));
         }
-        if queued_count >= i64::from(config.daily_limit) {
-            return Err(Failure::Code("agent_daily_limit"));
-        }
+        self.check_queue_quota(&mut tx, &draft.account_id, Some(config.daily_limit)).await?;
         let job = new_id();
         sqlx::query("INSERT INTO email_outbox_jobs(id,draft_id,revision,message_id_header,state,policy_revision,agent_id,task_id,request_id,content_sha256,purpose,normalized_recipient,queued_source)
              VALUES (?,?,?,?,'queued',?,?,?,?,?,?,?,'agent')")
@@ -223,15 +219,20 @@ pub(super) async fn check_outreach(
 
 pub(super) async fn check_external_outreach(db: &mut SqliteConnection, draft: &Snapshot, purpose: Option<&str>) -> Result<bool> {
     let recipient = draft.recipient.to_ascii_lowercase();
-    let (unknown, external, linked) = super::inbox::external_history(db,&recipient,&draft.contact_id,&draft.account_id).await?;
+    let (unknown, external, linked, business) = super::inbox::external_history(db,&recipient,&draft.contact_id,&draft.account_id).await?;
     if purpose == Some("first_outreach") && draft.reply.is_some() {
         return Err(Failure::Code("mail_reply_purpose_invalid"));
     }
     if purpose == Some("first_outreach") && external {
         return Err(Failure::Code("outreach_already_recorded"));
     }
-    if (unknown || external) && draft.reply.is_none() && matches!(purpose, None | Some("first_outreach" | "legacy_unclassified")) {
-        return Err(Failure::Code("outreach_external_review_required"));
+    if draft.reply.is_none() && matches!(purpose, None | Some("first_outreach" | "legacy_unclassified")) {
+        if unknown || external {
+            return Err(Failure::Code("outreach_external_review_required"));
+        }
+        if business {
+            return Err(Failure::Code("outreach_external_business"));
+        }
     }
     Ok(linked)
 }

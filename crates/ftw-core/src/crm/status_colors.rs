@@ -1,5 +1,7 @@
 use super::{is_hex_color, Actor, Error, Result};
-use ftw_ipc::crm::{Result as Reply, Source};
+#[cfg(test)]
+use ftw_ipc::crm::Source;
+use ftw_ipc::crm::Result as Reply;
 use sqlx::{SqliteConnection, SqlitePool};
 use std::collections::BTreeMap;
 
@@ -66,14 +68,13 @@ pub(super) async fn get(pool: &SqlitePool) -> Result<Reply> {
 }
 
 pub(super) async fn save(pool: &SqlitePool, actor: Actor<'_>, colors: Colors) -> Result<Reply> {
-    if !matches!(actor.source, Source::Manual) {
-        return Err(Error::ReadOnly);
-    }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if !actor.manages_crm(&mut tx).await? { return Err(Error::ReadOnly); }
     for (key, color) in &colors {
         validate(&mut tx, key, Some(color)).await?;
     }
     write(&mut tx, &colors).await?;
+    super::audit(&mut tx, actor, "crm_status_colors", "global", "update").await?;
     tx.commit().await?;
     Ok(Reply::StatusColors { colors })
 }
@@ -84,10 +85,8 @@ pub(super) async fn update(
     key: String,
     color: Option<String>,
 ) -> Result<Reply> {
-    if !matches!(actor.source, Source::Manual) {
-        return Err(Error::ReadOnly);
-    }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if !actor.manages_crm(&mut tx).await? { return Err(Error::ReadOnly); }
     validate(&mut tx, &key, color.as_deref()).await?;
     let mut colors = read(&mut tx).await?;
     if let Some(color) = color {
@@ -96,6 +95,7 @@ pub(super) async fn update(
         colors.remove(&key);
     }
     write(&mut tx, &colors).await?;
+    super::audit(&mut tx, actor, "crm_status_colors", "global", "update").await?;
     tx.commit().await?;
     Ok(Reply::StatusColors { colors })
 }

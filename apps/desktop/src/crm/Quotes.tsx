@@ -1,3 +1,4 @@
+import { OpportunityButton } from './OpportunityEntry'
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CopyPlus, Plus, Trash2 } from 'lucide-react'
@@ -55,6 +56,7 @@ export function QuoteRecords({ contactId, archived }: { contactId: string; archi
           {!offset && !index && <span className="quote-latest">最新报价</span>}
           <small>{sourceLabel(row.source)}</small>
           {editable && readQuote(row) && <div className="row-actions">
+            <OpportunityButton contact={contactId} origin={{kind:"activity",id:row.id,revision:row.revision}} />
             <button className="text-button" onClick={() => edit({ activity: row, copy: true })}><CopyPlus size={14} />另报新价</button>
             <button className="text-button" onClick={() => edit({ activity: row })}>编辑</button>
           </div>}

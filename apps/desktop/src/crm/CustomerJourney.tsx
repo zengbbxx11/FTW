@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef } from 'react'
-import { activityTypes, dateLabel, type DevelopmentOverview } from './api'
-import { batchStates, orderLabel, type Order } from './orderApi'
+import { activityCaption, dateLabel, type DevelopmentOverview } from './api'
+import { batchStates, hasShipment, orderTitle, type Order } from './orderApi'
 import type { useOrders } from './Orders'
 import { CustomerIcon } from './CustomerIcon'
 
-const views = { all: '全部动态', activity: '沟通跟进', orders: '单据更新', batch: '寄送记录' }
-type Target = { key: string; type: 'activity' | 'orders' | 'batch'; id: string; batch?: string }
+const views = { all: '全部动态', activity: '沟通跟进', batch: '寄送记录' }
+type Target = { key: string; type: 'activity' | 'batch'; id: string; batch?: string }
 type Moment = Target & { kind: string; time: number; label: string; title: string; note?: string; models?: string[] }
 export type JourneyPosition = {
   view: keyof typeof views; keyword: string; limit: number; selected?: Target
@@ -14,28 +14,26 @@ export const initialJourney: JourneyPosition = { view: 'all', keyword: '', limit
 
 function moments(contact: string, overview: DevelopmentOverview | undefined, orders: Order[]) {
   const events: Moment[] = []
-  const counts = new Map<string, number>()
+  const linked = new Map<string, Order[]>()
   for (const order of orders) {
-    const { id, kind, title, items } = order.input
+    const { id, items } = order.input
     if (!id || order.input.contact_id !== contact || order.archived_at != null) continue
-    for (const activity of order.activity_ids) counts.set(activity, (counts.get(activity) ?? 0) + 1)
+    for (const activity of order.activity_ids) linked.set(activity, [...(linked.get(activity) ?? []), order])
     const modelById = new Map(items.map(item => [item.id, item.model]))
-    events.push({ key: 'order-' + id, id, type: 'orders', kind, time: order.updated_at,
-      label: kind === 'sample' ? '样品单' : '批量订单', title, models: items.map(item => item.model),
-      note: ['当前' + orderLabel(order), order.batches.length + ' 个批次', order.activity_ids.length + ' 条关联跟进'].join(' · ') })
     for (const { input } of order.batches) {
-      if (input.shipped_at == null || !input.id || input.order_id !== id) continue
+      if (!hasShipment(input) || input.order_id !== id) continue
       events.push({ key: 'batch-' + input.id, type: 'batch', id, batch: input.id, kind: 'batch',
-        time: input.shipped_at, label: '寄送批次', title: [input.reference || '未填批次号', title].join(' · '),
+        time: input.shipped_at, label: '寄送批次', title: [input.reference, orderTitle(order)].filter(Boolean).join(' · '),
         models: input.items.flatMap(item => modelById.get(item.item_id) ?? []),
         note: [batchStates[input.status] ?? input.status, input.carrier, input.tracking_number].filter(Boolean).join(' · ') })
     }
   }
   for (const row of overview?.activities ?? []) {
-    const count = counts.get(row.id)
+    const related = linked.get(row.id) ?? []
     events.push({ key: 'activity-' + row.id, type: 'activity', id: row.id, kind: row.event_type, time: row.occurred_at,
-      label: activityTypes[row.event_type as keyof typeof activityTypes] ?? row.event_type, title: row.summary,
-      note: count ? '关联 ' + count + ' 张在用单据' : undefined })
+      label: activityCaption(row), title: row.summary,
+      models: [...new Set(related.flatMap(order => order.input.items.map(item => item.model)))],
+      note: related.length ? '关联 ' + related.length + ' 张在用单据' : undefined })
   }
   return events.sort((a, b) => b.time - a.time)
 }
@@ -111,7 +109,7 @@ export function CustomerJourney({ contact, overview, loading, failed, orders, po
     </div>
     {unavailable && <p role="status" className="alert warning">部分动态未能读取，请前往对应详情核对。</p>}
     {selected && index < 0 && !pending && !unavailable && <p role="status" className="muted">原动态已不在当前范围。</p>}
-    {!pending && !unavailable && !items.length && <p className="muted">{term ? '当前范围没有匹配动态。' : view === 'batch' ? '在用单据中暂无填写寄送时间的批次。' : '当前范围暂无动态。'}</p>}
+    {!pending && !unavailable && !items.length && <p className="muted">{term ? '当前范围没有匹配动态。' : view === 'batch' ? '暂无已寄送的批次。' : '当前范围暂无动态。'}</p>}
     <ol ref={list} className="contact-journey" onKeyDown={e => {
       if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.nativeEvent.isComposing) return
       const buttons = Array.from(e.currentTarget.querySelectorAll('button'))
@@ -126,13 +124,13 @@ export function CustomerJourney({ contact, overview, loading, failed, orders, po
         <button type="button" onClick={() => open(row)} data-kind={row.kind} aria-current={selected?.key === row.key || undefined}>
           <time>{dateLabel(row.time)}</time><span className="journey-point" aria-hidden="true" />
           <span className="journey-type">{row.label}</span>
-          <strong>{row.title}{row.note && <small>{row.note}</small>}{models && models.length > 0 && <small>型号 · {models.join('、')}</small>}</strong>
+          <strong>{row.title}{row.note && <small>{row.note}</small>}{models && models.length > 0 && <small>关联型号 · {models.join('、')}</small>}</strong>
           <CustomerIcon name="arrow" />
         </button>
       </li>
     })}</ol>
     <div className="journey-foot">
-      <small>{view === 'activity' ? '仅近期跟进摘要' : view === 'all' ? '近期跟进及在用单据 · 批次按寄送时间排列' : '仅在用单据 · 状态为当前值'}</small>
+      <small>{view === 'batch' ? '仅显示已登记寄送时间的有效批次' : overview?.activities_has_more ? '仅含最近 5 条跟进，更早内容请查看跟进记录' : view === 'all' ? '跟进和寄送按发生时间排列' : '近期跟进摘要'}</small>
       {items.length > size && <button type="button" className="text-button" onClick={() => change({ ...position, limit: size + 6 })}>显示更多</button>}
       {size > 6 && <button type="button" className="text-button" onClick={() => change({ ...position, limit: 6, selected: undefined })}>收起</button>}
     </div>

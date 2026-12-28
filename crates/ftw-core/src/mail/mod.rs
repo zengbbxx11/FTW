@@ -13,6 +13,7 @@ mod templates;
 pub(crate) use inbox::NEEDS_REVIEW as INBOX_NEEDS_REVIEW;
 mod ledger;
 mod policy;
+mod quota;
 mod purpose;
 mod reply_drafts;
 mod review;
@@ -37,6 +38,7 @@ type Result<T> = std::result::Result<T, Failure>;
 
 #[derive(Debug)]
 enum Failure {
+    Crm(crate::crm::Error),
     Code(&'static str),
     Database(sqlx::Error),
 }
@@ -51,6 +53,7 @@ impl Failure {
     fn code(&self) -> &'static str {
         match self {
             Self::Code(code) => code,
+            Self::Crm(_) => "crm_error",
             Self::Database(error) => {
                 // Only the database category is exposed across IPC.
                 let _ = error;
@@ -103,6 +106,7 @@ pub struct MailService {
     object_root: Option<std::path::PathBuf>,
     prompt: Arc<Mutex<()>>,
     imap: Arc<Mutex<()>>,
+    sent_download: Arc<Mutex<Option<(String, String)>>>,
     delivery: Arc<Mutex<()>>,
 }
 
@@ -131,6 +135,7 @@ impl MailService {
             workspace: None, object_root: None,
             prompt: Arc::new(Mutex::new(())),
             imap: Arc::new(Mutex::new(())),
+            sent_download: Arc::new(Mutex::new(None)),
             delivery: Arc::new(Mutex::new(())),
         })
     }
@@ -248,7 +253,10 @@ impl MailService {
     ) -> Response {
         if let AgentCommand::Automation { input } = command {
             if !matches!(identity,policy::AgentIdentity::Local) {return response(Err(Failure::Code("agent_not_authorized")))}
-            return response(Box::pin(self.automation(input,true)).await);
+            let request = input.request_id.clone();
+            return MANAGEMENT_REQUEST.scope(request, async {
+                response(Box::pin(self.automation(input, true)).await)
+            }).await;
         }
         let actor_id = match self.identity_actor(identity).await {
             Ok(id) => id,
@@ -430,7 +438,7 @@ impl MailService {
         }
     }
 
-    async fn desktop_call(&self, command: Command, _owner: isize) -> Result<Reply> {
+    async fn desktop_call(&self, command: Command, owner: isize) -> Result<Reply> {
         match command {
             Command::ListTemplates {
                 purpose,
@@ -523,8 +531,8 @@ impl MailService {
             Command::Automation {input} => Box::pin(self.automation(input,false)).await,
             Command::AgentMailSettings => self.policy_settings().await,
             Command::ListSuppression { offset } => self.suppressions(offset).await,
-            Command::SetAgentMailPolicy { policy, agent_ids } => {
-                self.change_policy(policy, agent_ids).await
+            Command::SetAgentMailPolicy { policy, agent_ids, account_limits } => {
+                self.change_policy(policy, agent_ids, account_limits).await
             }
             Command::CancelMailPolicyReview { id } => self.cancel_policy_review(id).await,
             Command::RegisterMailAgent { name, token } => self.register_agent(name, &token.0).await,
@@ -589,7 +597,7 @@ impl MailService {
                 daily_limit,
                 signature,
             } => {
-                if !(1..=500).contains(&daily_limit)
+                if daily_limit.is_some_and(|limit| !(1..=500).contains(&limit))
                     || signature.len() > 2_000
                     || signature.contains('\0')
                 {
@@ -597,8 +605,8 @@ impl MailService {
                 }
                 let mut tx = self.pool.begin().await?;
                 let result =
-                    sqlx::query("UPDATE email_accounts SET daily_limit=?,signature=? WHERE id=? AND archived_at IS NULL")
-                        .bind(i64::from(daily_limit))
+                    sqlx::query("UPDATE email_accounts SET daily_limit=coalesce(?,daily_limit),signature=? WHERE id=? AND archived_at IS NULL")
+                        .bind(daily_limit)
                         .bind(signature.trim())
                         .bind(&id)
                         .execute(&mut *tx)
@@ -682,6 +690,10 @@ impl MailService {
             Command::RequestApproval { id, expected } => {
                 self.request_approval(&id, expected, crate::crm::Actor::DESKTOP).await
             }
+            Command::ApproveReviewed { id, expected, digest } => {
+                if owner == 0 { return Err(Failure::Code("mail_workbench_required")); }
+                self.approve_reviewed(id, expected, &digest).await
+            }
             Command::OpenApproval { id } => self.open_approval(id).await,
             Command::RejectDraft { id, expected_revision, expected_epoch, reason } => self.reject_draft(&id, expected_revision, &expected_epoch, &reason, crate::crm::Actor::DESKTOP).await,
             Command::SetDraftTrashed { id, expected_revision, expected_epoch, trashed } => self.set_draft_trashed(&id, expected_revision, &expected_epoch, trashed, crate::crm::Actor::DESKTOP).await,
@@ -728,13 +740,13 @@ impl MailService {
         keyword: Option<String>,
     ) -> Result<Reply> {
         use ftw_ipc::mail::DraftFolder;
-        let mut query = QueryBuilder::new("SELECT * FROM mail_drafts_review d WHERE 1=1");
+        let mut query = QueryBuilder::new("SELECT * FROM mail_drafts_delivery d WHERE 1=1");
         if matches!(folder.as_ref(), Some(DraftFolder::Trash)) {
             query.push(" AND trashed_at IS NOT NULL");
         } else {
             query.push(" AND trashed_at IS NULL");
         }
-        if contact.is_none() { query.push(" AND (d.state<>'smtp_accepted' OR NOT EXISTS(SELECT 1 FROM customer_rest r WHERE r.contact_id=d.contact_id AND r.sleeping AND coalesce((SELECT coalesce(j.business_purpose,j.purpose) FROM email_outbox_jobs j WHERE j.draft_id=d.id AND j.revision=d.revision),d.business_purpose) IN ('first_outreach','outreach_followup')))"); }
+        if contact.is_none() && !matches!(folder, Some(DraftFolder::Unclassified)) { query.push(" AND (d.state<>'smtp_accepted' OR NOT EXISTS(SELECT 1 FROM customer_rest r WHERE r.contact_id=d.contact_id AND r.sleeping AND coalesce((SELECT coalesce(j.business_purpose,j.purpose) FROM email_outbox_jobs j WHERE j.draft_id=d.id AND j.revision=d.revision),d.business_purpose) IN ('first_outreach','outreach_followup')))"); }
         if let Some(contact) = contact.as_deref() {
             query
                 .push(" AND (contact_id=")
@@ -751,9 +763,11 @@ impl MailService {
                 DraftFolder::Submissions => "state IN ('queued','sending','smtp_accepted','failed','delivery_unknown')",
                 DraftFolder::Accepted => "state='smtp_accepted'",
                 DraftFolder::Queue => "state IN ('queued','sending')",
-                DraftFolder::Failed => "state='failed'",
+                DraftFolder::Failed => "state='failed' AND handled_at IS NULL",
                 DraftFolder::Unknown => "state='delivery_unknown'",
-                DraftFolder::Bounced => "EXISTS(SELECT 1 FROM mail_delivery_events b WHERE b.outbox_id=d.job_id AND b.action='failed')",
+                DraftFolder::Bounced => "bounced AND handled_at IS NULL",
+                DraftFolder::Handled => "handled_at IS NOT NULL",
+                DraftFolder::Unclassified => "state='smtp_accepted' AND effective_business_purpose IS NULL AND EXISTS(SELECT 1 FROM email_messages e WHERE e.outbox_id=d.job_id)",
             });
         }
         if let Some(keyword) = keyword
@@ -782,7 +796,9 @@ impl MailService {
         let (queue, accepted, failed, unknown) = sqlx::query_as(
             "SELECT COUNT(*) FILTER (WHERE state IN ('queued','sending')),
                     COUNT(*) FILTER (WHERE state='smtp_accepted'),
-                    COUNT(*) FILTER (WHERE state='failed'),
+                    COUNT(*) FILTER (WHERE state='failed' AND NOT EXISTS(
+                        SELECT 1 FROM email_outbox_jobs j WHERE j.draft_id=email_drafts.id
+                        AND j.revision=email_drafts.revision AND j.handled_at IS NOT NULL)),
                     COUNT(*) FILTER (WHERE state='delivery_unknown')
              FROM email_drafts WHERE (?1 IS NULL OR contact_id=?1 OR contact_id IN
                 (SELECT id FROM contacts WHERE merged_into=?1))",
@@ -800,7 +816,7 @@ impl MailService {
 
     async fn pending(&self, offset: u32) -> Result<Reply> {
         let mut rows = sqlx::query(
-            "SELECT * FROM mail_drafts_review WHERE trashed_at IS NULL AND (state='pending_approval' OR approval_expired)
+            "SELECT * FROM mail_drafts_delivery WHERE trashed_at IS NULL AND (state='pending_approval' OR approval_expired)
             ORDER BY updated_at DESC,rowid DESC LIMIT 21 OFFSET ?",
         )
         .bind(i64::from(offset))
@@ -827,24 +843,33 @@ impl MailService {
              EXISTS(SELECT 1 FROM email_messages e JOIN email_outbox_jobs o ON o.id=e.outbox_id
                  JOIN inbox_messages i ON i.reply_to_sent_id=e.id OR (i.reply_to_sent_id IS NULL AND i.thread_id='sent:' || e.id)
                  WHERE o.draft_id=d.id AND i.account_id=e.account_id AND i.contact_id=e.contact_id AND i.message_role='correspondence' AND i.match_state IN ('thread','manual')) has_reply
-             FROM mail_drafts_review d JOIN email_accounts a ON d.account_id=a.id
+             FROM mail_drafts_delivery d JOIN email_accounts a ON d.account_id=a.id
              LEFT JOIN email_draft_decisions r ON r.rowid=(
                 SELECT rowid FROM email_draft_decisions WHERE draft_id=d.id AND operation='reject' ORDER BY rowid DESC LIMIT 1)
              WHERE d.id=?",
         ).bind(id).fetch_optional(&self.pool).await?.ok_or(Failure::Code("mail_not_found"))?;
-        let mut attachments = attachments(&row)?
+        let local_files = attachments(&row)?;
+        let mut attachments = local_files
             .iter()
             .map(attachment_info)
             .collect::<Result<Vec<_>>>()?;
         let ids = attachments::ids(&row)?;
         let mut db = self.pool.acquire().await?;
-        attachments.extend(
-            attachments::select(&mut db, &ids, false)
-                .await?
-                .iter()
-                .map(asset_info),
-        );
+        let assets = attachments::select(&mut db, &ids, false).await?;
         drop(db);
+        attachments.extend(assets.iter().map(asset_info));
+        // Bind approval to exactly the content returned to the reading pane.
+        let review_digest = if matches!(row.get::<&str, _>("state"), "pending_approval" | "approved")
+            && row.get::<bool, _>("account_active") && row.get::<Option<String>, _>("cleaned_on").is_none()
+        {
+            Some(Snapshot {
+                contact_id: row.get("contact_id"), account_id: row.get("account_id"),
+                sender: row.get("email_address"), recipient: row.get("recipient"),
+                subject: row.get("subject"), body: row.get("body_text"),
+                attachments: local_files, assets,
+                reply: reply_drafts::decode(row.get("reply_context_json"))?,
+            }.digest()?)
+        } else { None };
         let approval_attempt = sqlx::query("SELECT id,revision,state,outcome FROM email_approval_attempts WHERE draft_id=? ORDER BY rowid DESC LIMIT 1")
             .bind(id).map(|r: SqliteRow| mail::ApprovalAttempt { id:r.get("id"), revision:r.get("revision"), state:r.get("state"), outcome:r.get("outcome") })
             .fetch_optional(&self.pool).await?;
@@ -856,6 +881,7 @@ impl MailService {
             attempt
         });
         let record = mail::Draft {
+            review_digest,
             approval_attempt,
             rejected_revision: row.get("rejected_revision"),
             recent_events: serde_json::from_str(row.get("recent_events"))
@@ -955,7 +981,9 @@ impl MailService {
                 let (source, current): (Option<String>, Option<String>) = sqlx::query_as(
                     "SELECT business_purpose_source,business_purpose FROM email_drafts WHERE id=?")
                     .bind(&id).fetch_one(&mut *tx).await?;
-                if source.as_deref() == Some("manual") && current.as_deref() != Some(purpose) {
+                if source.as_deref() == Some("manual") && current.as_deref() != Some(purpose)
+                    && !(expected_revision.is_some() && actor.manages_crm(&mut tx).await?)
+                {
                     return Err(Failure::Code("mail_purpose_human_confirmed"));
                 }
             }
@@ -1001,11 +1029,11 @@ impl MailService {
                 asset_ids_json=CASE WHEN ? THEN ? ELSE asset_ids_json END,
                 business_purpose=CASE WHEN ? IS NULL THEN business_purpose ELSE nullif(?,'') END,
                 business_purpose_source=CASE WHEN ? IS NULL THEN business_purpose_source
-                  WHEN business_purpose_source='manual' AND ?='agent' THEN business_purpose_source ELSE ? END,
+                  WHEN business_purpose_source='manual' AND business_purpose IS nullif(?,'') THEN business_purpose_source ELSE ? END,
                 revision=revision+1,state='draft',updated_at=unixepoch() WHERE id=? AND trashed_at IS NULL AND state IN ('draft','pending_approval','approved')")
                 .bind(input.contact_id).bind(input.account_id).bind(input.recipient).bind(input.subject.trim()).bind(input.body)
                 .bind(replace).bind(encoded).bind(replace).bind(encoded_ids)
-                .bind(&input.business_purpose).bind(&input.business_purpose).bind(&input.business_purpose).bind(actor.source.as_str()).bind(actor.source.as_str())
+                .bind(&input.business_purpose).bind(&input.business_purpose).bind(&input.business_purpose).bind(&input.business_purpose).bind(actor.source.as_str())
                 .bind(&id).execute(&mut *tx).await?.rows_affected()
         } else {
             let context = context
@@ -1087,6 +1115,7 @@ fn agent_actor() -> crate::crm::Actor<'static> {
 
 fn response(result: Result<Reply>) -> Response {
     match result {
+        Err(Failure::Crm(error)) => crate::crm::response(Err(error)),
         Ok(data) => Response::Mail {
             data: Box::new(data),
         },
@@ -1101,6 +1130,12 @@ fn new_id() -> String {
     Uuid::new_v4().to_string()
 }
 
+// Only scoped to an authenticated local MCP management call, never to desktop
+// requests or spawned background work. Reused account/policy helpers audit here.
+tokio::task_local! {
+    static MANAGEMENT_REQUEST: Option<String>;
+}
+
 async fn audit(
     db: &mut SqliteConnection,
     source: Source,
@@ -1108,6 +1143,10 @@ async fn audit(
     id: &str,
     action: &str,
 ) -> Result<()> {
+    if let Ok(request) = MANAGEMENT_REQUEST.try_with(Clone::clone) {
+        return audit_as(db, Source::Agent, ftw_ipc::agent::LOCAL_AGENT_ID, entity,
+                        id, action, request.as_deref()).await;
+    }
     let actor = match source {
         Source::Manual => "desktop-user",
         Source::Agent => "mcp",
@@ -1179,6 +1218,14 @@ fn protect_password(password: &str) -> Result<Vec<u8>> {
 
 fn draft_row(row: SqliteRow) -> mail::DraftRow {
     mail::DraftRow {
+        handled_at: row.get("handled_at"),
+        handling_revision: row.get("handling_revision"),
+        bounced: row.get("bounced"),
+        bounce_message_id: row.get("bounce_message_id"),
+        bounce_status: row.get("bounce_status"),
+        bounce_reason: row.get("bounce_reason"),
+        bounce_origin: row.get("bounce_origin"),
+        submission_source: row.get("submission_source"),
         data_epoch: row.get("data_epoch"),
         trashed_at: row.get("trashed_at"),
         manual_review_required: row.get("manual_review_required"),
@@ -1316,10 +1363,13 @@ async fn check_suppression(db: &mut SqliteConnection, recipient: &str) -> Result
     )
     .bind(&normalized)
     .bind(domain)
-    .fetch_one(db)
+    .fetch_one(&mut *db)
     .await?;
     if suppressed {
         return Err(Failure::Code("recipient_suppressed"));
+    }
+    if sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM ops_invalid_addresses WHERE normalized=?)").bind(&normalized).fetch_one(db).await? {
+        return Err(Failure::Code("recipient_invalid_address"));
     }
     Ok(())
 }

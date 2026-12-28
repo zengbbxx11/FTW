@@ -1,3 +1,4 @@
+import { OpportunityButton } from '../crm/OpportunityEntry'
 import type { ActivityMail } from '../crm/activityMail'
 import { ActivityOrigin } from './ActivityOrigin'
 import { DraftReview, DraftChanges, Resubmit, attachmentChange, origin, type DraftChange } from './DraftReview'
@@ -11,10 +12,11 @@ import { Select } from '../ui/Select'
 import { useLeave, usePendingEdit } from '../ui/LeaveGuard'
 import { rememberWorkspace, restoreWorkspace, type WorkspaceReturn } from '../ui/workspaceReturn'
 import { Activity, useDeferredValue, useEffect, useId, useRef, useState } from 'react'
+import { send } from '../data/api'
 import type { JobPosition, TaskLookup } from '../data/AgentRuns'
 import { Archive, Bot, Ban, ChevronDown, Maximize2, Minimize2, ChartColumn, CircleAlert, CircleHelp, Clock, FilePenLine, FolderOpen, Inbox, List, Mail, Paperclip, Pencil, Plus, RefreshCw, Send, Settings, ShieldCheck, Trash2, UserRound, type LucideIcon } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { activityTypes, dateLabel, outreachLabels, request, sourceLabel, stages, type Contact } from '../crm/api'
+import { activityCaption, addressIssueLabel, dateLabel, outreachLabels, request, sourceLabel, stages, type Contact } from '../crm/api'
 import { ConfirmButton, Empty, Field, Pagination } from '../crm/components'
 import { useSavedViews } from '../crm/SavedViews'
 import { AgentMail } from './AgentMail'
@@ -25,7 +27,7 @@ import type { ReplyTarget } from './inboxApi'
 import { ExternalSent } from './ExternalSent'
 import { DraftAttachments, FileIndex } from './DraftAttachments'
 import { useDraftAttachments, fileNote, fileNumber, fileWeight } from './useDraftAttachments'
-import { mailCall, mailError, mailPurposes, type Purpose, type Draft, type DraftFolder, type DraftInput } from './api'
+import { mailCall, mailError, mailPurposes, type Purpose, type Draft, type DraftRow, type DraftFolder, type DraftInput } from './api'
 import { AttachmentList, sourceFilename, type AttachmentLocation } from './AttachmentActions'
 import { MailTime, MailSearch, MailStatus } from './MailWorkspace'
 import { DraftTemplatePicker, Templates } from './Templates'
@@ -42,7 +44,9 @@ const folders: Record<Folder, { label: string; icon: LucideIcon }> = {
   submissions: { label: '全部提交记录', icon: List },
   failed: { label: '发送失败', icon: CircleAlert },
   unknown: { label: '结果未知', icon: CircleHelp },
+  handled: { label: '已处理异常', icon: Archive },
   bounced: { label: '已退信', icon: Archive },
+  unclassified: { label: '用途待分类', icon: CircleHelp },
   review: { label: '客户来信待核对', icon: Mail },
   records: { label: '全部发信记录', icon: List },
   accounts: { label: '发件账户', icon: Settings },
@@ -52,12 +56,18 @@ const folders: Record<Folder, { label: string; icon: LucideIcon }> = {
   templates: { label: '邮件模板', icon: FilePenLine },
 }
 const messageFolders: Folder[] = ['inbox', 'review', 'drafts', 'returned', 'trash', 'external-sent']
-const recordFolders: Folder[] = ['records', 'queue', 'accepted', 'failed', 'unknown', 'bounced']
+const recordFolders: Folder[] = ['records', 'queue', 'accepted', 'failed', 'unknown', 'bounced', 'handled', 'unclassified']
 const settingsFolders: Folder[] = ['accounts', 'imap', 'agent', 'suppression', 'templates']
 const queueMetrics = [
-  ['queue', '队列中', '等待或正在提交'], ['accepted', 'SMTP 已接受', '已由 SMTP 服务器接受'],
-  ['failed', '发送失败', '检查错误原因'], ['unknown', '提交结果未知', '先核对发件记录'],
+  ['queue', '队列中', '等待或正在提交'], ['accepted', 'SMTP 已接受', '含接受后退信的提交'],
+  ['failed', '发送失败', '未处理的失败记录'], ['unknown', '提交结果未知', '先核对发件记录'],
 ] as const
+
+function submissionLabel(row: DraftRow) {
+  if (!row.job_id) return sourceLabel(row.source)
+  if (row.submission_source === 'agent') return row.agent_name || 'Agent 提交'
+  return row.submission_source === 'manual' ? '人工提交' : '提交人待核实'
+}
 
 function isOutbound(folder: Folder): folder is DraftFolder | 'records' {
   return folder !== 'inbox' && folder !== 'review' && folder !== 'external-sent' && !settingsFolders.includes(folder)
@@ -67,7 +77,7 @@ function ErrorNotice({ error }: { error: unknown }) {
   return <p className="alert error" role="alert">{mailError(error)}</p>
 }
 
-type ReviewResult = '已重新提交审核' | '已驳回' | '已移入回收站' | '已恢复草稿' | '已加入发件队列'
+type ReviewResult = '已移至已处理异常' | '已恢复待处理' | '已重新提交审核' | '已驳回' | '已移入回收站' | '已恢复草稿' | '已加入发件队列'
 type MailSelection = { id: string; editing: boolean; receipt?: { label: ReviewResult; order: string[] } }
 
 export function MailCenter({ initialAccount, activityMail, taskEntry, returnTask, initialContact, inboxContact, draftContact, initialDraftId, initialOffset, initialMessageId, initialAttachment, initialInbox, initialFolder, reviewInbox, pickContact, openContact, openTask, returnCustomer, openUnreplied, showAnalysis, onFolderChange }: {
@@ -93,7 +103,7 @@ export function MailCenter({ initialAccount, activityMail, taskEntry, returnTask
   const [linkedMessage, setLinkedMessage] = useState(initialMessageId)
   const keyword = useDeferredValue(input.trim())
   const outbound = isOutbound(folder)
-  const queueArea = !compose && (queueMetrics.some(([key]) => key === folder) || folder === 'bounced' || folder === 'submissions')
+  const queueArea = !compose && (queueMetrics.some(([key]) => key === folder) || folder === 'bounced' || folder === 'handled' || folder === 'unclassified' || folder === 'submissions')
   const reviewArea = !compose && folder === 'review'
   const accountsArea = !compose && (folder === 'accounts' || folder === 'imap')
   const templatesArea = !compose && folder === 'templates'
@@ -215,7 +225,7 @@ export function MailCenter({ initialAccount, activityMail, taskEntry, returnTask
         setReplyTarget(undefined)
       }} />
         : compose && initialContact ? <DraftForm contact={initialContact} saved={openDraft} close={() => switchFolder(folder)} />
-        : accountsArea ? <Accounts key={folder} initialAccount={initialAccount} initialTab={folder === 'imap' ? 'imap' : 'smtp'} />
+        : accountsArea ? <Accounts key={folder} initialAccount={initialAccount} initialTab={folder === 'imap' ? 'imap' : 'smtp'} manageLimits={() => selectFolder('agent')} />
         : templatesArea ? <Templates />
         : folder === 'agent' ? <AgentMail manageSuppression={() => selectFolder('suppression')} showRecords={() => selectFolder('records')} />
         : folder === 'suppression' ? <SuppressionSettings />
@@ -258,7 +268,7 @@ export function MailCenter({ initialAccount, activityMail, taskEntry, returnTask
                   <td><button type="button" className="text-button" data-mail-row="" aria-pressed={current?.id === row.id} onClick={() => leave(() => openDraft(row.id))}>{row.subject || '（无主题）'}</button>
                     <small>{row.recipient}</small></td>
                   <td><MailStatus row={row} bounced={folder === 'bounced'} /></td>
-                  <td>{dateLabel(row.updated_at)}<small>{row.agent_name || sourceLabel(row.source)}</small></td>
+                  <td>{dateLabel(row.updated_at)}<small>{submissionLabel(row)}</small></td>
                 </tr>)}</tbody>
               </table> : page.map(row => <button type="button" className="mail-list-item" data-mail-row="" aria-pressed={current?.id === row.id} key={row.id} onClick={() => leave(() => openDraft(row.id))}>
                 <span className="mail-list-content">
@@ -266,7 +276,7 @@ export function MailCenter({ initialAccount, activityMail, taskEntry, returnTask
                   <MailTime epoch={row.updated_at} />
                   <small title={row.recipient}>{row.recipient}</small>
                   <MailStatus row={row} bounced={folder === 'bounced'} />
-                  <small title={row.agent_name || sourceLabel(row.source)}>{row.agent_name || sourceLabel(row.source)}</small>
+                  <small title={submissionLabel(row)}>{submissionLabel(row)}</small>
                 </span>
               </button>)}
             </div>
@@ -562,9 +572,9 @@ function DraftForm({ contact, existing, refreshError, reply, saved, close }: {
       <section><h3><Clock aria-hidden="true" />最近跟进</h3>
         {overview.isPending && <p role="status">正在读取…</p>}
         {overview.isError && <p role="alert">暂时无法读取跟进记录。</p>}
-        {overview.data && !overview.data.record.activities.length && <p>暂无跟进记录。</p>}
+        {overview.data && !overview.data.record.activities.length && <p>暂无可显示的跟进摘要。</p>}
         {overview.data?.record.activities.slice(0, 4).map(event =>
-          <div key={event.id}><p>{dateLabel(event.occurred_at)} · {activityTypes[event.event_type as keyof typeof activityTypes] ?? event.event_type}</p>{event.summary}</div>)}
+          <div key={event.id}><p>{dateLabel(event.occurred_at)} · {activityCaption(event)}</p>{event.summary}</div>)}
       </section>
       <button type="button" className="text-button" onClick={() => focusBody()}>返回写信正文 ↑</button>
     </aside>}
@@ -626,9 +636,10 @@ function DraftView({ activityMail, taskEntry, returnTask, id, attachment, editin
   const record = draft.data?.kind === 'draft' ? draft.data.record : undefined
   const transition = useMutation({
     onMutate: () => pin(id),
-    mutationFn: async (action: { revision: number; data_epoch: string } | 'open_approval' | 'send_approved') => {
+    mutationFn: async (action: { revision: number; data_epoch: string } | 'approve_reviewed' | 'send_approved') => {
       if (typeof action === 'object') return mailCall({ action: 'request_approval', id, expected: action }, 'saved')
-      if (action === 'open_approval') return mailCall({ action, id }, 'approval_opened')
+      if (action === 'approve_reviewed') return mailCall({ action, id, digest: record!.review_digest!,
+        expected: { revision: record!.revision, data_epoch: record!.data_epoch } }, 'saved')
       return mailCall({ action, id }, 'queued')
     },
     onSuccess: async (_, action, order) => {
@@ -642,6 +653,17 @@ function DraftView({ activityMail, taskEntry, returnTask, id, attachment, editin
   const classify = useMutation({
     mutationFn: (purpose: Purpose | null) => mailCall({ action: 'set_business_purpose', job_id: record!.job_id!, expected_revision: record!.business_purpose_revision, purpose }, 'saved'),
     onSuccess: async () => { await Promise.all([cache.invalidateQueries({ queryKey: ['mail-draft', id] }), cache.invalidateQueries({ queryKey: ['mail-drafts'] }), cache.invalidateQueries({ queryKey: ['contacts'] }), cache.invalidateQueries({ queryKey: ['development-overview'] })]) },
+  })
+  const handling = useMutation({
+    onMutate: () => pin(id),
+    mutationFn: () => send({ action: 'update_mail_job', job_id: record!.job_id!,
+      job_action: record!.handled_at ? 'unarchive' : 'archive',
+      expected_revision: record!.handling_revision, expected_epoch: record!.data_epoch }, 'mail_job_updated'),
+    onSuccess: (reply, _, order) => complete(id, reply.state === 'archived' ? '已移至已处理异常' : '已恢复待处理', order),
+    onSettled: async () => {
+      await Promise.all(['mail-drafts', 'mail-queue-summary', 'agent-run-mail', 'agent-runs', 'mail-draft', 'quality']
+        .map(key => cache.invalidateQueries({ queryKey: key === 'mail-draft' ? [key, id] : [key] })))
+    },
   })
   const decision = useMutation({
     onMutate: () => pin(id),
@@ -698,6 +720,10 @@ function DraftView({ activityMail, taskEntry, returnTask, id, attachment, editin
       <div><MailStatus row={record} bounced={bounced} /><h2>{record.subject}</h2>
         <p className="muted">{record.reply_to_inbox_id ? '会话回复 · ' : ''}{record.has_reply ? '已有回复 · ' : ''}修订 {record.revision} · {origin(record)}</p></div>
       <div className="row-actions">
+        {record.job_id && (record.state === 'failed' || record.bounced) &&
+          <button className="button" type="button" disabled={handling.isPending || draft.isError} onClick={() => handling.mutate()}>
+            <Archive aria-hidden="true" />{record.handled_at ? '恢复待处理' : '标为已处理'}</button>}
+        {record.state === 'smtp_accepted' && <OpportunityButton contact={record.contact_id} mail={record.id} />}
         <button className="button" onClick={() => inspect(() => openContact(record.contact_id))}><UserRound aria-hidden="true" />打开客户</button>
         {!actionable && record.attachments.length > 0 && <button type="button" className="button" onClick={() => {
           attachmentsHeading.current?.focus({ preventScroll: true })
@@ -706,6 +732,9 @@ function DraftView({ activityMail, taskEntry, returnTask, id, attachment, editin
         {record.thread_id && <button className="button" onClick={() => inspect(() => setHistory(true))}><Mail aria-hidden="true" />邮件往来</button>}
       </div>
     </div>
+    {handling.isError && <ErrorNotice error={handling.error} />}
+    {record.job_id && (record.state === 'failed' || record.bounced) && <p className="muted">
+      {record.handled_at ? '已处理 · ' + dateLabel(record.handled_at) : '核对后可移至“已处理异常”'}。保留原始投递结果，不会重发。</p>}
     {actionable && <div className="draft-checks" aria-label="当前修订核对">
       <span><ShieldCheck aria-hidden="true" />{record.state === 'draft' ? '草稿待提交' :
         expired ? '批准已过期' : record.state === 'approved' ? '当前版本已批准' : '待人工确认'}</span>
@@ -735,6 +764,8 @@ function DraftView({ activityMail, taskEntry, returnTask, id, attachment, editin
     </div>}
     <DraftReview record={record} />
     {record.trashed_at && <p role="status" className="muted">这封邮件在回收站，恢复后可继续编辑或提交审核。</p>}
+    {actionable && (record.state === 'pending_approval' || expired) && <p className="muted">
+      核对收发地址、正文和附件后，点击批准即授权工作台或 Agent 在 30 分钟内提交此版本。批准本身不会发信。</p>}
     {waiting && <p role="status" className="alert warning">等待你在 FTW 的 Windows 审批窗口确认。</p>}
     {!record.account_active && ['draft', 'pending_approval', 'approved'].includes(record.state) &&
       <p role="status" className="alert warning">发件账户已删除。请编辑草稿并选择其他发件账户。</p>}
@@ -769,7 +800,9 @@ function DraftView({ activityMail, taskEntry, returnTask, id, attachment, editin
         panel.current?.scrollIntoView({ block: 'start' })
       }} />
     {!queueArea && record.outcome && record.state !== 'smtp_accepted' && <ErrorNotice error={record.outcome} />}
-    {record.state === 'smtp_accepted' && <p className="muted">SMTP 服务器已接受提交。送达与回复状态以邮件服务为准。</p>}
+    {record.job_id && <p className="muted">FTW 提交方式 · {submissionLabel(record)}</p>}
+    {record.bounced ? <p className="alert warning">SMTP 接受后退信 · {record.bounce_origin === 'reviewed' ? '核对原件后关联' : '投递报告'} {record.bounce_status}。{addressIssueLabel(record.bounce_reason)}</p> :
+      record.state === 'smtp_accepted' && <p className="muted">SMTP 服务器已接受提交，尚不能确认送达。</p>}
     {(actionable || record.trashed_at || rejecting) && <footer className="draft-controls">
       {rejecting ? <form ref={focusRejection} onSubmit={event => { event.preventDefault(); if (canReject) decision.mutate('reject') }}>
         {reviewChanged ? <p role="alert">邮件版本或状态已变化。请保留需要的说明，取消后重新核对。</p>
@@ -793,7 +826,7 @@ function DraftView({ activityMail, taskEntry, returnTask, id, attachment, editin
               submit={requestReview} />
           : <button className="button primary" disabled={transition.isPending || decision.isPending || draft.isError} onClick={requestReview}>提交审核</button>)}
         {record.account_active && actionable && (record.state === 'pending_approval' || (record.state === 'approved' && expired)) &&
-          <button className="button primary" disabled={transition.isPending || decision.isPending || waiting} onClick={() => transition.mutate('open_approval')}>{expired ? '重新审核' : '人工批准'}</button>}
+          <button className="button primary" disabled={!record.review_digest || draft.isError || transition.isPending || decision.isPending || waiting} onClick={() => transition.mutate('approve_reviewed')}>{expired ? '重新审核' : '人工批准'}</button>}
         {record.account_active && actionable && record.state === 'approved' && !expired &&
           <ConfirmButton key={reviewVersion} label={`将修订 ${record.revision}「${record.subject}」加入发件队列？收件人 ${record.recipient}，共 ${record.attachments.length} 个附件。`} disabled={transition.isPending || decision.isPending || draft.isError}
             onConfirm={() => transition.mutate('send_approved')}>发送已批准版本</ConfirmButton>}

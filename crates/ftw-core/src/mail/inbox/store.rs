@@ -390,6 +390,7 @@ async fn link_contact(
             return Err(Failure::Code("mail_link_changed"));
         }
     }
+    let versioned_review = expected.is_some() && expected_handling_revision.is_some();
     if let Some(expected) = expected {
         let current: (Option<String>, String) =
             sqlx::query_as("SELECT contact_id,match_state FROM inbox_messages WHERE id=?")
@@ -410,7 +411,9 @@ async fn link_contact(
     if !allowed {
         return Err(Failure::Code("crm_not_found"));
     }
-    if matches!(actor.source, Source::Agent) {
+    if matches!(actor.source, Source::Agent)
+        && !(versioned_review && actor.manages_crm(&mut tx).await?)
+    {
         let unambiguous: bool = sqlx::query_scalar(&format!(
             "SELECT EXISTS(SELECT 1 FROM inbox_messages i WHERE i.id=? AND {NEEDS_REVIEW}
                AND i.match_state IN ('pending','contact') AND i.message_role='correspondence'
@@ -432,6 +435,10 @@ async fn link_contact(
 pub(super) async fn apply_link(
     tx: &mut SqliteConnection, id: &str, contact: &str, actor: crate::crm::Actor<'_>, record_activity: bool,
 ) -> Result<()> {
+    if sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM mail_delivery_events WHERE inbox_id=? AND review_thread_id IS NOT NULL)")
+        .bind(id).fetch_one(&mut *tx).await? {
+        return Err(Failure::Code("mail_discovery_read_only"));
+    }
     let updated = sqlx::query(
         "UPDATE inbox_messages SET thread_id=CASE WHEN contact_id IS ? THEN thread_id ELSE 'inbox:' || id END,
          reply_to_sent_id=CASE WHEN contact_id IS ? THEN reply_to_sent_id END,
@@ -805,7 +812,11 @@ pub(super) fn body_page(raw: &[u8], offset: u32) -> Result<Reply> {
         .parse(raw)
         .ok_or(Failure::Code("imap_download_incomplete"))?;
     let text = mail.body_text(0).unwrap_or_default();
-    let text = clip(&text, text.len());
+    text_page(&text, offset)
+}
+
+pub(super) fn text_page(text: &str, offset: u32) -> Result<Reply> {
+    let text = clip(text, text.len());
     let start = offset as usize;
     if !text.is_char_boundary(start) {
         return Err(Failure::Code("invalid_mail_field"));

@@ -4,6 +4,7 @@ import { ArrowRight, Ban, Bot, Check, CircleCheck, ClipboardCheck, FileUp, LockK
 import { usePendingEdit } from '../ui/LeaveGuard'
 import { Field } from '../crm/components'
 import { AutomationPanel } from './Automation'
+import type { AccountLimitChange, SendQuota } from './api'
 import { chooseMailAssets, mailCall, mailError, mailPurposes as purposes, type Account, type AgentMailPolicy, type MailCommand, type RegisteredAgent } from './api'
 
 type SettingsCommand = Extract<MailCommand, {
@@ -31,6 +32,7 @@ export function AgentMail({ manageSuppression, showRecords }: { manageSuppressio
       if (command.action === 'set_agent_mail_policy') setPolicyNotice('发送权限已保存并生效。')
       if (command.action === 'set_agent_paused') setPolicyNotice(command.paused ? 'Agent 已暂停。' : 'Agent 已恢复。')
       await Promise.all([cache.invalidateQueries({ queryKey: ['agent-mail-settings'] }),
+        command.action === 'set_agent_mail_policy' && command.account_limits.length > 0 && cache.invalidateQueries({ queryKey: ['mail-accounts'] }),
         cache.invalidateQueries({ queryKey: ['mail-assets'] })])
     },
   })
@@ -45,7 +47,8 @@ export function AgentMail({ manageSuppression, showRecords }: { manageSuppressio
       {current && accounts.data ? <PolicyEditor key={current.policy.revision} policy={current.policy} accounts={accounts.data.rows}
         agents={current.agents.filter(agent => !agent.revoked)}
         available={current.automatic_available} busy={change.isPending}
-        save={(policy, agent_ids) => change.mutate({ action: 'set_agent_mail_policy', policy, agent_ids })} />
+        quotas={current.quotas ?? []}
+        save={(policy, agent_ids, account_limits, done) => change.mutate({ action: 'set_agent_mail_policy', policy, agent_ids, account_limits }, { onSuccess: done })} />
         : settings.isPending || accounts.isPending ? <section className="panel">正在读取发信权限…</section> : null}
       <aside className="agent-rules" aria-label="发信规则与记录">
         <section className="panel">
@@ -101,23 +104,35 @@ export function AgentMail({ manageSuppression, showRecords }: { manageSuppressio
 
 const modeName = { automatic: '持续授权自动发送', manual: '人工逐封审批', disabled: '禁止 Agent 发送' }
 
-function PolicyEditor({ policy, accounts, agents, available, busy, save }: {
-  policy: AgentMailPolicy; accounts: Account[]; agents: RegisteredAgent[]; available: boolean; busy: boolean; save: (policy: AgentMailPolicy, ids: string[]) => void
+function PolicyEditor({ policy, accounts, agents, available, busy, quotas, save }: {
+  policy: AgentMailPolicy; accounts: Account[]; agents: RegisteredAgent[]; available: boolean; busy: boolean; quotas: SendQuota[]
+  save: (policy: AgentMailPolicy, ids: string[], limits: AccountLimitChange[], done: () => void) => void
 }) {
   const firstSetup = policy.revision === 1 && policy.mode === 'manual' && available
   const [value, setValue] = useState(policy)
+  const [limits, setLimits] = useState<AccountLimitChange[]>([])
+  function editLimit(quota: SendQuota, daily_limit: number) {
+    setLimits(current => {
+      const id = quota.account_id
+      const next = current.filter(entry => entry.id !== id)
+      const expected_limit = current.find(entry => entry.id === id)?.expected_limit ?? quota.account_limit
+      if (daily_limit !== expected_limit) next.push({ id, expected_limit, daily_limit })
+      return next
+    })
+  }
   const [ids, setIds] = useState<string[] | null>(() => firstSetup ? null : agents.filter(agent => agent.automatic).map(agent => agent.id))
   const [accountIds, setAccountIds] = useState<string[] | null>(() => firstSetup ? null : policy.accounts)
   const selected = (ids ?? agents.map(agent => agent.id)).filter(id => agents.some(agent => agent.id === id))
   const selectedAccounts = (accountIds ?? accounts.map(account => account.id)).filter(id => accounts.some(account => account.id === id))
   const incomplete = value.mode === 'automatic' && (!available || !selected.length || !selectedAccounts.length || !value.purposes.length)
   const savedAgents = agents.filter(agent => agent.automatic).map(agent => agent.id)
-  const changed = value.mode !== policy.mode || (value.mode === 'automatic' && (
+  const changed = limits.length > 0 || value.mode !== policy.mode || (value.mode === 'automatic' && (
     value.task_limit !== policy.task_limit || value.daily_limit !== policy.daily_limit ||
     value.interval_seconds !== policy.interval_seconds || value.purposes.join() !== policy.purposes.join() ||
     selectedAccounts.join() !== policy.accounts.join() || selected.join() !== savedAgents.join()))
   usePendingEdit('Agent 发信权限', changed, busy)
   function reset() {
+    setLimits([])
     setValue(policy)
     setIds(firstSetup ? null : savedAgents)
     setAccountIds(firstSetup ? null : policy.accounts)
@@ -134,7 +149,12 @@ function PolicyEditor({ policy, accounts, agents, available, busy, save }: {
     setValue(previous => ({ ...previous, purposes: previous.purposes.includes(entry)
       ? previous.purposes.filter(item => item !== entry) : [...previous.purposes, entry] }))
   }
-  return <form className="panel agent-policy-form" onSubmit={event => { event.preventDefault(); if (!incomplete) save({ ...value, accounts: selectedAccounts }, selected) }}>
+  const active = available && policy.mode === 'automatic' && agents.some(agent => agent.automatic && !agent.paused)
+  const stale = limits.some(entry => quotas.find(q => q.account_id === entry.id)?.account_limit !== entry.expected_limit)
+  return <form className="panel agent-policy-form" onSubmit={event => {
+    event.preventDefault()
+    if (!incomplete && !stale && changed) save(value.mode === 'automatic' ? { ...value, accounts: selectedAccounts } : { ...policy, mode: value.mode }, selected, limits, () => setLimits([]))
+  }}>
     <h2><Mail aria-hidden="true" />发送模式</h2>
     <div className="policy-current">
       <strong>当前生效 · {modeName[policy.mode]}{changed && ' · 下方有未保存修改'}</strong>
@@ -170,13 +190,44 @@ function PolicyEditor({ policy, accounts, agents, available, busy, save }: {
         <div className="agent-policy-pills">{Object.entries(purposes).map(([code,label]) => <label key={code}>
           <input type="checkbox" checked={value.purposes.includes(code)} onChange={() => togglePurpose(code)} />{label}
         </label>)}</div>
-        <div className="form-grid">{([
-          ['task_limit','每任务上限',1,20], ['daily_limit','每邮箱近 24 小时上限',1,30], ['interval_seconds','最短发送间隔（秒）',60,3600],
-        ] as const).map(([key,label,min,max]) => <Field key={key} label={label}><input type="number" min={min} max={max}
-          value={value[key]} required onChange={event => setValue({ ...value, [key]: event.target.valueAsNumber })} /></Field>)}</div>
       </>}
+      <h3>近 24 小时发送额度</h3>
+      <p className="muted">账户总额度包含人工和 Agent 发送，排队邮件会预占名额。下方用量按当前生效的设置计算。</p>
+      {value.mode === 'automatic' && <div className="form-grid">{([
+          ['daily_limit','Agent 每邮箱上限（1–100）',1,100], ['task_limit','每任务上限',1,20], ['interval_seconds','最短发送间隔（秒）',60,3600],
+        ] as const).map(([key,label,min,max]) => <Field key={key} label={label}><input type="number" min={min} max={max}
+          value={Number.isNaN(value[key]) ? '' : value[key]} required onChange={event => setValue({ ...value, [key]: event.target.valueAsNumber })} /></Field>)}</div>}
+      {accounts.map(account => {
+        const quota = quotas.find(q => q.account_id === account.id)
+        if (!quota) return <p key={account.id} role="status">{account.email} 的额度暂不可用</p>
+        const limit = limits.find(entry => entry.id === account.id)?.daily_limit ?? quota.account_limit
+        const authorized = active && policy.accounts.includes(account.id)
+        const release = authorized ? quota.next_release_at : quota.account_next_release_at
+        const canMatch = value.mode === 'automatic' && selectedAccounts.includes(account.id) &&
+          Number.isInteger(value.daily_limit) && value.daily_limit <= 100 && value.daily_limit > limit
+        return <section key={account.id} className="sender-quota" aria-label={account.email}>
+          <div className="sender-quota-usage">
+            <strong>{account.email}</strong>
+            <span>账户已用 {quota.account_used} / {quota.account_limit} · 排队 {quota.account_queued} · 剩余 {quota.account_remaining} 封</span>
+            {authorized && <span>Agent 已用 {quota.agent_used} / {policy.daily_limit} · 排队 {quota.agent_queued} · 剩余 {quota.agent_remaining} 封</span>}
+            {authorized && <strong>Agent 实际可入队 {quota.remaining} 封</strong>}
+            {release ? <span>下次释放 {new Date(release * 1000).toLocaleString()}</span>
+              : (authorized ? quota.remaining : quota.account_remaining) === 0 && <span>额度已被排队邮件占用，释放时间待定</span>}
+          </div>
+          <Field label="账户总上限（1–500）"><input type="number" min={1} max={500} required
+            aria-label={account.email + ' 账户总上限'} value={Number.isNaN(limit) ? '' : limit}
+            onChange={event => editLimit(quota, event.target.valueAsNumber)} /></Field>
+          {canMatch && <div className="sender-quota-match">
+            账户总上限低于 Agent 上限。
+            <button type="button" className="text-button" onClick={() => editLimit(quota, value.daily_limit)}>将账户上限同步为 {value.daily_limit} 封</button>
+          </div>}
+        </section>
+      })}
+      {!accounts.length && value.mode !== 'automatic' && <p className="muted">添加发件账户后可在此设置总额度。</p>}
+      {stale && <p role="alert" className="alert warning">账户额度已在其他地方修改，请撤销本次修改后重新核对。</p>}
       {changed && <section className="policy-review" aria-label="权限变更预览">
-        <strong>尚未保存 · {modeName[policy.mode]} → {modeName[value.mode]}</strong>
+        <strong>尚未保存{value.mode !== policy.mode && ' · ' + modeName[policy.mode] + ' → ' + modeName[value.mode]}</strong>
+        {limits.map(entry => <p key={entry.id}>{accounts.find(a => a.id === entry.id)?.email} 账户总上限由 {entry.expected_limit} 封改为 {Number.isNaN(entry.daily_limit) ? '待填写' : entry.daily_limit + ' 封'}</p>)}
         {value.mode === 'automatic' ? <>
           <p>保存后，符合持续授权和 Core 限制的单收件人邮件可直接提交。</p>
           <dl>
@@ -189,7 +240,7 @@ function PolicyEditor({ policy, accounts, agents, available, busy, save }: {
       </section>}
       <div className="form-footer">
         {changed && <button type="button" className="button" onClick={reset}>撤销本次修改</button>}
-        <button className="button primary" disabled={incomplete || busy}>
+        <button className="button primary" disabled={incomplete || busy || stale || !changed}>
         <Check aria-hidden="true" />{busy ? '正在保存…' : '保存发送权限'}
       </button></div>
     </fieldset>

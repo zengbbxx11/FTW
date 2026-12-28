@@ -17,6 +17,14 @@ pub async fn update(
     if targets.is_empty() || targets.len() > 1000 {
         return Err(Error::Invalid("cell_targets"));
     }
+    if field == "priority" {
+        let priority = match value {
+            "1" => true,
+            "0" => false,
+            _ => return Err(Error::Invalid("cell_value")),
+        };
+        return super::priority::set(pool, actor, targets, priority).await;
+    }
     let state_field = matches!(field, "stage" | "level" | "sample");
     if state_field {
         let (column, value) = state_value(field, value.to_owned())?;
@@ -100,13 +108,13 @@ pub async fn update_scope(
     value: String,
 ) -> Result<Reply> {
     if field == "priority" {
-        super::priority::require_manual(actor)?;
         let priority = match value.as_str() {
             "1" => true,
             "0" => false,
             _ => return Err(Error::Invalid("cell_value")),
         };
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        if !actor.manages_crm(&mut tx).await? { return Err(Error::ReadOnly); }
         let mut query = contacts::matching_targets_query(&mut tx, actor, filters).await?;
         let targets: Vec<ScopeTarget> = query.build_query_as().fetch_all(&mut *tx).await?;
         if targets.is_empty() || fingerprint(&targets)? != expected {

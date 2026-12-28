@@ -1,3 +1,5 @@
+import { OperationsButton } from './OperationsEntry'
+import { OpportunityButton } from './OpportunityEntry'
 import { initialShipments, OrderViews, ShipmentRegister, TrackingNumber, type ShipmentTarget } from './ShipmentRegister'
 import { OrderReview, orderFields } from './OrderReview'
 import { BatchQuantities, DecimalEntry, ProductLines } from './OrderEntry'
@@ -83,6 +85,12 @@ export function CustomerOrders({ openAttachment, query, summary, contact, initia
   const linking = links?.order
   const pendingFocus = useRef<{ order: string; batch?: string } | null>(null)
   const migration = useQuery({ queryKey: ['orders', 'migration-report'], queryFn: () => orderCall({ action: 'migration_report' }, 'migration_report') })
+  const report = migration.data?.report
+  const totals = report ? [
+    Number(report.stage_contacts) > 0 && '迁移时转换旧阶段 ' + report.stage_contacts + ' 位客户',
+    Number(report.legacy_orders_created) > 0 && '历史样品单 ' + report.legacy_orders_created + ' 张',
+    Number(report.unassigned_sample_activities) > 0 && '未关联的样品跟进 ' + report.unassigned_sample_activities + ' 条',
+  ].filter(Boolean).join(' · ') : ''
   const cache = useQueryClient()
   const mutation = useMutation({ mutationFn: (command: OrderCommand) => orderCall(command, 'saved'),
     onSuccess: async (result, command) => {
@@ -221,12 +229,12 @@ export function CustomerOrders({ openAttachment, query, summary, contact, initia
       <label><input type="checkbox" checked={includeArchived} disabled={mutation.isPending} onChange={event => setIncludeArchived(event.target.checked)} />显示归档单据</label></div>
     <div className="order-guidance">
       <span>单据和寄送批次分别记录进度，客户阶段保持独立。</span>
-      {migration.data && <details className="order-migration"><summary>查看历史资料迁移情况</summary>
-        <p>旧阶段已转换 {String(migration.data.report.stage_contacts ?? 0)} 位客户；已整理 {String(migration.data.report.legacy_orders_created ?? 0)} 张历史样品单；尚有 {String(migration.data.report.unassigned_sample_activities ?? 0)} 条样品跟进未关联。</p>
-        <p>旧“样品推进中”已并入“报价跟进”，以下视图的匹配范围可能扩大：{Array.isArray(migration.data.report.affected_views) && migration.data.report.affected_views.length
-          ? migration.data.report.affected_views.map((view: { name: string }) => view.name).join('、') : '无'}。</p>
-        {Array.isArray(migration.data.report.issues) && migration.data.report.issues.map((issue: { contact_name: string; detail: string }, index: number) => <p key={index}>{issue.contact_name}：{issue.detail}</p>)}
-      </details>}
+      {report && (totals || [report.affected_views,report.issues].some(v=>Array.isArray(v)&&v.length)) &&
+        <details className="order-migration"><summary>全库历史迁移情况</summary>
+          {totals && <p>{totals}</p>}
+          {Array.isArray(report.affected_views) && report.affected_views.length>0 && <p>旧“样品推进中”并入“报价跟进”后，可能扩大匹配范围的视图有{report.affected_views.map((view: { name: string }) => view.name).join('、')}。</p>}
+          {Array.isArray(report.issues) && report.issues.map((issue: { contact_name: string; detail: string }, index: number) => <p key={index}>{issue.contact_name} · {issue.detail}</p>)}
+        </details>}
     </div>
     {!only && (rows.length > 0 || shipments) && <OrderViews orders={rows} shipments={shipments}
       change={value => { setShipments(value); setPicked(undefined) }} />}
@@ -296,6 +304,8 @@ export function CustomerOrders({ openAttachment, query, summary, contact, initia
         <small>{order.input.kind === 'sample' ? '样品单' : '批量订单'} · {order.input.kind === 'sample'
           ? <span className="customer-status" data-status="sample" data-value={order.input.status}>{orderLabel(order)}</span> : orderLabel(order)}{order.archived_at ? ' · 已归档' : ''} · 更新于 {dateLabel(order.updated_at)}</small></div>
         <div className="row-actions">
+          {!order.archived_at && order.input.kind==='sample' && order.input.id && <OperationsButton section="sample_sales" keyword={order.input.id} label="样品成交核对"/>}
+          {!order.archived_at && order.input.id && <OpportunityButton contact={order.input.contact_id} origin={{kind:"order",id:order.input.id,revision:order.revision}} />}
           {!only && <button type="button" className="text-button focus-order" disabled={mutation.isPending} onClick={() => focusOrder(order)}>单张查看<CustomerIcon name="arrow" /></button>}
           {!readOnly && <>
           {!order.archived_at && <button type="button" className="text-button" disabled={mutation.isPending} data-entry={JSON.stringify(['order', order.input.kind, order.input.id])} onClick={() => setEditing(order.input)}><CustomerIcon name="edit" />编辑</button>}
@@ -311,13 +321,13 @@ export function CustomerOrders({ openAttachment, query, summary, contact, initia
           <td>{item.quantity ?? '—'}</td><td>{item.unit_price ?? '—'}</td></tr>)}</tbody>
       </table></div> : <p>尚未填写产品明细</p>}
       <BatchComparison order={order} />
-      {order.input.kind === 'bulk' && <dl className="order-terms">
+      <dl className="order-terms">
         <div><dt>订单金额 · {order.input.total_override !== null ? '手动' : '自动'}</dt><dd>{order.effective_total ?? '明细未填写完整'} {order.input.currency}</dd></div>
         <div><dt>已付</dt><dd>{order.input.paid_amount ?? '未记录'} {order.input.currency}</dd></div>
         <div><dt>付款</dt><dd>{order.input.payment_status || '—'}</dd></div>
-        <div><dt>生产</dt><dd>{order.input.production_status || '—'}</dd></div>
-        <div><dt>质检</dt><dd>{order.input.quality_status || '—'}</dd></div>
-      </dl>}
+        {order.input.kind==='bulk'&&<><div><dt>生产</dt><dd>{order.input.production_status || '—'}</dd></div>
+        <div><dt>质检</dt><dd>{order.input.quality_status || '—'}</dd></div></>}
+      </dl>
       {order.input.test_status && <p>测试情况：{order.input.test_status}</p>}
       {order.input.feedback && <p className="long-text">客户反馈：{order.input.feedback}</p>}
       {order.input.notes && <p className="long-text">备注：{order.input.notes}</p>}
@@ -410,15 +420,16 @@ function OrderEditor({ input: initial, stale, batches, pending, close, save }: {
     <div className="form-grid">
       <Field label="单据名称 *"><input data-review="title" autoFocus value={input.title} onChange={event => set('title', event.target.value)} /></Field>
       <Field label="进度"><Select data-review="status" statusField={input.kind === 'sample' ? 'sample' : undefined} value={input.status} onChange={event => set('status', event.target.value)}>{Object.entries(orderStates[input.kind]).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
-      {input.kind === 'sample' ? <>
+      {input.kind === 'sample' && <>
         <Field label="测试情况"><input data-review="test_status" value={input.test_status} onChange={event => set('test_status', event.target.value)} /></Field>
         <Field className="order-wide" label="客户反馈"><textarea data-review="feedback" value={input.feedback} onChange={event => set('feedback', event.target.value)} /></Field>
-      </> : <>
+      </>}
         <h4 className="order-break">金额与付款</h4>
         <Field label="币种"><input data-review="currency" placeholder="例如 USD" value={input.currency} onChange={event => set('currency', event.target.value)} /></Field>
         <Field label="手动总额"><DecimalEntry label="手动总额" field="total_override" original={original.total_override} value={input.total_override} placeholder="留空按明细计算" change={value => set('total_override', value || null)} /></Field>
         <Field label="已付金额"><DecimalEntry label="已付金额" field="paid_amount" original={original.paid_amount} value={input.paid_amount} change={value => set('paid_amount', value || null)} /></Field>
-        <Field label="付款情况"><input data-review="payment_status" value={input.payment_status} onChange={event => set('payment_status', event.target.value)} /></Field>
+        <Field label="付款情况"><input list={input.kind==='sample'?'sample-payment-options':undefined} data-review="payment_status" value={input.payment_status} onChange={event => set('payment_status', event.target.value)} />{input.kind==='sample'&&<><datalist id="sample-payment-options">{['已付清','部分收款','免费','未付款','已退款'].map(v=><option value={v} key={v}/>)}</datalist><small>付费样品单独计成交，请核对实收、币种及付款情况。免费样品请填写「免费」。</small></>}</Field>
+      {input.kind==='bulk'&&<>
         <h4 className="order-break">生产与质检</h4>
         <Field label="生产情况"><input data-review="production_status" value={input.production_status} onChange={event => set('production_status', event.target.value)} /></Field>
         <Field label="质检情况"><input data-review="quality_status" value={input.quality_status} onChange={event => set('quality_status', event.target.value)} /></Field>

@@ -62,6 +62,62 @@ async fn open_database(data: &Path) -> SqliteConnection {
 }
 
 #[tokio::test]
+async fn desktop_autonomy_switch_is_live_and_local_only() {
+    use ftw_ipc::{agent::{Collaboration, LOCAL_AGENT_ID}, mail, Operation};
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let mut core = CoreProcess::start(root);
+    core.ready(root).await;
+    let data = root.join("data");
+    let pipe = PipeEndpoint::for_data_directory(&data).unwrap();
+    let mut db = open_database(&data).await;
+    let token = format!("{:064x}", uuid::Uuid::new_v4().as_u128());
+    sqlx::query("INSERT INTO mail_agent_clients(id,name,token_digest) VALUES ('fixture','Separate Agent',?)")
+        .bind(Sha256::digest(token.as_bytes()).to_vec()).execute(&mut db).await.unwrap();
+    db.close().await.unwrap();
+    let registered = Operation::AgentCollaboration {
+        token: mail::Secret(token), command: Box::new(Collaboration::Context),
+    };
+    let local = Operation::LocalAgentCollaboration(Box::new(Collaboration::Context));
+    let desktop = |value| Operation::Mail(Box::new(mail::Command::Automation {
+        input: serde_json::from_value(value).unwrap(),
+    }));
+    let read_colors = Operation::Agent(Box::new(mail::AgentCommand::Automation {
+        input: serde_json::from_value(json!({"operation":"crm","command":{"action":"get_status_colors"}})).unwrap(),
+    }));
+    assert!(matches!(pipe.request(&read_colors).await.unwrap(),
+        Response::Error { code, .. } if code == "automation_denied"));
+    for enabled in [true, false] {
+        let status = desktop(json!({"operation":"status"}));
+        let Response::Mail { data } = pipe.request(&status).await.unwrap() else {panic!()};
+        let mail::Result::Automation {value} = *data else {panic!()};
+        let switch = desktop(json!({"operation":"autonomous", "enabled":enabled,
+            "expected_revision":value["revision"]}));
+        let reply = pipe.request(&switch).await.unwrap();
+        assert!(matches!(reply, Response::Mail {..}), "{reply:?}");
+        assert!(matches!(pipe.request(&switch).await.unwrap(),
+            Response::Error {code,..} if code=="automation_conflict"));
+        assert!(matches!(pipe.request(&local).await.unwrap(),
+            Response::AgentData {data} if data["agent"]["crm_permissions"]["correct_attribution"] == enabled));
+        assert!(matches!(pipe.request(&registered).await.unwrap(),
+            Response::AgentData {data} if data["agent"]["autonomous"] == false));
+        assert_eq!(matches!(pipe.request(&read_colors).await.unwrap(), Response::Mail {..}),enabled);
+        if enabled {
+            for paused in [true, false] {
+                let change = Operation::Mail(Box::new(mail::Command::SetAgentPaused {
+                    id: LOCAL_AGENT_ID.into(), paused,
+                }));
+                assert!(matches!(pipe.request(&change).await.unwrap(), Response::Mail {..}));
+                assert_eq!(matches!(pipe.request(&read_colors).await.unwrap(), Response::Mail {..}), !paused);
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn upgrading_mail_business_context_preserves_views_and_human_evidence() {
     let directory = tempdir().unwrap();
     let root = directory.path();
@@ -101,7 +157,7 @@ async fn upgrading_mail_business_context_preserves_views_and_human_evidence() {
         .bind(layout).execute(&mut database).await.unwrap();
     database.close().await.unwrap();
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 41);
+    assert_eq!(core.ready(root).await.schema_version, 56);
     let mut upgraded = open_database(&data).await;
     let eligible: Vec<String> = sqlx::query_scalar(
         "SELECT contact_id FROM contact_business_relationships WHERE confirmed ORDER BY contact_id",
@@ -159,7 +215,7 @@ async fn upgrading_schema_36_closes_only_finished_mail_candidates() {
     database.close().await.unwrap();
 
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 41);
+    assert_eq!(core.ready(root).await.schema_version, 56);
     let mut upgraded = open_database(&data).await;
     let rows: Vec<(String, i64)> =
         sqlx::query_as("SELECT id,mail_discovery_closed FROM lead_candidates ORDER BY id")
@@ -207,7 +263,7 @@ async fn upgrading_preserves_agent_identity_and_allows_pause_and_resume() {
     database.close().await.unwrap();
 
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 41);
+    assert_eq!(core.ready(root).await.schema_version, 56);
     assert!(fs::read_dir(root.join("backups")).unwrap().any(|entry| {
         entry
             .unwrap()
@@ -267,7 +323,7 @@ async fn only_one_core_opens_a_profile_and_settings_survive_restart() {
     let mut first = CoreProcess::start(root);
     let health = first.ready(root).await;
     assert_eq!(health.process_id, first.0.id());
-    assert_eq!(health.schema_version, 41);
+    assert_eq!(health.schema_version, 56);
     assert!(matches!(health.storage_mode, StorageMode::Development));
     assert!(health.data_root.contains("FTW 验收 "));
 
@@ -303,7 +359,7 @@ async fn only_one_core_opens_a_profile_and_settings_survive_restart() {
     database.close().await.unwrap();
 
     let mut restarted = CoreProcess::start(root);
-    assert_eq!(restarted.ready(root).await.schema_version, 41);
+    assert_eq!(restarted.ready(root).await.schema_version, 56);
     drop(restarted);
 
     let mut database = open_database(&data).await;
@@ -781,6 +837,43 @@ fn contact(display_name: &str, email: &str) -> Box<crm::ContactInput> {
 }
 
 #[tokio::test]
+async fn customer_timeline_locates_a_page_with_tied_times_without_leaking_other_contacts() {
+    let directory = tempdir().unwrap();
+    let root = directory.path();
+    let mut core = CoreProcess::start(root);
+    core.ready(root).await;
+    let pipe = PipeEndpoint::for_data_directory(&root.join("data")).unwrap();
+    let contact_id = saved(crm_ok(&pipe, crm::Command::SaveContact {
+        id: None, input: contact("Timeline", "timeline@example.test"), allow_duplicate: false,
+    }).await);
+    let mut ids = Vec::new();
+    for index in 0..43 {
+        let key = saved(crm_ok(&pipe, crm::Command::SaveActivity {
+            id: None,
+            input: crm::ActivityInput {
+                contact_id: contact_id.clone(), event_type: "chat".into(),
+                occurred_at: 1_760_000_000 + index % 3, summary: format!("Timeline {index}"),
+                ..Default::default()
+            },
+        }).await);
+        ids.push((std::cmp::Reverse(index % 3), key));
+    }
+    ids.sort();
+    for (index, offset, size, more) in [(0,0,20,true), (23,20,20,true), (42,40,3,false)] {
+        let result = crm_ok(&pipe, crm::Command::LocateActivity {
+            contact_id: contact_id.clone(), id: ids[index].1.clone(),
+        }).await;
+        let crm::Result::ActivityPage { rows, has_more, offset: start } = result else { panic!("page") };
+        assert_eq!((start as usize, rows.len(), has_more), (offset, size, more));
+        assert_eq!(rows[index - offset].id, ids[index].1);
+    }
+    let other = crm_ok(&pipe, crm::Command::LocateActivity {
+        contact_id: "other".into(), id: ids[0].1.clone(),
+    }).await;
+    assert!(matches!(other, crm::Result::ActivityPage { rows, .. } if rows.is_empty()));
+}
+
+#[tokio::test]
 async fn crm_contacts_timeline_search_and_archive_survive_restart() {
     let directory = tempdir().unwrap();
     let root = directory.path();
@@ -1148,7 +1241,7 @@ async fn upgrading_m0_takes_a_readable_snapshot_before_changing_schema() {
     original.close().await.unwrap();
 
     let mut core = CoreProcess::start(root);
-    assert_eq!(core.ready(root).await.schema_version, 41);
+    assert_eq!(core.ready(root).await.schema_version, 56);
     let snapshot = fs::read_dir(root.join("backups"))
         .unwrap()
         .map(|entry| entry.unwrap().path())

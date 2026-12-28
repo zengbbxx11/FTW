@@ -40,6 +40,10 @@ pub enum Command {
     UpdateMailJob {
         job_id: String,
         job_action: MailJobAction,
+        #[serde(default)]
+        expected_revision: Option<i64>,
+        #[serde(default)]
+        expected_epoch: Option<String>,
     },
     MailAnalytics {
         days: u16,
@@ -219,6 +223,8 @@ pub enum AgentRunFilter {
 pub enum MailJobAction {
     Cancel,
     Reopen,
+    Archive,
+    Unarchive,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -374,6 +380,12 @@ pub struct AgentMailJob {
     pub can_cancel: bool,
     #[serde(default)]
     pub can_reopen: bool,
+    #[serde(default)]
+    pub handled_at: Option<i64>,
+    #[serde(default)]
+    pub handling_revision: i64,
+    #[serde(default)]
+    pub data_epoch: String,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

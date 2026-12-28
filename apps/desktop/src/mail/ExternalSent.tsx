@@ -9,6 +9,11 @@ import { Select } from '../ui/Select'
 import { mailError } from './api'
 import { inboxCall, useImapAccounts, type ExternalPurpose, type ExternalSent as SentRecord } from './inboxApi'
 
+const origins: Record<string, string> = { unknown: '发件方式待核实', manual: '人工发件', futern: 'Futern 发件', agent: '外部 Agent 发件', other: '其他发件方式' }
+const hint = (m: SentRecord) => m.client_hint === 'unipile' ? 'Unipile 接口' : m.client_hint === 'webmail' ? '网页邮箱' : '未识别客户端'
+const duplicate = (m: SentRecord) => m.recipients.length > 0 && m.recipients.every(r => r.is_duplicate)
+const unresolved = (m: SentRecord) => m.conflict && m.recipients.some(r => !r.conflict_reviewed)
+
 export function ExternalSent() {
   const accounts = useImapAccounts()
   const [selected, select] = useState('')
@@ -56,6 +61,8 @@ function SentAccount({ account }: { account: string }) {
   const mail = records.data?.rows.find(record => record.id === selected)
   const running = config?.outcome === 'running'
   return <>
+    <p className="muted">这里显示邮箱中的外部已发记录，可能来自人工或第三方平台。邮件用途和客户来源均不能证明由谁发出。</p>
+    {config && !config.complete && <p className="alert warning">已发送文件夹尚未查全，未找到记录不能证明首次联系。</p>}
     <details className="external-config" key={config ? 'existing' : 'new'} open={!config}>
       <summary>同步设置{config && ' · ' + config.folder + ' · 回溯 ' + config.history_days + ' 天'}</summary>
     <form onSubmit={event => { event.preventDefault(); save.mutate() }}>
@@ -76,13 +83,14 @@ function SentAccount({ account }: { account: string }) {
     </form>
     </details>
     {[folders.error, save.error, sync.error, status.error, records.error].filter(Boolean).map((error, index) => <Failure key={index} error={error} />)}
-    {config && <div className="external-status"><p role="status" className="muted">已保存范围从 {dateLabel(config.coverage_start)} 起
+    {config && <div className="external-status"><p role="status" className="muted">{config.history_days === 36500 ? '全部可用历史' : '已保存范围从 ' + dateLabel(config.coverage_start) + ' 起'}
       {config.last_sync ? ' · 上次同步 ' + dateLabel(config.last_sync) : ''} · {
-        running ? '同步中' : config.complete ? '此范围已同步' : config.outcome === 'more_available' ? '此范围还有邮件' : config.outcome ? mailError(config.outcome) : '等待同步'
+        running ? '同步中' : config.complete ? '此范围信头已同步' : config.outcome === 'more_available' ? '此范围还有邮件' : config.outcome ? mailError(config.outcome) : '等待同步'
       }</p>
         <button className="button primary" type="button" disabled={sync.isPending || running}
           onClick={() => sync.mutate()}>{config.outcome === 'more_available' ? '继续同步下一批' : '同步已发送'}</button>
     </div>}
+    {config && <p className="muted">已索引 {config.indexed} 封 · FTW 已发送副本 {config.ftw_copies} 封 · 外部记录 {config.external} 条（含已核实副本 {config.duplicate_copies} 条） · 需核对用途或冲突的收件人记录 {config.pending_recipients} 条</p>}
     {records.data && records.data.rows.length === 0 && <Empty>此页暂无外部发件记录。</Empty>}
     {config && records.isPending && <Empty>正在读取外部发件记录…</Empty>}
     {records.data && <div className="external-results" data-open={!!mail}>
@@ -91,8 +99,9 @@ function SentAccount({ account }: { account: string }) {
           {records.data.rows.map(row => <button key={row.id} type="button" data-preview="" aria-pressed={selected === row.id} onClick={() => select(row.id)}>
             <span><strong>{row.subject || '（无主题）'}</strong><time>{dateLabel(row.sent_at)}</time></span>
             <small>{row.recipients.map(item => item.address).join('、') || '无可识别收件人'}</small>
-            <small>{row.original_saved ? '已存原件' : '仅信头'}{!row.trusted && ' · 身份待核实'}
-              {row.conflict && ' · 标识冲突'}{row.recipients.some(item => item.purpose === 'unknown') && ' · 用途待核对'}</small>
+            <small>{origins[row.origin]} · {hint(row)} · {row.original_saved ? '已存原件' : row.preview_only ? '正文节选' : '仅信头'}{!row.trusted && ' · 身份待核实'}
+              {duplicate(row) ? ' · 重复副本，不计开发' : unresolved(row) ? ' · 标识冲突' : row.conflict ? ' · 已核对独立发件' : ''}
+              {row.recipients.some(item => !item.is_duplicate && item.purpose === 'unknown') && ' · 用途待核对'}</small>
           </button>)}
         </div>
         <Pagination offset={offset} more={records.data.has_more} change={next => { setOffset(next); select('') }} />
@@ -106,10 +115,14 @@ function SentDetail({ initial, close }: { initial: SentRecord; close: () => void
   const cache = useQueryClient()
   const [text, setText] = useState<string | null>(null)
   const [next, setNext] = useState<number | null>(null)
-  const detail = useQuery({ queryKey: ['external-sent-detail', initial.id], queryFn: () => inboxCall({ action: 'external_sent_detail', id: initial.id }, 'external_sent') })
+  const detail = useQuery({ queryKey: ['external-sent-detail', initial.id], queryFn: () => inboxCall({ action: 'external_sent_detail', id: initial.id }, 'external_sent'),
+    refetchInterval: query => query.state.data?.record.download_status === 'running' ? 1500 : false })
   const record = detail.data?.record ?? initial
-  const download = useMutation({ mutationFn: () => inboxCall({ action: 'download_external_sent', id: initial.id }, 'saved'),
-    onSuccess: () => cache.invalidateQueries({ queryKey: ['external-sent-detail', initial.id] }) })
+  const downloading = !record.original_saved && record.download_status === 'running'
+  const refresh = () => Promise.all(['external-sent', 'external-sent-detail', 'external-sent-status'].map(key => cache.invalidateQueries({ queryKey: [key] })))
+  const inspect = useMutation({ mutationFn: () => inboxCall({ action: 'load_sent_evidence', account_id: record.account_id, ids: [record.id] }, 'external_sent_rows'), onSuccess: refresh })
+  const download = useMutation({ mutationFn: () => inboxCall({ action: 'start_external_download', id: initial.id }, 'download_started', 'saved'),
+    onSuccess: () => { setText(null); setNext(null); return refresh() } })
   const body = useMutation({ mutationFn: (offset: number) => inboxCall({ action: 'read_external_sent_body', id: initial.id, offset }, 'body'),
     onSuccess: (result, offset) => { setText(previous => offset ? (previous ?? '') + result.text : result.text); setNext(result.next_offset) } })
   const exportMail = useMutation({ mutationFn: async () => {
@@ -120,19 +133,48 @@ function SentDetail({ initial, close }: { initial: SentRecord; close: () => void
     <div className="section-heading"><h3>{record.subject || '（无主题）'}</h3>
       <button className="text-button" type="button" onClick={close}>收起详情</button></div><p>{record.sender || '发件人无法识别'} · {dateLabel(record.sent_at)}（{record.sent_at_source === 'header' ? '邮件头日期' : '邮箱存档日期'}） · {record.original_saved ? '本地原件已保存' : '本地已保留邮件信头'}</p>
     {!record.trusted && <p className="muted">信头不完整或发件人未核实，此记录仅供人工核对。</p>}
-    {record.conflict && <p className="alert warning">同一邮件标识有多个信头版本，请结合原文核实。</p>}
+    {record.trusted && <Origin key={record.id + record.origin_revision} record={record} refresh={refresh} />}
+    {record.preview_only && <p className="muted">仅保存开头的正文节选，附件和后文可能不全。</p>}
+    {downloading && <p role="status">正在后台保存原件，可先查看其他邮件。</p>}
+    {!record.original_saved && !downloading && record.download_status && record.download_status !== 'ok' && <Failure error={record.download_status} />}
+    {duplicate(record) && <p>已核实为重复副本，不重复统计。</p>}
+    {unresolved(record) && <p className="alert warning">同一邮件标识有多个信头版本，请结合原文核实。</p>}
     <div className="row-actions">
+      {!record.original_saved && (record.preview_only
+        ? <button type="button" className="button" disabled={body.isPending || downloading} onClick={() => body.mutate(0)}>读取正文节选</button>
+        : <button type="button" className="button" disabled={inspect.isPending || download.isPending || downloading} onClick={() => inspect.mutate()}>获取正文（大邮件仅节选）</button>)}
       {record.original_saved
         ? <><button type="button" className="button" disabled={body.isPending} onClick={() => body.mutate(0)}>读取原文</button>
           <button type="button" className="button" disabled={exportMail.isPending} onClick={() => exportMail.mutate()}>另存原始邮件及附件</button></>
-        : <button type="button" className="button" disabled={download.isPending} onClick={() => download.mutate()}>保存邮箱原件</button>}
+        : <button type="button" className="button" disabled={download.isPending || inspect.isPending || downloading || body.isPending} onClick={() => download.mutate()}>保存邮箱原件</button>}
     </div>
-    {[detail.error, download.error, body.error, exportMail.error].filter(Boolean).map((error, index) => <Failure key={index} error={error} />)}
+    {[detail.error, inspect.error, download.error, body.error, exportMail.error].filter(Boolean).map((error, index) => <Failure key={index} error={error} />)}
     {exportMail.data && <p role="status">已另存原始邮件。</p>}
     {text !== null && <p className="mail-body">{text || '没有可显示的纯文本正文。'}</p>}
     {next !== null && <button type="button" className="button" disabled={body.isPending} onClick={() => body.mutate(next)}>继续读取原文</button>}
     {record.recipients.map(item => <Purpose key={item.address + ':' + item.revision} id={record.id} item={item} conflict={record.conflict} />)}
   </section>
+}
+
+function Origin({ record, refresh }: { record: SentRecord; refresh: () => Promise<unknown> }) {
+  const [origin, setOrigin] = useState(record.origin)
+  const [note, setNote] = useState(record.origin_note)
+  const versions = useQuery({ queryKey: ['core-changes'], queryFn: () => invoke<Versions>('core_changes') })
+  const save = useMutation({ mutationFn: () => inboxCall({ action: 'set_external_origin', id: record.id, epoch: versions.data!.epoch, revision: record.origin_revision, origin, note }, 'saved'), onSuccess: refresh })
+  return <details>
+    <summary>{origins[record.origin]} · {hint(record)} · 核对发件方式</summary>
+    <p className="muted">客户端标记仅供参考。{record.futern_marker && '正文中包含 Futern 链接。'}
+      {record.message_group && ' 邮件组 ' + record.message_group.slice(0, 10)}
+      {record.tracking_group && ' 跟踪组 ' + record.tracking_group.slice(0, 10)}
+      {record.text_hash && (record.preview_only ? ' 节选摘要 ' : ' 正文摘要 ') + record.text_hash.slice(0, 10)}</p>
+    <Field label="发件方式"><Select value={origin} onChange={event => setOrigin(event.target.value)}>
+      {Object.entries(origins).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+    </Select></Field>
+    <Field label="核实依据"><textarea maxLength={500} value={note} onChange={e => setNote(e.target.value)} /></Field>
+    <button type="button" className="button" disabled={!versions.data || save.isPending || !note.trim() || (origin === record.origin && note.trim() === record.origin_note)}
+      onClick={() => save.mutate()}>保存发件方式</button>
+    {save.error && <Failure error={save.error} />}
+  </details>
 }
 
 function Purpose({ id, item, conflict }: { id: string; item: SentRecord['recipients'][number]; conflict: boolean }) {
@@ -149,7 +191,7 @@ function Purpose({ id, item, conflict }: { id: string; item: SentRecord['recipie
   const save = useMutation({ mutationFn: () => inboxCall({ action: 'set_external_purpose',
     target: { id, recipient: item.address, epoch: versions.data!.epoch, revision: item.revision }, purpose, contact_id: contact || null,
     conflict_resolution: conflict ? resolution : undefined }, 'saved'),
-    onSuccess: () => Promise.all(['external-sent-detail', 'external-sent', 'mail-discovery'].map(key => cache.invalidateQueries({ queryKey: [key] }))) })
+    onSuccess: () => Promise.all(['external-sent-detail', 'external-sent', 'external-sent-status', 'mail-discovery', 'contacts', 'contact'].map(key => cache.invalidateQueries({ queryKey: [key] }))) })
   return <div className="inline-form">
     <strong>{item.address}</strong>
     <div className="form-grid">

@@ -126,7 +126,7 @@ async fn load(db: &mut SqliteConnection, id: &str) -> Result<Order> {
     load_many(db, &[id.to_owned()]).await?.pop().ok_or(Error::NotFound)
 }
 
-async fn load_many(db: &mut SqliteConnection, ids: &[String]) -> Result<Vec<Order>> {
+pub(super) async fn load_many(db: &mut SqliteConnection, ids: &[String]) -> Result<Vec<Order>> {
     if ids.is_empty() { return Ok(Vec::new()); }
     let selected = serde_json::json!(ids).to_string();
     let epoch: String = sqlx::query_scalar("SELECT epoch FROM app_change_epoch WHERE singleton=1").fetch_one(&mut *db).await?;
@@ -162,7 +162,7 @@ async fn load_many(db: &mut SqliteConnection, ids: &[String]) -> Result<Vec<Orde
     }
     let rows = sqlx::query("SELECT order_id,occurred_at,summary FROM (
         SELECT l.order_id,a.occurred_at,a.summary,row_number() OVER(PARTITION BY l.order_id ORDER BY a.occurred_at DESC,a.id DESC) rank
-        FROM crm_order_activities l JOIN activities a ON a.id=l.activity_id WHERE l.order_id IN (SELECT value FROM json_each(?))
+        FROM crm_order_activities l JOIN opportunity_activities a ON a.id=l.activity_id WHERE l.order_id IN (SELECT value FROM json_each(?))
     ) WHERE rank=1").bind(&selected).fetch_all(&mut *db).await?;
     let mut latest_by_order: HashMap<String,(i64,String)> = rows.into_iter()
         .map(|r|(r.get("order_id"),(r.get("occurred_at"),r.get("summary")))).collect();
@@ -369,6 +369,10 @@ async fn save(pool: &SqlitePool, mut input: OrderInput, actor: Actor<'_>) -> Res
         if contact != input.contact_id || kind != input.kind {
             return Err(Error::Invalid("order_identity"));
         }
+        if load(&mut tx, &id).await?.input == input {
+            tx.commit().await?;
+            return Ok(Reply::Saved { id, revision: expected });
+        }
         sqlx::query("UPDATE crm_orders SET title=?,status=?,test_status=?,feedback=?,currency=?,total_override=?,paid_amount=?,payment_status=?,production_status=?,quality_status=?,notes=?,revision=revision+1,updated_at=unixepoch(),updated_by=? WHERE id=?")
             .bind(&input.title).bind(&input.status).bind(&input.test_status).bind(&input.feedback).bind(&input.currency)
             .bind(&input.total_override).bind(&input.paid_amount).bind(&input.payment_status).bind(&input.production_status)
@@ -407,7 +411,7 @@ async fn save(pool: &SqlitePool, mut input: OrderInput, actor: Actor<'_>) -> Res
     Ok(Reply::Saved { id, revision })
 }
 
-const SAMPLE_STATES: &[&str] = &[
+pub(super) const SAMPLE_STATES: &[&str] = &[
     "unknown",
     "not_sent",
     "planned",
@@ -447,8 +451,12 @@ async fn archive(
 ) -> Result<Reply> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     check(&mut tx, id, expected, epoch, false).await?;
-    sqlx::query("UPDATE crm_orders SET archived_at=CASE WHEN ? THEN coalesce(archived_at,unixepoch()) ELSE NULL END,revision=revision+1,updated_at=unixepoch(),updated_by=? WHERE id=?")
-        .bind(archived).bind(actor.id).bind(id).execute(&mut *tx).await?;
+    let result = sqlx::query("UPDATE crm_orders SET archived_at=CASE WHEN ? THEN coalesce(archived_at,unixepoch()) ELSE NULL END,revision=revision+1,updated_at=unixepoch(),updated_by=? WHERE id=? AND (archived_at IS NOT NULL)<>?")
+        .bind(archived).bind(actor.id).bind(id).bind(archived).execute(&mut *tx).await?;
+    if result.rows_affected() == 0 {
+        tx.commit().await?;
+        return Ok(Reply::Saved {id:id.into(), revision:expected});
+    }
     audit(
         &mut tx,
         actor,
@@ -483,7 +491,7 @@ async fn save_batch(pool: &SqlitePool, mut input: BatchInput, actor: Actor<'_>) 
             return Err(Error::Invalid("batch_quantity"));
         }
     }
-    let (id, inserting) = id_or_new(input.id)?;
+    let (id, inserting) = id_or_new(input.id.clone())?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     check(
         &mut tx,
@@ -498,6 +506,11 @@ async fn save_batch(pool: &SqlitePool, mut input: BatchInput, actor: Actor<'_>) 
             .bind(&id).bind(&input.order_id).bind(&input.reference).bind(&input.status).bind(input.shipped_at).bind(&input.carrier)
             .bind(&input.tracking_number).bind(&input.notes).bind(actor.id).bind(actor.id).execute(&mut *tx).await?;
     } else {
+        input.items.sort_by(|a,b| a.item_id.cmp(&b.item_id));
+        if load(&mut tx, &input.order_id).await?.batches.iter().any(|b| b.input == input) {
+            tx.commit().await?;
+            return Ok(Reply::Saved { id, revision: input.expected_order_revision });
+        }
         let result = sqlx::query("UPDATE crm_order_batches SET reference=?,status=?,shipped_at=?,carrier=?,tracking_number=?,notes=?,revision=revision+1,updated_at=unixepoch(),updated_by=? WHERE id=? AND order_id=?")
             .bind(&input.reference).bind(&input.status).bind(input.shipped_at).bind(&input.carrier).bind(&input.tracking_number).bind(&input.notes)
             .bind(actor.id).bind(&id).bind(&input.order_id).execute(&mut *tx).await?;
@@ -576,14 +589,14 @@ async fn link(
     if !belongs {
         return Err(Error::Invalid("order_link_target"));
     }
-    if linked {
+    let result = if linked {
         sqlx::query(&format!(
             "INSERT OR IGNORE INTO {table}(order_id,{column}) VALUES(?,?)"
         ))
         .bind(id)
         .bind(target)
         .execute(&mut *tx)
-        .await?;
+        .await?
     } else {
         sqlx::query(&format!(
             "DELETE FROM {table} WHERE order_id=? AND {column}=?"
@@ -591,7 +604,11 @@ async fn link(
         .bind(id)
         .bind(target)
         .execute(&mut *tx)
-        .await?;
+        .await?
+    };
+    if result.rows_affected() == 0 {
+        tx.commit().await?;
+        return Ok(Reply::Saved {id:id.into(), revision:expected});
     }
     touch(&mut tx, id, actor).await?;
     audit(
@@ -731,7 +748,7 @@ async fn import_legacy(pool: &SqlitePool, contact: &str, actor: Actor<'_>) -> Re
 }
 
 // Four decimal places per input, eight in the exact product; no binary floats.
-fn decimal(value: &str, field: &'static str) -> Result<i128> {
+pub(super) fn decimal(value: &str, field: &'static str) -> Result<i128> {
     let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
     if whole.is_empty()
         || whole.len() > 12

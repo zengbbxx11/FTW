@@ -4,7 +4,7 @@
 
 ## 发行包
 
-本项目将正式版本发布到 [GitHub Releases](https://github.com/zengbbxx11/FTW/releases)。统一更新 `Cargo.toml`、`apps/desktop/package.json`、`apps/desktop/package-lock.json` 和 `apps/desktop/src-tauri/tauri.conf.json` 的版本号，运行必要的构建检查，然后在项目根目录执行：
+本项目将正式版本发布到 [GitHub Releases](https://github.com/zengbbxx11/FTW/releases)。统一更新 `Cargo.toml`、`Cargo.lock` 中的工作区包、`apps/desktop/package.json`、`apps/desktop/package-lock.json` 和 `apps/desktop/src-tauri/tauri.conf.json` 的版本号，运行必要的构建检查，然后在项目根目录执行：
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\build-portable.ps1 -ForRelease
@@ -21,6 +21,14 @@ ZIP 内的工作台文件夹固定为 `FTW-Portable`，不附带版本号和随�
 创建与版本号对应的正式 Release（例如 `v1.1.7`），将这三个文件作为资产上传并发布。草稿和预发行版不会作为自动更新。只上传源代码 ZIP 或只推送 Git 提交不会生成可用更新。发布前核对包内没有业务数据、日志、凭据或签名私钥。
 
 `-ForRelease` 要求签名密钥存在且与仓库公钥匹配。普通本地构建不要求密钥；若没有密钥，脚本会生成无法用于自动更新的未签名便携包并给出提示。可通过 `FTW_RELEASE_KEY_FILE` 指定受 Windows 当前用户保护的密钥文件路径。
+
+### 随包说明与文档维护
+
+`scripts/build-portable.ps1` 从 [Agent 接入](FTW-Agent-Quickstart.txt)、[任务模板](FTW-Agent-Workflows.txt)和[验收用例](ACCEPTANCE_TESTS.md)准备随包资料。验收用例只复制 `<!-- repository tests -->` 标记前的内容。面向使用者的步骤放在标记前，依赖源码或开发环境的命令放在标记后。两份文本需要能离线单独使用，验收说明需检查打包后的链接及隔离启动路径。
+
+两份 Agent 文本也由桌面「使用指南」在构建时从同一来源读取。接入指南的主题使用连续数字、英文句点和空格，任务模板用单独一行的【标题】分隔。涉及起草、批准后发送与退回修改的操作分别成段，防止复制时带入其他操作。
+
+纯文档维护可随下次构建交付。需要同步已安装的内置指南时，递增补丁版本并重新构建、核对界面正文、剪贴板及随包文件。保留已签名构建的原文件和摘要。即使 Schema 未变化，原位替换程序前仍需留存一致性备份。
 
 ## 跨设备开发与固定体验目录
 

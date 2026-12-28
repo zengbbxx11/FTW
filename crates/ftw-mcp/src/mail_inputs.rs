@@ -41,6 +41,10 @@ pub(super) struct ReplySuggestion {
 pub(super) struct MailJobUpdate {
     pub(super) job_id: String,
     pub(super) action: ftw_ipc::data::MailJobAction,
+    /// Required for archive/unarchive. Use handling_revision, not the draft revision.
+    pub(super) expected_revision: Option<i64>,
+    /// Required for archive/unarchive. Use data_epoch from the same record.
+    pub(super) expected_epoch: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]

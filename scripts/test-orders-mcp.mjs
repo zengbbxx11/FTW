@@ -28,7 +28,15 @@ function send(method, params = {}) {
 async function call(name, fields = {}) {
   const response = await send('tools/call', { name, arguments: fields })
   assert.ok(!response.error && !response.result?.isError, JSON.stringify(response))
-  return JSON.parse(response.result.content[0].text)
+  const body=JSON.parse(response.result.content[0].text)
+  if(name==='manage_customer_order' && body.data.kind==='saved'){
+    const receipt=response.result.structuredContent
+    assert.equal(receipt.entity_id,body.data.id)
+    assert.equal(receipt.entity_version,body.data.revision)
+    assert.equal(receipt.action,fields.command.action)
+    if(fields.request_id.startsWith('orders-fixture-repeat-'))assert.equal(receipt.status,'no_change')
+  }
+  return body
 }
 
 try {
@@ -57,6 +65,12 @@ try {
   const current = (await call('list_customer_orders', { contact_id: customer.id })).data.orders[0]
   assert.equal(current.batches.length, 1)
   assert.equal(current.batches[0].input.reference, 'Fixture batch')
+  for (const [action, input] of [['save',current.input],['save_batch',current.batches[0].input]]) {
+    await call('manage_customer_order', {request_id:'orders-fixture-repeat-'+action, command:{action,input}})
+    const after=(await call('list_customer_orders',{contact_id:customer.id})).data.orders[0]
+    assert.equal(after.revision,current.revision)
+    assert.equal(after.batches[0].revision,current.batches[0].revision)
+  }
   const stale = await send('tools/call', { name: 'manage_customer_order', arguments: {
     request_id: 'orders-fixture-stale', command: { action: 'save', input: { ...order.input, title: 'stale edit' } },
   } })

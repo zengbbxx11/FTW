@@ -269,7 +269,7 @@ async fn conflicting_external_ids_require_review_and_do_not_double_count() {
     let count: i64 = sqlx::query_scalar("SELECT outreach_count FROM mail_contact_outreach WHERE contact_id=?").bind(&contact).fetch_one(&pool).await.unwrap();
     assert_eq!(count, 0);
     let mut db = pool.acquire().await.unwrap();
-    assert_eq!(sent::external_history(&mut db, "buyer@example.test", &contact, "acct").await.unwrap(), (true,false,false));
+    assert_eq!(sent::external_history(&mut db, "buyer@example.test", &contact, "acct").await.unwrap(), (true,false,false,false));
     drop(db);
     sent::set_purpose(&pool, target(&ids[0],2), ExternalPurpose::Outreach, Some(contact.clone()), Some("unique")).await.unwrap();
     sent::set_purpose(&pool, target(&ids[1],2), ExternalPurpose::Outreach, Some(contact.clone()), Some("duplicate")).await.unwrap();
@@ -279,7 +279,7 @@ async fn conflicting_external_ids_require_review_and_do_not_double_count() {
     let count: i64 = sqlx::query_scalar("SELECT outreach_count FROM mail_contact_outreach WHERE contact_id=?").bind(&contact).fetch_one(&pool).await.unwrap();
     assert_eq!(count, 1);
     let mut db = pool.acquire().await.unwrap();
-    assert_eq!(sent::external_history(&mut db, "buyer@example.test", &contact, "acct").await.unwrap(), (false,true,true));
+    assert_eq!(sent::external_history(&mut db, "buyer@example.test", &contact, "acct").await.unwrap(), (false,true,true,false));
 }
 
 #[tokio::test]
@@ -451,11 +451,11 @@ async fn external_history_requires_review_and_matching_contact_account() {
         .await
         .unwrap();
     let mut db = pool.acquire().await.unwrap();
-    assert!(
-        !authorized::check_external_outreach(&mut db, &draft, Some("first_outreach"))
-            .await
-            .unwrap()
-    );
+    for purpose in [Some("first_outreach"), None, Some("legacy_unclassified")] {
+        assert!(matches!(authorized::check_external_outreach(&mut db, &draft, purpose).await,
+            Err(Failure::Code("outreach_external_business"))));
+    }
+    assert!(!authorized::check_external_outreach(&mut db, &draft, Some("other_business")).await.unwrap());
     drop(db);
     sent::set_purpose(&pool, mk_target(2), ExternalPurpose::Outreach, None, None)
         .await

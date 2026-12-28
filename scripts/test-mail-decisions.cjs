@@ -29,7 +29,7 @@ async function run() {
       page.on('pageerror', error => errors.push(error.message))
       await page.addInitScript(() => {
         const row = { id: 'draft-1', contact_id: 'contact-1', account_id: 'account-1', recipient: 'customer@example.test',
-          sender: 'sender@example.test', subject: '隔离测试邮件', body: '测试正文\n'.repeat(74), state: 'pending_approval', revision: 1,
+          sender: 'sender@example.test', subject: '隔离测试邮件', body: '测试正文\n'.repeat(74), state: 'pending_approval', revision: 1, review_digest: 'review-fixture',
           source: 'agent', updated_at: 1700000000, approval_expired: false, purpose: '', job_id: null, task_id: null,
           agent_name: null, business_purpose: null, business_purpose_revision: 0, business_purpose_source: null,
           account_active: true, attachments: ['PI.pdf', 'Label.png', 'PI.pdf'].map((filename, index) => ({
@@ -41,7 +41,7 @@ async function run() {
             { operation: 'create', source: 'agent', created_at: 1699999800 },
           ] }
         const actions = []
-        let version = 0
+        let version = 0, handling = 0
         window.fixtureActions = actions
         window.isTauri = true
         let maximized = false
@@ -64,6 +64,28 @@ async function run() {
           const command = payload.command ?? {}
           const action = command.action
           actions.push(structuredClone(command))
+          const external = {id:'mail-x', account_id:'acct', subject:'独立发件核实', sender:'seller@example.test', sent_at:1700000000,
+            trusted:true, original_saved:false, preview_only:true, client_hint:'unipile', conflict:true, origin:'futern', origin_note:'平台后台已验证', origin_revision:1,
+            recipients:[{address:'a@example.test',purpose:'outreach',revision:2,is_duplicate:true,conflict_reviewed:true}]}
+          if(action==='sent_status')return {kind:'sent_status',rows:[{account_id:'acct',history_days:36500,complete:true,folder:'Sent',indexed:3,ftw_copies:1,external:2,duplicate_copies:1,pending_recipients:0}]}
+          if(action==='list_external_sent')return {kind:'external_sent_rows',rows:[external],has_more:false}
+          if(action==='external_sent_detail')return {kind:'external_sent',record:external}
+          if(action==='read_external_sent_body')return {kind:'body',text:'仅展示已核对的节选',next_offset:null}
+          if (action === 'queue_summary') return { kind: 'queue_summary', queue: 0, accepted: 1, unknown: 0, failed: 0 }
+          if (action === 'approve_reviewed') {
+            if (command.expected.revision !== row.revision || command.expected.data_epoch !== row.data_epoch || command.digest !== row.review_digest) throw Error('stale')
+            row.state = 'approved'; version++
+            return {kind:'saved',id:row.id}
+          }
+          if (action === 'update_mail_job') {
+            if (command.job_id !== 'job-test' || command.expected_revision !== handling || command.expected_epoch !== row.data_epoch) throw Error('stale')
+            handling++; version++
+            return {kind:'mail_job_updated',job_id:'job-test',draft_id:'bounce-test',draft_revision:row.revision,state:handling % 2 ? 'archived' : 'unarchived'}
+          }
+          const bounced = { ...row, handled_at: handling % 2 ? 1700000020 : null, handling_revision: handling, id: 'bounce-test', state: 'smtp_accepted', subject: '历史投递核实', source: 'agent', job_id: 'job-test',
+            business_purpose: null, bounced: true, bounce_status: '5.2.2', bounce_reason: 'mailbox_full', bounce_origin: 'dsn', submission_source: 'manual' }
+          if (action === 'list_drafts' && command.folder === 'unclassified') return { kind: 'drafts', rows: [bounced], has_more: false }
+          if (action === 'get_draft' && command.id === bounced.id) return { kind: 'draft', record: bounced }
           if (action === 'list_drafts') {
             const visible = command.folder === 'trash' ? Boolean(row.trashed_at)
               : command.folder === 'returned' ? !row.trashed_at && row.manual_review_required && row.state === 'draft'
@@ -97,7 +119,7 @@ async function run() {
             list_contacts: { kind: 'contacts', rows: [], has_more: false },
             customer_stats: { kind: 'customer_stats', active: 0, priority: 0, sample: 0, in_progress: 0, won: 0 },
             preview_contacts: { kind: 'contact_preview', total: 0, rows: [] }, reply_updates: { kind: 'reply_updates', count: 0, cursor: 0 },
-            accounts: { kind: 'accounts', rows: [] }, list: { kind: 'rows', rows: [], has_more: false },
+            accounts: { kind: 'accounts', rows: [{account_id:'acct',display_name:'Test',email_address:'seller@example.test',host:'example.test'}] }, list: { kind: 'rows', rows: [], has_more: false },
             agent_mail_settings: { kind: 'agent_mail_settings', policy: { mode: 'manual' }, automatic_available: false },
           }
           if (fixtures[action]) return fixtures[action]
@@ -116,6 +138,7 @@ async function run() {
       assert.ok(await page.evaluate(() => window.windowActions.some(([name]) => name === 'minimize')))
       assert.ok(await page.locator('.workspace-topbar').evaluate(el => el.scrollWidth <= el.clientWidth))
       await page.locator('.app-nav button[aria-label="工作台设置"]').click()
+      assert.equal(await page.getByText('减少动效', { exact: true }).count(),0)
       const styles = page.getByRole('group', { name: '窗口标题栏' })
       await styles.getByRole('button', { name: 'Windows 系统' }).click()
       await controls.waitFor({ state: 'hidden' })
@@ -269,8 +292,36 @@ async function run() {
       await review.getByText('上次驳回').waitFor()
       assert.deepEqual(await page.evaluate(() => window.fixtureActions.filter(c => c.action === 'request_approval').map(c => c.expected)),
         [{ revision: 4, data_epoch: 'fixture-epoch' }])
+      await page.getByRole('button', { name: '人工批准' }).click()
+      await page.getByRole('button', { name: '发送已批准版本' }).waitFor()
+      assert.equal(await page.evaluate(() => window.fixtureActions.filter(c => c.action === 'approve_reviewed').length), 1)
       assert.equal(await page.evaluate(() => window.fixtureActions.some(c => ['open_approval', 'send_approved'].includes(c.action))), false)
+      await page.locator('.mail-folders button').filter({ hasText: '发信记录' }).click()
+      await page.getByText('用途待分类', { exact: true }).first().click()
+      const bounced = page.locator('[data-mail-row]:visible').filter({ hasText: '历史投递核实' }).first()
+      await bounced.click()
+      await page.locator('.mail-list-pane .mail-status[data-status="bounced"]:visible').first().waitFor()
+      await page.getByText(/SMTP 接受后退信.*5\.2\.2.*邮箱已满/).waitFor()
+      await page.getByText('FTW 提交方式 · 人工提交').waitFor()
+      await page.getByRole('button', { name: '标为已处理' }).click()
+      await page.getByRole('button', { name: '恢复待处理' }).click()
+      await page.getByRole('button', { name: '标为已处理' }).waitFor()
+      assert.deepEqual(await page.evaluate(() => window.fixtureActions.filter(c => c.action==='update_mail_job').map(c=>c.job_action)), ['archive','unarchive'])
+      await page.locator('.mail-folders button').filter({ hasText: '外部已发送' }).click()
+      await page.getByText(/已索引 3 封.*已核实副本 1 条/).waitFor()
+      const extRow = page.locator('.external-list button').filter({ hasText: '独立发件核实' })
+      assert.match(await extRow.innerText(), /Futern 发件.*Unipile 接口.*重复副本/)
+      await extRow.click()
+      await page.getByText('已核实为重复副本，不重复统计。').waitFor()
+      await page.getByText(/核对发件方式/).first().click()
+      await page.getByRole('button',{name:'读取正文节选'}).click()
+      await page.getByText('仅展示已核对的节选').waitFor()
       await page.locator('.app-nav button[aria-label="使用指南"]').click()
+      assert.equal(await page.getByRole('button',{name:'减少动效'}).count(),0)
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      assert.equal(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches),true)
+      assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-ftw-motion')),false)
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
       const guide = page.locator('.guide-workspace')
       await guide.getByRole('heading', { name: 'FTW 快速使用指南' }).waitFor()
       const extra = guide.getByText('视图、字段与颜色', { exact: true })
@@ -279,6 +330,47 @@ async function run() {
       await page.keyboard.press('Enter')
       assert.equal(await extra.locator('..').evaluate(node => node.open), true, '详细说明应支持键盘展开')
       await guide.getByRole('button', { name: '复制完整配置' }).waitFor()
+      // Keep the clipboard inside the synthetic page, including the permission failure case.
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+        value: { writeText: async text => { window.fixtureCopy = text } } }))
+      const reading = guide.locator('.guide-reading')
+      const copy = async name => {
+        await guide.getByRole('button', { name, exact: true }).click()
+        return page.evaluate(() => window.fixtureCopy)
+      }
+      for (const [id, file, pattern] of [
+        ['task', 'Workflows', /\n(?=【)/],
+        ['setup', 'Quickstart', /\n(?=\d+\. )/],
+      ]) {
+        const source = await readFile(resolve(__dirname, '../docs/FTW-Agent-' + file + '.txt'), 'utf8')
+        const sections = source.replaceAll('\r\n', '\n').trim().split(pattern).slice(1)
+        assert(sections.length > 0)
+        await guide.getByRole('combobox', { name: '资料', exact: true }).selectOption(id)
+        const topic = guide.getByRole('combobox', { name: '主题', exact: true })
+        assert.equal(await topic.locator('option').count(), sections.length)
+        for (const [i, text] of sections.entries()) {
+          await topic.selectOption(String(i))
+          const [title, ...rest] = text.split('\n')
+          const body = rest.join('\n').trim()
+          assert(body.length > 0)
+          assert.equal(await topic.locator('option:checked').textContent(), title.replace(/^【|】$/g, ''))
+          assert.equal((await reading.textContent()).replaceAll('\r\n', '\n'), body)
+          assert.equal((await copy(id === 'task' ? '复制当前模板' : '复制本节')).replaceAll('\r\n', '\n'), body)
+          assert(await reading.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+          if (title.includes('起草并转人工审核')) assert.doesNotMatch(body, /send_approved_email|send_authorized_email/)
+        }
+        console.log(file, sections.length, 'topics match packaged source at', viewport.width)
+      }
+      for (const name of ['full', 'daily', 'admin', 'research', 'sales', 'mail']) {
+        await guide.getByLabel('加载的 MCP 工具').selectOption(name)
+        const config = JSON.parse(await copy('复制完整配置')).mcpServers
+        assert.deepEqual(config.ftw, { type: 'stdio', command: 'C:\\fixture\\ftw-mcp.exe', args: name === 'full' ? [] : ['--tools', name] })
+        assert.deepEqual(JSON.parse('{' + await copy('复制 ftw 片段') + '}'), config)
+      }
+      await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }))
+      await copy('复制本节')
+      await guide.getByText('无法访问剪贴板，请手动选择上方正文并复制。').waitFor()
+      assert(await guide.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
       await windowButton('关闭窗口').click()
       assert.ok(await page.evaluate(() => window.windowActions.some(([name]) => name === 'close')))
       assert.deepEqual(errors, [])

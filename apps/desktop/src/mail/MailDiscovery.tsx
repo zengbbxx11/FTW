@@ -46,7 +46,7 @@ function ReviewForm({ row, record, saved }: Props & { record: DiscoveryRecord })
   const stale = target.revision !== record.target.revision || target.epoch !== record.target.epoch
     || target.handling_revision !== record.target.handling_revision
   const role = row.message_role === 'automatic' ? 'automatic' : row.message_role === 'delivery_report' ? 'bounce' : null
-  const [classification, setClassification] = useState<Classification>(role ?? record.classification ?? 'ordinary_reply')
+  const [classification, setClassification] = useState<Classification>(role ?? record.classification ?? (record.bounce_candidate ? 'bounce' : 'ordinary_reply'))
   const [note, setNote] = useState(record.note)
   const [selected, select] = useState(() => record.contacts.find(item => item.id === record.contact_id) ??
     (record.contact_id ? { id: record.contact_id, name: '', company: '', country: '', exact_sender: false } : undefined))
@@ -66,11 +66,11 @@ function ReviewForm({ row, record, saved }: Props & { record: DiscoveryRecord })
     inboxCall({ action: 'resolve_discovery', target, resolution }, 'discovery_saved', 'discovery_duplicates')
   const done = async (result: string) => {
     saved(result)
-    await Promise.all(['mail-discovery', 'inbox', 'inbox-record', 'contacts'].map(key => cache.invalidateQueries({ queryKey: [key] })))
+    await Promise.all(['mail-discovery', 'inbox', 'inbox-record', 'contacts', 'contact', 'mail-drafts', 'mail-draft', 'mail-analytics'].map(key => cache.invalidateQueries({ queryKey: [key] })))
   }
   const mutation = useMutation({
     mutationFn: resolve,
-    onSuccess: (result, resolution) => done(resolution.decision === 'reopen' ? '已重新打开邮件核对。' : result.kind === 'discovery_saved' && result.contact_id ? '已确认客户关联。' : '已保存邮件审核结果。'),
+    onSuccess: (result, resolution) => done(resolution.decision === 'confirm_bounce' ? '已关联原发件并记录退信。' : resolution.decision === 'reopen' ? '已重新打开邮件核对。' : result.kind === 'discovery_saved' && result.contact_id ? '已确认客户关联。' : '已保存邮件审核结果。'),
   })
   const [initial] = useState({ note, classification, contact, proof })
   const dirty = note !== initial.note || reason !== '' || classification !== initial.classification ||
@@ -78,6 +78,7 @@ function ReviewForm({ row, record, saved }: Props & { record: DiscoveryRecord })
   usePendingEdit('来信核对', dirty, mutation.isPending)
   const proposal = record.proposed
   const canCreate = ['business_reply', 'ordinary_reply', 'declined'].includes(classification) && row.message_role === 'correspondence' && !!row.sender
+  const bounce = classification === 'bounce' && !rejecting ? record.bounce_candidate : null
   const final = record.state === 'confirmed' || record.state === 'rejected'
   if (final) return <div className="reply-match-guidance"><strong>{record.state === 'confirmed' ? '已确认' : '已拒绝'}</strong>
     {record.classification && <p>{labels[record.classification]}</p>}{record.note && <p className="mail-body">{record.note}</p>}
@@ -143,6 +144,10 @@ function ReviewForm({ row, record, saved }: Props & { record: DiscoveryRecord })
       {keyword && customers.data?.has_more && <small className="muted">继续输入以缩小搜索范围。</small>}
       {customers.isError && <p className="alert error" role="alert">{mailError(customers.error)}</p>}
     </>}
+    {bounce && <div className="reply-match-guidance"><strong>待核对原发件 · {bounce.status}</strong>
+      <p>{dateLabel(bounce.submitted_at)} · {bounce.recipient} · {bounce.subject}</p>
+      <p>请核对正文中的发件人、收件人、原主题和拒收原因，填写证据后确认。关联后暂停向该地址发信，可重新核对撤销。</p>
+    </div>}
     <Field label={rejecting ? '拒绝原因' : '审核说明与证据'}><textarea rows={2} value={rejecting ? reason : note} maxLength={4000}
       onChange={event => rejecting ? setReason(event.target.value) : setNote(event.target.value)} /></Field>
     {mutation.isError && <p className="alert error" role="alert">{mailError(mutation.error)}</p>}
@@ -150,7 +155,7 @@ function ReviewForm({ row, record, saved }: Props & { record: DiscoveryRecord })
       {!rejecting && <div className="discovery-outcome" role="status">
         <strong>{labels[classification]}</strong>
         {dirty && <span className="edit-state">未提交</span>}
-        {canCreate && selected ? <>
+        {bounce ? <span>关联原发件，不计为客户回复</span> : canCreate && selected ? <>
           <span>关联至 {selected.name || selected.id}{selected.company && ' · ' + selected.company}</span>
           <button type="button" className="text-button" disabled={mutation.isPending} onClick={() => select(undefined)}>取消选择</button>
         </> : <span>不关联客户</span>}
@@ -162,7 +167,9 @@ function ReviewForm({ row, record, saved }: Props & { record: DiscoveryRecord })
       }}>{rejecting ? '确认拒绝' : '拒绝建议'}</button>}
       {rejecting && <button type="button" className="button" disabled={mutation.isPending} onClick={() => setRejecting(false)}>返回核对</button>}
       {!rejecting && canCreate && <button type="button" className="button" onClick={() => setCreating(true)} disabled={mutation.isPending}><UserRound aria-hidden="true" />从邮件建档</button>}
-      {!rejecting && <button type="button" className="button primary" disabled={mutation.isPending || row.message_role === 'unparsed'}
+      {bounce && <button type="button" className="button primary" disabled={mutation.isPending || !note.trim()}
+        onClick={() => mutation.mutate({ decision: 'confirm_bounce', job_id: bounce.job_id, note })}>确认退信并关联</button>}
+      {!rejecting && !bounce && <button type="button" className="button primary" disabled={mutation.isPending || row.message_role === 'unparsed'}
         onClick={() => mutation.mutate({ decision: 'confirm', ...evidence, contact_id: canCreate ? contact || null : null })}>
         <Link2 aria-hidden="true" />{mutation.isPending ? '正在保存…' : contact && canCreate ? '确认并关联' : '确认分类'}
       </button>}

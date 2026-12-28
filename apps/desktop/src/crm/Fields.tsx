@@ -176,7 +176,7 @@ export function CustomerFieldPanel({ contactId, archived }: { contactId: string;
   </section>
 }
 
-const accessLabels = { hidden: '仅工作台可见', read: 'Agent 可读', write: 'Agent 可读写' } as const
+const accessLabels = { hidden: '普通 Agent 不可见', read: 'Agent 可读', write: 'Agent 可读写' } as const
 
 function CustomerLevelManager() {
   const levels = useQuery({ queryKey: ['customer-level-options'], queryFn: () => request({ action: 'customer_level_options', command: { operation: 'list' } }, 'customer_level_options') })
@@ -257,7 +257,7 @@ export function FieldManager({ back, backLabel = '返回客户', initialNew = fa
   const list = scope.filter(field => (!access || field.agent_access === access) &&
     [field.name, fieldKinds[field.kind]].some(text => text.toLowerCase().includes(find.trim().toLowerCase())))
   return <div className="field-workspace">
-    <header className="page-heading"><div><h1>客户字段</h1><p>设置字段类型、默认值和 Agent 访问权限</p></div><div className="row-actions">
+    <header className="page-heading"><div><h1>客户字段</h1><p>权限适用于普通 Agent。完全自主模式下，本机 Agent 可管理全部客户字段。</p></div><div className="row-actions">
       <button className="button" onClick={back}><ArrowLeft aria-hidden="true" />{backLabel}</button>
       {!edit && <button className="button primary" onClick={() => setEdit('new')}><Plus aria-hidden="true" />新增字段</button>}
     </div></header>
@@ -354,7 +354,7 @@ function DefinitionEditor({ field, close, created }: { field?: CustomField; clos
           {Object.entries(fieldKinds).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
         </Select></Field>
         <Field label="标签颜色"><ColorPicker label="字段标签颜色" preview={draft.name || '字段名称'} value={draft.color} change={value => update('color', value)} /></Field>
-        <Field label="Agent 权限"><Select value={draft.agent_access} onChange={event => update('agent_access', event.target.value as keyof typeof accessLabels)}>
+        <Field label="普通 Agent 权限"><Select value={draft.agent_access} onChange={event => update('agent_access', event.target.value as keyof typeof accessLabels)}>
           {Object.entries(accessLabels).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
         </Select></Field>
         <label><input type="checkbox" checked={draft.show_in_details} onChange={event => update('show_in_details', event.target.checked)} /> 在客户详情显示</label>

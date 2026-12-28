@@ -111,6 +111,7 @@ pub(crate) async fn list(
         Filter::Recorded => "recorded",
         Filter::Attention => "attention",
     };
+    // Preserve the original receipt. Only close the reminder when every proposal is resolved.
     let statement = format!(
         "WITH bounced AS ({BOUNCES}), mail_groups AS (
             SELECT j.agent_id,a.name,j.task_id,COUNT(DISTINCT coalesce(c.merged_into,c.id)) customers,
@@ -119,6 +120,8 @@ pub(crate) async fn list(
                    COUNT(*) FILTER(WHERE j.state='failed' AND j.outcome IS NOT '{CANCELLED}') failures,
                    COUNT(*) FILTER(WHERE j.state='delivery_unknown') unknown,
                    COUNT(*) FILTER(WHERE b.outbox_id IS NOT NULL) bounced,
+                   COUNT(*) FILTER(WHERE j.handled_at IS NULL AND (b.outbox_id IS NOT NULL
+                       OR (j.state='failed' AND j.outcome IS NOT '{CANCELLED}'))) unresolved,
                    MAX(max(coalesce(e.submitted_at,j.last_attempt_at,j.created_at),coalesce(b.bounced_at,0))) occurred_at
             FROM email_outbox_jobs j JOIN mail_agent_clients a ON a.id=j.agent_id
             JOIN email_drafts d ON d.id=j.draft_id JOIN contacts c ON c.id=d.contact_id
@@ -141,16 +144,29 @@ pub(crate) async fn list(
                       (SELECT COALESCE(e.lead_id,e.contact_id) FROM lead_evidence e WHERE e.id=json_extract(response,'$.data.id'))
                    ELSE coalesce(json_extract(response,'$.data.id'),json_extract(response,'$.data.record.contact_id')) END entity_id
             FROM requests
+         ), current_requests AS (
+            SELECT n.*, CASE WHEN kind='agent_review_pending' THEN
+              CASE WHEN json_type(response,'$.data.change_ids')='array'
+                THEN NOT EXISTS(SELECT 1 FROM json_each(response,'$.data.change_ids') p
+                  LEFT JOIN crm_agent_changes c ON c.id=p.value AND c.contact_id=n.entity_id
+                  WHERE c.id IS NULL OR c.state='pending')
+                ELSE json_extract(response,'$.data.count')>0 AND
+                  (SELECT count(*) FROM crm_agent_changes c WHERE c.contact_id=n.entity_id
+                   AND c.request_id=n.request_id AND c.state IN ('accepted','kept'))=json_extract(response,'$.data.count')
+                  AND NOT EXISTS(SELECT 1 FROM crm_agent_changes c WHERE c.contact_id=n.entity_id
+                   AND c.request_id=n.request_id AND c.state='pending')
+              END ELSE 0 END resolved
+            FROM normalized n
          ), combined(run_type,record_id,agent_id,name,operation,result,outcome,entity_id,customers,jobs,active,accepted,failures,unknown,bounced,occurred_at,state,response,review) AS (
             SELECT 'mail',task_id,agent_id,name,'','mail',NULL,NULL,customers,jobs,active,accepted,failures,unknown,bounced,occurred_at,
-                   CASE WHEN failures+unknown+bounced>0 THEN 'attention' WHEN active>0 THEN 'active' ELSE 'recorded' END,NULL,NULL
+                   CASE WHEN unresolved+unknown>0 THEN 'attention' WHEN active>0 THEN 'active' ELSE 'recorded' END,NULL,NULL
             FROM mail_groups
             UNION ALL
             SELECT 'request',request_id,coalesce(n.actor_id,''),coalesce(a.name,'MCP'),operation,
-                   CASE WHEN status='error' THEN 'error' ELSE kind END,outcome,entity_id,0,0,0,0,0,0,0,created_at,
-                   CASE WHEN handled THEN 'recorded' WHEN status IS NULL OR status='error' OR kind IN ('uncertain','duplicates','agent_review_pending')
+                   CASE WHEN status='error' THEN 'error' WHEN resolved THEN 'review_completed' ELSE kind END,outcome,entity_id,0,0,0,0,0,0,0,created_at,
+                   CASE WHEN handled OR resolved THEN 'recorded' WHEN status IS NULL OR status='error' OR kind IN ('uncertain','duplicates','agent_review_pending')
                         THEN 'attention' ELSE 'recorded' END,response,review
-            FROM normalized n LEFT JOIN mail_agent_clients a ON a.id=n.actor_id
+            FROM current_requests n LEFT JOIN mail_agent_clients a ON a.id=n.actor_id
          ), matched AS MATERIALIZED (
             SELECT * FROM combined WHERE ?1='' OR instr(lower(record_id || ' ' || name || ' ' || operation),lower(?1))>0
          ), counts AS (
@@ -205,6 +221,7 @@ pub(crate) async fn list(
                 let guidance = ftw_ipc::receipt::guidance(outcome.as_deref().unwrap_or(""));
                 let (success, requires_human) = match result.as_str() {
                     "uncertain" => (None, true),
+                    "review_completed" => (None, false),
                     "duplicates" | "agent_review_pending" => (Some(false), true),
                     "error" => (Some(false), guidance.requires_human),
                     _ => (Some(true), false),
@@ -256,6 +273,7 @@ pub(crate) async fn mail_jobs(
          SELECT j.id,d.id draft_id,c.id contact_id,c.display_name contact_name,d.subject,j.purpose,
                 CASE WHEN b.outbox_id IS NOT NULL THEN 'bounced' WHEN j.outcome='{CANCELLED}' THEN 'cancelled' ELSE j.state END state,
                 CASE WHEN b.outbox_id IS NULL THEN j.outcome END outcome,
+                j.handled_at,j.handling_revision,(SELECT epoch FROM app_change_epoch WHERE singleton=1) data_epoch,
                 ({CAN_CANCEL}) can_cancel, ({CAN_REOPEN}) can_reopen,
                 coalesce(b.bounced_at,e.submitted_at,j.last_attempt_at,j.created_at) occurred_at
          FROM email_outbox_jobs j JOIN email_drafts d ON d.id=j.draft_id
@@ -276,6 +294,9 @@ pub(crate) async fn mail_jobs(
             purpose: row.get("purpose"),
             state: row.get("state"),
             outcome: row.get("outcome"),
+            handled_at: row.get("handled_at"),
+            handling_revision: row.get("handling_revision"),
+            data_epoch: row.get("data_epoch"),
             can_cancel: row.get("can_cancel"),
             can_reopen: row.get("can_reopen"),
             occurred_at: row.get("occurred_at"),

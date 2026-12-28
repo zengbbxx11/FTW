@@ -32,9 +32,13 @@ WITH duplicate_pairs AS (
     SELECT 'invalid_email',c.id,c.display_name,NULL,NULL,'invalid_email',4
     FROM json_each(?1) bad JOIN contacts c ON c.id=bad.value
     UNION ALL
-    SELECT 'mail_problem',c.id,c.display_name,NULL,NULL,o.general_mail_status,0
+    SELECT 'mail_problem',c.id,c.display_name,NULL,NULL,CASE WHEN o.general_mail_status='ok' THEN 'invalid_address' ELSE o.general_mail_status END,0
     FROM contacts c JOIN mail_contact_outreach o ON o.contact_id=c.id
-    WHERE ?3 AND c.archived_at IS NULL AND o.general_mail_status IN ('failed','delivery_unknown','bounced')
+    WHERE ?3 AND c.archived_at IS NULL AND (o.general_mail_status IN ('delivery_unknown','bounced')
+        OR (o.general_mail_status='failed' AND EXISTS(SELECT 1 FROM email_drafts d
+            LEFT JOIN email_outbox_jobs j ON j.draft_id=d.id AND j.revision=d.revision
+            WHERE (d.contact_id=c.id OR d.contact_id IN (SELECT id FROM contacts WHERE merged_into=c.id))
+              AND d.state='failed' AND j.handled_at IS NULL)) OR EXISTS(SELECT 1 FROM ops_invalid_addresses i WHERE i.contact_id=c.id))
     UNION ALL
     SELECT 'missing_market',c.id,c.display_name,NULL,NULL,'missing_market',6 FROM contacts c
     WHERE c.archived_at IS NULL AND c.country_region=''
@@ -122,7 +126,7 @@ pub(crate) async fn list_scoped(
         "{ISSUES} SELECT i.*,
            CASE WHEN i.detail IN ('failed','delivery_unknown') THEN (
                SELECT d.id FROM email_drafts d WHERE (d.contact_id=i.contact_id OR d.contact_id IN (
-                   SELECT id FROM contacts WHERE merged_into=i.contact_id)) AND d.state=i.detail
+                   SELECT id FROM contacts WHERE merged_into=i.contact_id)) AND d.state=i.detail AND NOT EXISTS (SELECT 1 FROM email_outbox_jobs j WHERE j.draft_id=d.id AND j.revision=d.revision AND j.handled_at IS NOT NULL)
                ORDER BY d.updated_at DESC,d.rowid DESC LIMIT 1
            ) WHEN i.detail='excluded_mail' THEN (
                SELECT d.id FROM email_drafts d WHERE d.contact_id=i.contact_id AND d.state IN ('pending_approval','approved','queued','sending')

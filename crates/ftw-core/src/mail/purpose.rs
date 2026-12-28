@@ -30,12 +30,12 @@ impl MailService {
         let source: Option<String> = row.get("business_purpose_source");
         let current: Option<String> = row.get("business_purpose");
         if matches!(actor.source, Source::Agent) && source.as_deref() == Some("manual") {
-            if current != purpose {
+            if current == purpose {
+                return Ok(Reply::Saved { id: job_id.to_owned() });
+            }
+            if !actor.manages_crm(&mut tx).await? {
                 return Err(Failure::Code("mail_purpose_human_confirmed"));
             }
-            return Ok(Reply::Saved {
-                id: job_id.to_owned(),
-            });
         }
         sqlx::query("UPDATE email_outbox_jobs SET business_purpose=?,business_purpose_source=?,business_purpose_revision=business_purpose_revision+1 WHERE id=?")
             .bind(&purpose).bind(actor.source.as_str()).bind(job_id).execute(&mut *tx).await?;

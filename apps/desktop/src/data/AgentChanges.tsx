@@ -89,7 +89,7 @@ export function AgentChanges({ visit, initial, openAudit }: { visit: VisitChange
     {rows.data && <WorkspaceMetrics label="Agent 字段变更分类" active={scope} select={select} items={[
       { id: '', label: '全部变更', count: rows.data.total, icon: Bot, tone: 'teal' },
       { id: 'applied', label: 'Agent 已写入', count: rows.data.applied, icon: CircleCheck, tone: 'blue' },
-      { id: 'pending', label: '待人工核对', count: rows.data.pending, icon: Clock, tone: 'orange' },
+      { id: 'pending', label: '待核对', count: rows.data.pending, icon: Clock, tone: 'orange' },
       { id: 'conflict', label: '字段冲突', count: rows.data.conflicts, icon: TriangleAlert, tone: 'violet' },
     ] as const} />}
     {notice && <p className="review-notice" role="status">{notice}</p>}

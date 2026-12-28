@@ -7,6 +7,8 @@ mod discovery_tests;
 mod transport;
 pub(super) mod discovery;
 mod sent;
+mod sent_evidence;
+mod bounce;
 pub(super) use sent::external_history;
 
 use super::{audit, check_text, hostname, new_id, protect_password, Failure, MailService, Result};
@@ -82,14 +84,33 @@ impl MailService {
     }
 
     pub async fn inbox(&self, command: Command) -> Response {
-        let result = match command {
+        response(self.inbox_as(command, crate::crm::Actor::DESKTOP).await)
+    }
+
+    pub(super) async fn inbox_as(&self, command: Command, actor: crate::crm::Actor<'_>) -> Result<Reply> {
+        match command {
             Command::ListSentFolders { account_id } => self.sent_folders(&account_id).await,
             Command::ConfigureSent { account_id, folder, history_days } => self.configure_sent(&account_id, &folder, history_days).await,
             Command::SyncSent { account_id } => self.start_sent_sync(account_id).await,
             Command::SentStatus { account_id } => self.sent_status(account_id.as_deref()).await,
             Command::ListExternalSent { account_id, offset } => sent::list(&self.pool, &account_id, offset).await,
-            Command::ExternalSentDetail { id } => sent::detail(&self.pool, &id).await,
-            Command::DownloadExternalSent { id } => self.download_external_sent(&id).await,
+            Command::ExternalSentDetail { id } => {
+                let mut detail = sent::detail(&self.pool, &id).await?;
+                if let Reply::ExternalSent { record } = &mut detail {
+                    if let Some((_, state)) = self.sent_download.lock().await.as_ref().filter(|(key, _)| key == &id) {
+                        record.download_status = Some(state.clone());
+                    }
+                }
+                Ok(detail)
+            }
+            Command::LoadSentEvidence { account_id, ids } => self.load_sent_evidence(&account_id, ids, actor).await,
+            Command::SetExternalOrigin { id, epoch, revision, origin, note } =>
+                sent_evidence::set_origin(&self.pool, id, epoch, revision, origin, note, actor).await,
+            Command::StartExternalDownload { id } => self.start_external_download(id, actor).await,
+            Command::DownloadExternalSent { id } => {
+                let _guard = self.imap.try_lock().map_err(|_| Failure::Code("imap_busy"))?;
+                self.download_external_sent(&id, actor, 8).await
+            }
             Command::ReadExternalSentBody { id, offset } => self.external_sent_body(&id,offset).await,
             Command::ExportExternalSent { id, destination } => self.export_external_sent(&id,&destination).await,
             Command::SetExternalPurpose { target, purpose, contact_id, conflict_resolution } => sent::set_purpose(&self.pool,target,purpose,contact_id,conflict_resolution.as_deref()).await,
@@ -137,7 +158,7 @@ impl MailService {
             } => {
                 store::classify(
                     &self.pool,
-                    crate::crm::Actor::DESKTOP,
+                    actor,
                     targets,
                     non_customer,
                 )
@@ -157,15 +178,14 @@ impl MailService {
                     expected_contact,
                     expected_match,
                     expected_handling_revision,
-                    crate::crm::Actor::DESKTOP,
+                    actor,
                 )
                 .await
             }
             Command::Get { id } => store::get(&self.pool, &id).await,
             Command::Thread { id, offset } => store::thread(&self.pool, &id, offset).await,
             Command::Link { id, contact_id, expected_handling_revision } => store::link_checked(&self.pool, &id, &contact_id, expected_handling_revision).await,
-        };
-        response(result)
+        }
     }
 
     async fn agent_inbox(&self, command: AgentCommand, actor: &str) -> Response {

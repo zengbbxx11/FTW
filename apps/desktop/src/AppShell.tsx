@@ -1,16 +1,16 @@
 import { useWindowFrame, WindowControls } from './ui/WindowControls'
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import * as Popover from '@radix-ui/react-popover'
-import { Accessibility, ArrowLeft, ChevronDown, Monitor, Moon, Sun, PanelLeftClose, PanelLeftOpen, Search, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Monitor, Moon, Sun, PanelLeftClose, PanelLeftOpen, Search, type LucideIcon } from 'lucide-react'
 import { HelpTip, IconButton, TooltipProvider } from './ui/WorkbenchUI'
 
 type NavigationChild = { id: string; label: string; icon: LucideIcon; active: boolean }
 export type NavigationItem = { kind: string; label: string; active: boolean; icon: LucideIcon; children?: NavigationChild[] }
+const sectionHeadings: Record<string, string> = {dashboard: '常用', contacts: '客户与销售', system: '系统与支持'}
 const WorkspaceSettings = lazy(() => import('./ui/WorkspaceSettings').then(module => ({ default: module.WorkspaceSettings })))
 const densityPreference = 'ftw.ui.compact-lists'
 const sidebarPreference = 'ftw.navigation.collapsed'
 const themePreference = 'ftw.ui.theme'
-const motionPreference = 'ftw.ui.reduced-motion'
 const compactWidth = window.matchMedia('(max-width: 1100px)')
 
 function subscribeToWidth(onChange: () => void) {
@@ -31,7 +31,6 @@ export function AppShell({ navigation, navigate, page, commands, children, back 
   const frame = useWindowFrame()
   const [dense, setDense] = useState(() => localStorage.getItem(densityPreference) === 'true')
   const [collapsed, setCollapsed] = useState(readSidebarPreference)
-  const [reducedMotion, setReducedMotion] = useState(() => localStorage.getItem(motionPreference) === 'true')
   const [dark, setDark] = useState(() => localStorage.getItem(themePreference) === 'dark')
   useLayoutEffect(() => {
     const theme = dark ? 'dark' : 'light'
@@ -47,10 +46,6 @@ export function AppShell({ navigation, navigate, page, commands, children, back 
   const activeGroup = navigation.find(item => item.active && item.children)?.kind
   const [expanded, setExpanded] = useState<string | null>(activeGroup ?? null)
   useEffect(() => { setExpanded(activeGroup ?? null) }, [activeGroup])
-  useEffect(() => {
-    document.documentElement.dataset.ftwMotion = reducedMotion ? 'reduced' : 'system'
-    localStorage.setItem(motionPreference, String(reducedMotion))
-  }, [reducedMotion])
   useLayoutEffect(() => {
     const nav = navRef.current
     const indicator = indicatorRef.current
@@ -88,9 +83,10 @@ export function AppShell({ navigation, navigate, page, commands, children, back 
         </button>
         <nav className="app-nav" id="workbench-navigation" aria-label="工作台导航" ref={navRef}>
           <span className="app-nav-indicator" ref={indicatorRef} aria-hidden="true" />
-          <span className="sidebar-section-title" aria-hidden="true">工作空间</span>
-          {navigation.map(({ kind, label, active, icon: Icon, children: items }) => {
-            if (isCompact && items?.length) return <Popover.Root key={kind}>
+          {navigation.flatMap(({ kind, label, active, icon: Icon, children: items }) => {
+            const section = sectionHeadings[kind]
+            const heading = section && <span className="sidebar-section-title" key={section}>{section}</span>
+            if (isCompact && items?.length) return [heading, <Popover.Root key={kind}>
               <Popover.Trigger asChild><button type="button" className="app-nav-compact-group" data-active={active} aria-label={`${label}子菜单`}>
                 <Icon aria-hidden="true" strokeWidth={1.75} /><span>{label}</span>
               </button></Popover.Trigger>
@@ -100,14 +96,14 @@ export function AppShell({ navigation, navigate, page, commands, children, back 
                     <ChildIcon aria-hidden="true" /><span>{childLabel}</span>
                   </button></Popover.Close>)}
               </Popover.Content></Popover.Portal>
-            </Popover.Root>
-            if (!items?.length) return <HelpTip key={kind} label={label} side="right">
+            </Popover.Root>]
+            if (!items?.length) return [heading, <HelpTip key={kind} label={label} side="right">
               <button type="button" onClick={() => navigate(kind)} aria-label={label} aria-current={active ? 'page' : undefined}>
                 <Icon aria-hidden="true" strokeWidth={1.75} /><span>{label}</span>
               </button>
-            </HelpTip>
+            </HelpTip>]
             const open = expanded === kind
-            return <div className="app-nav-group" key={kind}>
+            return [heading, <div className="app-nav-group" key={kind}>
               <div className="app-nav-parent" data-active={active}>
                 <button type="button" className="app-nav-parent-link" onClick={() => { setExpanded(kind); navigate(kind) }} aria-label={label}>
                   <Icon aria-hidden="true" strokeWidth={1.75} /><span>{label}</span>
@@ -121,7 +117,7 @@ export function AppShell({ navigation, navigate, page, commands, children, back 
                     <ChildIcon aria-hidden="true" /><span>{childLabel}</span>
                   </button>)}
               </div>
-            </div>
+            </div>]
           })}
         </nav>
         <div className="sidebar-footer">
@@ -148,10 +144,6 @@ export function AppShell({ navigation, navigate, page, commands, children, back 
             <IconButton className="theme-toggle" label={dark ? '切换浅色主题' : '切换深色主题'} onClick={() => setDark(value => !value)}>
               {dark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
             </IconButton>
-            <HelpTip label="减少动效（系统设置也会生效）">
-              <button type="button" className="motion-toggle" aria-label="减少动效" aria-pressed={reducedMotion}
-                onClick={() => setReducedMotion(value => !value)}><Accessibility aria-hidden="true" /><span>减少动效</span></button>
-            </HelpTip>
           </div>
           {frame?.integrated && <WindowControls frame={frame} />}
           {frame?.failure && <div className="window-notice" role="alert">{frame.failure}
@@ -162,7 +154,7 @@ export function AppShell({ navigation, navigate, page, commands, children, back 
           {page === 'settings' && <Suspense fallback={<p role="status">正在打开设置…</p>}><WorkspaceSettings frame={frame} dense={dense} setDense={value => {
             setDense(value)
             localStorage.setItem(densityPreference, String(value))
-          }} dark={dark} setDark={setDark} reduced={reducedMotion} setReduced={setReducedMotion}
+          }} dark={dark} setDark={setDark}
             collapsed={collapsed} setSidebar={setSidebar} navigate={navigate} /></Suspense>}
         </main>
       </div>

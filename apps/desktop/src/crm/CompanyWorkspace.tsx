@@ -1,3 +1,5 @@
+import { OperationsButton } from './OperationsEntry'
+import { OpportunityButton } from './OpportunityEntry'
 import type { VisitOrder, VisitPerson } from './CompanyPager'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -57,7 +59,7 @@ export function CompanyWorkspace({ row, initialSection = 'overview', back, openC
   const region = details?.country_region || current.regions
   const sections: { id: CompanySection; label: string; icon: typeof Building2 }[] = [
     { id: 'overview', label: '公司概况', icon: Building2 }, { id: 'contacts', label: '联系人', icon: UsersRound },
-    { id: 'orders', label: '样品与订单', icon: Package }, { id: 'activities', label: '沟通记录', icon: MessageSquare },
+    { id: 'orders', label: '样品与订单', icon: Package }, { id: 'activities', label: '跟进记录', icon: MessageSquare },
     { id: 'documents', label: '相关文件', icon: FileText },
   ]
   return <section className="company-record-workspace">
@@ -68,7 +70,7 @@ export function CompanyWorkspace({ row, initialSection = 'overview', back, openC
     <header className="panel company-record-hero"><CompanyAvatar name={name} /><div><h1>{name} {details?.favorite && <Star className="company-star" />}</h1>
       <p>{[region, details?.company_type].filter(Boolean).join(' · ') || '企业资料待补充'}</p>
       {website && <span className="company-site"><Globe />{website}</span>}</div>
-      <div className="company-record-actions">{profile && <button className="button" onClick={() => setEditing(true)}><Pencil />编辑公司</button>}
+      <div className="company-record-actions">{row.profile_id && <OperationsButton company={row.profile_id} label="企业情报" />}{row.profile_id && <OpportunityButton company={row.profile_id} />}{profile && <button className="button" onClick={() => setEditing(true)}><Pencil />编辑公司</button>}
         {profile && <button className="button primary" onClick={() => setCreating(true)}><Plus />新增联系人</button>}</div></header>
     {!row.profile_id && <p className="relation-notice">这是一组同公司、同地区联系人。可在“联系人”中创建独立公司档案；不会自动合并其他客户。</p>}
     <nav className="company-record-tabs" aria-label="公司档案分区">{sections.map(({ id, label, icon: Icon }) => <button type="button" key={id} aria-current={section === id || (id === 'orders' && (section === 'sample' || section === 'bulk')) ? 'page' : undefined} onClick={() => setSection(id)}><Icon />{label}</button>)}</nav>
@@ -80,7 +82,7 @@ export function CompanyWorkspace({ row, initialSection = 'overview', back, openC
       <div className="panel company-connections">
         {activeAnchor ? <CompanyNetwork anchor={activeAnchor} openContact={openContact} openActivity={openActivity}
           history={history} open={setSection} /> : <div className="company-empty-contacts">
-          <h2>联系人与沟通</h2><p className="muted">关联联系人后，可在这里查看各自的沟通记录。</p>
+          <h2>联系人与沟通</h2><p className="muted">关联联系人后，可在这里查看各自的跟进记录。</p>
           <button className="button" onClick={() => setSection('contacts')}>管理联系人</button>
         </div>}
       </div>
@@ -108,7 +110,7 @@ export function CompanyWorkspace({ row, initialSection = 'overview', back, openC
       kind={section === 'orders' ? undefined : section} /> : <Empty>关联联系人后，这里会显示其样品单和订单。</Empty>)}
     {(section === 'activities' || section === 'documents') && (activeAnchor
       ? <CompanyRelated openActivity={openActivity} key={section + activeAnchor} anchor={activeAnchor} category={section} openContact={openContact} files={files} />
-      : <Empty>关联联系人后，这里会显示相关{section === 'activities' ? '沟通记录' : '文件'}。</Empty>)}
+      : <Empty>关联联系人后，这里会显示相关{section === 'activities' ? '跟进记录' : '文件'}。</Empty>)}
   </section>
 }
 
@@ -136,11 +138,11 @@ function CompanyNetwork({ anchor, openContact, openActivity, history, open }: {
       </div>)}
     </section>
     <section>
-      <div className="section-heading"><h2><MessageSquare />最近沟通</h2>
-        <button type="button" className="text-button" onClick={() => open('activities')}>全部沟通记录 →</button></div>
+      <div className="section-heading"><h2><MessageSquare />最近跟进</h2>
+        <button type="button" className="text-button" onClick={() => open('activities')}>全部跟进记录 →</button></div>
       {events.isError && <Problem error={events.error} />}
       {events.isPending && <p role="status">正在读取沟通…</p>}
-      {events.data && !events.data.rows.length && <p className="muted">暂无关联沟通记录。</p>}
+      {events.data && !events.data.rows.length && <p className="muted">暂无关联跟进记录。</p>}
       {events.data?.rows.slice(0, 5).map(item => <div key={item.id} className="network-activity">
         <time>{dateLabel(item.occurred_at)}</time>
         <div><button className="text-button" onClick={() => openActivity(item.contact_id, item.id)}>{item.title || '查看跟进'}</button>

@@ -15,6 +15,8 @@ pub fn guidance(code: &str) -> Guidance {
                 | "mail_revision_conflict"
                 | "template_revision_conflict"
                 | "mail_link_changed"
+                | "mail_discovery_changed"
+                | "automation_conflict"
                 | "bulk_scope_changed"
                 | "agent_crm_revision_required"
         ),
@@ -88,11 +90,48 @@ impl Receipt {
     }
 
     pub fn result(operation: &str, data: &Value) -> Self {
+        // Keep the legacy management payload, but report the actual nested outcome.
+        let data = if data["kind"] == "automation" && data["value"].is_object() {
+            let value = &data["value"];
+            if matches!(value["status"].as_str(), Some("crm" | "inbox")) {
+                &value["data"]
+            } else if value["kind"].is_string() {
+                value
+            } else {
+                data
+            }
+        } else {
+            data
+        };
+        let data = if matches!(
+            data["kind"].as_str(),
+            Some("operations" | "opportunities" | "orders")
+        ) && data["data"].is_object()
+        {
+            &data["data"]
+        } else {
+            data
+        };
         let kind = data["kind"].as_str().unwrap_or("ok");
         let record = &data["record"];
         let state = data["state"].as_str().or_else(|| record["state"].as_str());
         let (status, success, requires_human) = match (kind, state) {
+            ("batch" | "briefs" | "draft_statuses", _) => {
+                let summary = &data["summary"];
+                let status = summary["status"].as_str().unwrap_or("unknown");
+                (
+                    status,
+                    match status {
+                        "unknown" | "pending_review" => None,
+                        _ => Some(status == "completed"),
+                    },
+                    summary["requires_human"].as_bool().unwrap_or(true),
+                )
+            }
             (_, Some("delivery_unknown")) => ("delivery_unknown", None, true),
+            ("draft", Some("smtp_accepted")) if record["bounced"] == true =>
+                ("bounced", Some(false), record["handled_at"].is_null()),
+            ("draft", Some("failed")) => ("failed", Some(false), record["handled_at"].is_null()),
             (_, Some("smtp_accepted")) => ("smtp_accepted", Some(true), false),
             (_, Some("failed")) => ("failed", Some(false), true),
             (_, Some("pending_approval")) => ("pending_approval", None, true),
@@ -104,7 +143,11 @@ impl Receipt {
                 ("upload_in_progress", None, false)
             }
             ("document_upload_progress", _) => ("uploaded", Some(true), false),
-            ("duplicates" | "agent_review_pending", _) => (kind, Some(false), true),
+            ("discovery_duplicates", _) => ("duplicates", Some(false), true),
+            ("agent_review_pending", _) if data["change_ids"].as_array().is_some_and(Vec::is_empty)
+                && data["count"] == 0 => ("unchanged", Some(true), false),
+            ("agent_review_pending", _) => (kind, Some(false), data["reviewable_by_agent"] != true),
+            ("duplicates", _) => (kind, Some(false), true),
             ("saved", _) if operation == "request_email_approval" => {
                 ("approval_requested", Some(true), true)
             }

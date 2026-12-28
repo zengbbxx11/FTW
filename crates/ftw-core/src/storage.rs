@@ -75,6 +75,74 @@ mod migration_tests {
     use std::borrow::Cow;
 
     #[tokio::test]
+    async fn schema_53_keeps_sample_orders_and_existing_internal_plans() {
+        let pool = SqlitePoolOptions::new().max_connections(1)
+            .connect("sqlite::memory:").await.unwrap();
+        let old = Migrator {
+            migrations: Cow::Owned(MIGRATOR.iter().filter(|m| m.version <= 52).cloned().collect()),
+            ..Migrator::DEFAULT
+        };
+        old.run(&pool).await.unwrap();
+        let result = crate::crm::dispatch(&pool, crm::Command::SaveContact {
+            id: None, allow_duplicate: false,
+            input: Box::new(ContactInput { display_name: "Sample buyer".into(), ..Default::default() })
+        }, crate::crm::Actor::DESKTOP).await;
+        let Response::Crm { data } = result else { panic!("{result:?}") };
+        let crm::Result::Saved { id } = *data else { panic!("contact") };
+        sqlx::query("INSERT INTO crm_orders(id,contact_id,kind,title,status,payment_status,created_by,updated_by)
+            VALUES ('paid',?1,'sample','Test A','in_transit','paid','manual','manual'),
+                   ('other',?1,'sample','Test B','evaluating','','manual','manual')")
+            .bind(id).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO ops_followups(subject,target,revision,target_version,waiting,observation,next_action,review_on)
+            VALUES ('order','other',1,1,'customer','In testing','Read feedback','2020-02-01')")
+            .execute(&pool).await.unwrap();
+        let snapshot = "SELECT json_array(o.id,o.title,o.status,o.payment_status,o.revision,h.revision,
+            h.waiting,h.observation,h.next_action,h.review_on,h.recorded)
+            FROM crm_orders o LEFT JOIN ops_followups h ON h.target=o.id ORDER BY o.id";
+        let before: Vec<String> = sqlx::query_scalar(snapshot).fetch_all(&pool).await.unwrap();
+        MIGRATOR.run(&pool).await.unwrap();
+        assert_eq!(before, sqlx::query_scalar::<_, String>(snapshot).fetch_all(&pool).await.unwrap());
+        let trial: (String, String, i64) = sqlx::query_as("SELECT product,queue_state,num_paid
+            FROM ops_trial_queue WHERE id='paid'").fetch_one(&pool).await.unwrap();
+        assert_eq!(trial, ("Test A".into(), "verify_link".into(), 1));
+        let due: (String, String) = sqlx::query_as("SELECT review_status,waiting FROM ops_tracking
+            WHERE target='other'").fetch_one(&pool).await.unwrap();
+        assert_eq!(due, ("overdue".into(), "customer".into()));
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM ops_daily WHERE state='task'
+            AND json_extract(fields,'$.target')='other'").fetch_one(&pool).await.unwrap(), 1);
+        assert!(sqlx::query("PRAGMA foreign_key_check").fetch_all(&pool).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn schema_42_preserves_agent_policy_and_change_notifications() {
+        let pool = SqlitePoolOptions::new().max_connections(1)
+            .connect("sqlite::memory:").await.unwrap();
+        let old = Migrator {
+            migrations: Cow::Owned(MIGRATOR.iter().filter(|m| m.version <= 41).cloned().collect()),
+            ..Migrator::DEFAULT
+        };
+        old.run(&pool).await.unwrap();
+        sqlx::query(
+            r#"UPDATE mail_agent_policy SET mode='automatic', revision=8, accounts_json='["acct"]',
+               purposes_json='["first_outreach"]', daily_limit=17, task_limit=4,
+               interval_seconds=120, ledger_required=1 WHERE id=1"#,
+        ).execute(&pool).await.unwrap();
+        let policy = "SELECT json_array(id,mode,revision,accounts_json,purposes_json,daily_limit,
+                      task_limit,interval_seconds,ledger_required) FROM mail_agent_policy";
+        let before: String = sqlx::query_scalar(policy).fetch_one(&pool).await.unwrap();
+        let counter = "SELECT revision FROM app_change_counters WHERE domain='mail_agent_policy'";
+        let revision: i64 = sqlx::query_scalar(counter).fetch_one(&pool).await.unwrap();
+        MIGRATOR.run(&pool).await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_, String>(policy).fetch_one(&pool).await.unwrap(), before);
+        for (limit, valid) in [(0, false), (1, true), (100, true), (101, false)] {
+            let update = sqlx::query("UPDATE mail_agent_policy SET daily_limit=?")
+                .bind(limit).execute(&pool).await;
+            assert_eq!(update.is_ok(), valid, "daily_limit={limit}");
+        }
+        assert_eq!(sqlx::query_scalar::<_, i64>(counter).fetch_one(&pool).await.unwrap(), revision + 2);
+    }
+
+    #[tokio::test]
     async fn populated_schema_39_upgrades_with_backup_and_preserves_contact_methods() {
         let dir = tempfile::tempdir().unwrap();
         let options = SqliteConnectOptions::new().filename(dir.path().join("workbench.db"))
@@ -104,7 +172,7 @@ mod migration_tests {
         pool.close().await;
 
         let upgraded = open(dir.path(), dir.path()).await.unwrap();
-        assert_eq!(schema_version(&upgraded).await.unwrap(), 41);
+        assert_eq!(schema_version(&upgraded).await.unwrap(), 56);
         let after: Vec<(String, String, String, String, i64)> = sqlx::query_as(
             "SELECT id,kind,value,label,position FROM contact_methods WHERE contact_id=? ORDER BY position")
             .bind(&id).fetch_all(&upgraded).await.unwrap();
@@ -127,5 +195,25 @@ mod migration_tests {
         let original_methods: i64 = sqlx::query_scalar("SELECT count(*) FROM contact_methods WHERE contact_id=?")
             .bind(&id).fetch_one(&original).await.unwrap();
         assert_eq!(original_methods, 4);
+    }
+}
+
+
+#[cfg(test)]
+#[tokio::test]
+async fn schema_42_reopens_without_inventing_opportunities() {
+    use std::borrow::Cow;
+    let dir = tempfile::tempdir().unwrap();
+    let path=dir.path().join("workbench.db");
+    let options=sqlx::sqlite::SqliteConnectOptions::new().filename(&path).create_if_missing(true);
+    let pool=SqlitePool::connect_with(options).await.unwrap();
+    let old = Migrator { migrations: Cow::Owned(MIGRATOR.iter().filter(|m| m.version <= 42).cloned().collect()), ..Migrator::DEFAULT };
+    old.run(&pool).await.unwrap();
+    pool.close().await;
+    for _ in 0..2 {
+      let upgraded=open(dir.path(),dir.path()).await.unwrap();
+      assert_eq!(schema_version(&upgraded).await.unwrap(),56);
+      assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM crm_opportunities").fetch_one(&upgraded).await.unwrap(),0);
+      upgraded.close().await;
     }
 }

@@ -214,6 +214,10 @@ pub enum Collaboration {
     UpdateMailJob {
         job_id: String,
         job_action: crate::data::MailJobAction,
+        #[serde(default)]
+        expected_revision: Option<i64>,
+        #[serde(default)]
+        expected_epoch: Option<String>,
     },
     ListSuppressions {
         offset: u32,
@@ -333,6 +337,7 @@ impl MoveDirection {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BatchField {
+    Priority,
     Stage,
     Level,
     Sample,
@@ -341,6 +346,7 @@ pub enum BatchField {
 impl BatchField {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Priority => "priority",
             Self::Stage => "stage",
             Self::Level => "level",
             Self::Sample => "sample",
@@ -521,6 +527,8 @@ pub struct ContactDates {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Operations { command: Box<crate::operations::Command> },
+    Opportunities { command: Box<crate::opportunities::Command> },
     Orders {
         command: Box<crate::orders::Command>,
         request_id: Option<String>,

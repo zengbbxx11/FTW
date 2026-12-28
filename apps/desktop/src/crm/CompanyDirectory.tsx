@@ -181,7 +181,7 @@ function CompanyQuickPanel({ row, close, open, openPerson, openActivity, openOrd
   const details = profile.data?.details
   const tabs = [
     ['overview', '概况'], ['contacts', `联系人(${row.contacts})`], ['sample', `样品单(${row.sample_orders})`],
-    ['bulk', `批量订单(${row.bulk_orders})`], ['activities', '沟通记录'],
+    ['bulk', `批量订单(${row.bulk_orders})`], ['activities', '跟进记录'],
   ] as const
   const openCount = (section: CompanySection) => {
     if (section === 'contacts' || section === 'sample' || section === 'bulk') setTab(section)
@@ -231,12 +231,12 @@ function CompanyQuickPanel({ row, close, open, openPerson, openActivity, openOrd
           <span className="company-related-icon">{tab === 'sample' ? <Package /> : <ShoppingCart />}</span><div><button className="text-button" type="button" data-company-order={order.id} onClick={() => openOrder(order.contact_id, order.id, orders.data?.rows.slice(0, 5))}>{order.title}</button>
             <small>{order.contact_name} · {orderStates[order.kind][order.status] ?? order.status}</small></div></li>)}</ul>}
         {row.anchor_id && <button className="text-button" onClick={() => open(tab)}>查看全部{tab === 'sample' ? '样品单' : '订单'}<ArrowRight /></button>}</section>}
-      {tab === 'activities' && <section className="company-quick-section"><h3>沟通记录</h3>
-        {!row.anchor_id && <p>关联联系人后显示沟通记录。</p>}{activities.isError && <Problem error={activities.error} />}
-        {activities.isPending && row.anchor_id && <p>正在读取…</p>}{activities.data?.rows.length === 0 && <p>暂无沟通记录。</p>}
+      {tab === 'activities' && <section className="company-quick-section"><h3>跟进记录</h3>
+        {!row.anchor_id && <p>关联联系人后显示跟进记录。</p>}{activities.isError && <Problem error={activities.error} />}
+        {activities.isPending && row.anchor_id && <p>正在读取…</p>}{activities.data?.rows.length === 0 && <p>暂无跟进记录。</p>}
         {activities.data && <ul className="company-quick-list">{activities.data.rows.slice(0, 5).map(item => <li key={item.id}>
           <span className="company-related-icon"><MessageSquare /></span><div><button type="button" className="text-button" onClick={() => openActivity(item.contact_id, item.id)}>{item.title || '查看跟进'}</button><small>{dateLabel(item.occurred_at)} · {item.contact_name}</small></div></li>)}</ul>}
-        {row.anchor_id && <button className="text-button" onClick={() => open('activities')}>查看全部沟通记录<ArrowRight /></button>}</section>}
+        {row.anchor_id && <button className="text-button" onClick={() => open('activities')}>查看全部跟进记录<ArrowRight /></button>}</section>}
       {!row.profile_id && <p className="muted">该公司由联系人名称与地区归集，尚未创建独立档案。</p>}
     </div>
     <footer><button className="button primary company-open" type="button" onClick={() => open('overview')}>进入公司档案<ArrowRight /></button></footer>

@@ -24,7 +24,7 @@ function imapStatus(account: ImapAccount | undefined) {
   return account.outcome ? mailError(account.outcome) : 'IMAP 已配置，等待同步'
 }
 
-export function Accounts({ initialTab, initialAccount }: { initialTab: AccountTab; initialAccount?: string }) {
+export function Accounts({ initialTab, initialAccount, manageLimits }: { initialTab: AccountTab; initialAccount?: string; manageLimits: () => void }) {
   const leave = useLeave()
   const cache = useQueryClient()
   const accounts = useQuery({ queryKey: ['mail-accounts'], queryFn: () => mailCall({ action: 'list_accounts' }, 'accounts') })
@@ -63,7 +63,7 @@ export function Accounts({ initialTab, initialAccount }: { initialTab: AccountTa
       }
       setNotice(command.action === 'delete_account' ? '账户已删除，历史邮件和草稿记录仍可查看。'
         : command.action === 'set_default_sender' ? '已设置新草稿的默认发件账户。'
-        : command.action === 'set_account_preferences' ? '签名和账户上限已保存。' : '邮箱账户设置已保存。')
+        : command.action === 'set_account_preferences' ? '签名已保存。' : '邮箱账户设置已保存。')
     },
   })
   function select(id: string) {
@@ -122,7 +122,8 @@ export function Accounts({ initialTab, initialAccount }: { initialTab: AccountTa
         </section>
         <SignatureSettings key={current.id} account={current} busy={change.isPending}
           makeDefault={() => change.mutate({ action: 'set_default_sender', id: current.id })}
-          save={(daily_limit, signature) => change.mutateAsync({ action: 'set_account_preferences', id: current.id, daily_limit, signature })} />
+          manageLimits={manageLimits}
+          save={signature => change.mutateAsync({ action: 'set_account_preferences', id: current.id, signature })} />
       </> : accounts.data && <section className="panel account-form-panel"><Empty>{rows.length ? '请从列表选择需要配置的邮箱。' : '从左侧新增账户，配置收发与签名。'}</Empty></section>}
     </div>
   </div>
@@ -175,40 +176,36 @@ function AccountForm({ account, busy, save, cancel, test }: {
   </form>
 }
 
-function SignatureSettings({ account, busy, makeDefault, save }: {
-  account: Account; busy: boolean; makeDefault: () => void; save: (limit: number, signature: string) => Promise<unknown>
+function SignatureSettings({ account, busy, makeDefault, manageLimits, save }: {
+  account: Account; busy: boolean; makeDefault: () => void; manageLimits: () => void; save: (signature: string) => Promise<unknown>
 }) {
   const [editing, setEditing] = useState(false)
   const [signature, setSignature] = useState('')
-  const [limit, setLimit] = useState('')
-  const dirty = editing && (signature !== (account.signature ?? '') || limit !== String(account.daily_limit ?? 30))
+  const dirty = editing && signature !== (account.signature ?? '')
   const leave = usePendingEdit('签名与发件偏好', dirty, dirty && busy)
   return <section className="panel account-signature">
     <h2><Pencil aria-hidden="true" />签名与发件偏好</h2>
     <dl className="review-properties">
       <div><dt>新建邮件</dt><dd>{account.is_default ? '默认发件账户' : <button className="button" disabled={busy} onClick={makeDefault}>设为默认</button>}</dd></div>
-      <div><dt>近 24 小时上限</dt><dd>{account.daily_limit ?? 30} 封</dd></div>
     </dl>
     {editing ? <form className="account-signature-form" onSubmit={event => {
       event.preventDefault()
-      const data = new FormData(event.currentTarget)
-      void save(Number(data.get('limit')), String(data.get('signature') ?? '')).then(() => setEditing(false), () => {})
+      void save(signature).then(() => setEditing(false), () => {})
     }}>
       <Field label="纯文本签名"><textarea name="signature" rows={6} maxLength={2000} value={signature} disabled={busy} onChange={event => setSignature(event.target.value)} /></Field>
       <div className="account-signature-preview"><h3>签名预览 · {signature.length} / 2000</h3>
         {signature ? <pre>{signature}</pre> : <p className="muted">不使用签名</p>}</div>
-      <Field label="近 24 小时发送上限"><input name="limit" type="number" min="1" max="500" value={limit} disabled={busy} onChange={event => setLimit(event.target.value)} required /></Field>
       <div className="form-footer"><button className="button" type="button" disabled={busy} onClick={() => leave(() => setEditing(false), '签名与发件偏好')}>取消</button>
-        <button className="button primary" disabled={busy} type="submit"><Check aria-hidden="true" />保存签名和上限</button></div>
+        <button className="button primary" disabled={busy} type="submit"><Check aria-hidden="true" />保存签名</button></div>
     </form> : <>
       <div className="account-signature-preview"><h3>纯文本签名</h3>
         {account.signature ? <pre>{account.signature}</pre> : <p className="muted">尚未设置签名</p>}</div>
       <button className="button" disabled={busy} onClick={() => {
         setSignature(account.signature ?? '')
-        setLimit(String(account.daily_limit ?? 30))
         setEditing(true)
-      }}><Pencil aria-hidden="true" />编辑签名和上限</button>
+      }}><Pencil aria-hidden="true" />编辑签名</button>
     </>}
-    <p className="account-signature-note"><ShieldCheck aria-hidden="true" />签名随此账户用于发送。Agent 权限继续在发信权限页管理。</p>
+    <p className="account-signature-note"><button type="button" className="text-button" disabled={busy} onClick={manageLimits}>
+      <ShieldCheck aria-hidden="true" />前往 Agent 发信权限管理发送额度</button></p>
   </section>
 }

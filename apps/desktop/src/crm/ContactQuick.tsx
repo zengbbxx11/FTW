@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { dateLabel, methodKinds, outreachLabels, request, stages, type Contact } from './api'
+import { activityCaption, dateLabel, methodKinds, outreachLabels, request, stages, type Contact } from './api'
 import { Empty, Problem } from './components'
 import { CustomerEditorDialog } from './ContactEditor'
 import { CustomerLevel } from './CustomerLevel'
@@ -72,7 +72,7 @@ export function ContactQuick({ id, openHome, compose, previous, next, close, bus
         {overview.isPending && <p className="muted" role="status">正在读取跟进…</p>}
         {overview.isError && <p className="alert warning" role="status">跟进概况暂不可用。</p>}
         {overview.data && (overview.data.record.activities.length ? <ul className="customer-recent-activity">{overview.data.record.activities.slice(0, 3).map(activity =>
-          <li key={activity.id}><small>{dateLabel(activity.occurred_at)}</small><strong>{activity.summary}</strong></li>)}</ul> : <p className="muted">尚无跟进记录。</p>)}
+          <li key={activity.id}><small>{activityCaption(activity)} · {dateLabel(activity.occurred_at)}</small><strong>{activity.summary}</strong></li>)}</ul> : <p className="muted">暂无可显示的跟进摘要。</p>)}
       </section>
       <section className="panel contact-quick-card"><div className="section-heading"><h3><CustomerIcon name="box" />样品与订单</h3><button type="button" className="text-button" onClick={() => openHome(id, 'orders')}>查看全部</button></div>
         {orders.isPending && <p className="muted" role="status">正在读取单据…</p>}{orders.isError && <Problem error={orders.error} />}

@@ -33,12 +33,12 @@ export function AutomationPanel() {
       }
       return <div key={key}>
         <strong>{title} · {enabled ? '已开启' : '未开启'}</strong>
-        <p>{auto ? '本机所有 Agent 共享管理权限，可配置邮箱、修改授权、发送邮件和恢复备份。' : '仅整理从未产生业务往来的开发客户。30 天沉睡，180 天清理本地开发信正文和独占附件。'}</p>
+        <p>{auto ? '本机所有 Agent 共享管理权限，可更正已登记来源和收款日、核准调查和经验、管理全部客户字段与视图、邮箱授权和备份。' : '仅整理从未产生业务往来的开发客户。30 天沉睡，180 天清理本地开发信正文和独占附件。'}</p>
         <small>{auto ? (data.paused ? '本机接入已暂停' : '发信范围与额度见下方设置') :
           data.error ? '整理已暂停，请检查备份、磁盘与文件权限后重新开启。' :
           `沉睡 ${data.sleeping} 人 · 已清理 ${data.cleaned} 封${data.last_run ? ' · ' + new Date(data.last_run * 1000).toLocaleString() : enabled ? ' · 等待后台完成' : ''}`}</small>
         {confirm === key && !enabled ? <div role="alert">
-          <p>{auto ? '所有本机 Agent 可修改授权和限制，修改退回邮件后可自主发送。已有持续授权沿用原范围，否则授权全部在用邮箱及用途。关闭后恢复逐封审批。' : '备份成功后立即处理历史数据，无缓冲期。已清理的正文和独占附件无法直接撤销。'}</p>
+          <p>{auto ? '启用后，本机 Agent 可读写普通模式下隐藏或只读的客户字段及视图，并可修改授权和限制，修改退回邮件后可自主发送。已有持续授权沿用原范围，否则授权全部在用邮箱及用途。关闭后恢复逐封审批。' : '备份成功后立即处理历史数据，无缓冲期。已清理的正文和独占附件无法直接撤销。'}</p>
           <button className="button primary" disabled={change.isPending} onClick={save}>确认开启</button>
           <button className="button" onClick={() => setConfirm(null)}>取消</button>
         </div> : <button className="button" disabled={change.isPending} onClick={() => enabled ? save() : setConfirm(key)}>{enabled ? '关闭' : '开启'}{title}</button>}
@@ -54,7 +54,7 @@ export function SleepNotice({ id }: { id: string }) {
   const row = data?.[0]
   if (!row) return null
   return <div className="ftw-rest">
-    <strong>沉睡中</strong> · {new Date(row.since * 1000).toLocaleDateString()} · {row.reason === 'no_reply' ? '开发未回复' : row.reason}
+    <strong>沉睡中</strong> · {new Date(row.since * 1000).toLocaleDateString()} · {row.reason === 'no_reply' ? '整理时未见开发回复' : row.reason}
     {row.pending > 0 && <span> · {row.pending} 封来信待判断</span>}
     <button className="text-button" disabled={change.isPending} onClick={() => change.mutate({ operation: 'wake', subject: id, reason: '人工唤醒', expected_revision: row.revision })}>唤醒客户</button>
     {change.isError && <span role="alert">状态已变化，请重新核对。</span>}

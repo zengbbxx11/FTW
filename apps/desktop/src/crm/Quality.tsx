@@ -14,7 +14,7 @@ const categories = [
 const descriptions: Record<string, string> = {
   email: '相同邮箱', domain: '姓名与网站域名相同', company_country: '姓名、公司及地区相同',
   missing_email: '该客户尚未添加邮箱', invalid_email: '邮箱格式或标准化记录异常', missing_market: '国家或地区为空',
-  failed: outreachLabels.failed, delivery_unknown: outreachLabels.delivery_unknown, bounced: outreachLabels.bounced,
+  invalid_address: '邮箱异常，请核对退信和地址标记', failed: outreachLabels.failed, delivery_unknown: outreachLabels.delivery_unknown, bounced: outreachLabels.bounced,
   invalid_website: '网址格式或保存的域名异常', date_order: '人工首次联系时间晚于最近联系时间',
   sample_mismatch: '客户阶段为样品推进中，样品进度为未涉及', excluded_mail: '客户阶段为不开发，仍有未结束的发信记录',
 }

@@ -41,6 +41,25 @@ impl Ledger {
             .bind(address_key(recipient)).bind(first).fetch_one(&self.0).await?)
     }
 
+    pub(super) async fn recent_by_sender(
+        &self,
+        since: i64,
+        sender: Option<&str>,
+    ) -> Result<std::collections::HashMap<Vec<u8>, Vec<i64>>> {
+        let rows: Vec<(Vec<u8>, i64)> = if let Some(address) = sender {
+            sqlx::query_as("SELECT sender,attempted_at FROM sends WHERE sender=? AND attempted_at>?")
+                .bind(address_key(address)).bind(since).fetch_all(&self.0).await?
+        } else {
+            sqlx::query_as("SELECT sender,attempted_at FROM sends WHERE attempted_at>?")
+                .bind(since).fetch_all(&self.0).await?
+        };
+        let mut senders = std::collections::HashMap::new();
+        for (key, at) in rows {
+            senders.entry(key).or_insert_with(Vec::new).push(at);
+        }
+        Ok(senders)
+    }
+
     pub(super) async fn reserve(
         &self,
         job: &str,
@@ -94,6 +113,6 @@ impl Ledger {
     }
 }
 
-fn address_key(address: &str) -> Vec<u8> {
+pub(super) fn address_key(address: &str) -> Vec<u8> {
     Sha256::digest(address.to_ascii_lowercase().as_bytes()).to_vec()
 }

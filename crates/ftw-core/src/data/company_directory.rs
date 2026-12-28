@@ -24,7 +24,7 @@ const GROUPS: &str = "WITH members AS MATERIALIZED (
 ), order_counts AS (
  SELECT m.group_key,
    count(*) FILTER(WHERE o.kind='sample') sample_orders,
-   count(*) FILTER(WHERE o.kind='sample' AND (o.status IN ('planned','in_progress','in_transit','evaluating') OR EXISTS
+   count(*) FILTER(WHERE o.kind='sample' AND (o.status IN ('planned','in_progress','in_transit','evaluating') OR o.status NOT IN ('passed','complete','failed') AND EXISTS
       (SELECT 1 FROM crm_order_batches b WHERE b.order_id=o.id AND b.status IN ('planned','in_transit')))) sample_active,
    count(*) FILTER(WHERE o.kind='bulk') bulk_orders,
    count(*) FILTER(WHERE o.kind='bulk' AND o.status IN ('inquiry','discussing','confirmed','production','quality','shipping')) bulk_active
@@ -48,7 +48,7 @@ const PAGE_DETAILS: &str = ", selected_members AS MATERIALIZED (
 ), recent AS (
  SELECT m.group_key,substr(a.summary,1,180) recent_activity,a.occurred_at recent_activity_at,
    row_number() OVER(PARTITION BY m.group_key ORDER BY a.occurred_at DESC,a.id DESC) position
- FROM selected_members m JOIN activities a ON a.contact_id=m.id
+ FROM selected_members m JOIN opportunity_activities a ON a.contact_id=m.id
 ), enriched AS (
  SELECT c.*,coalesce(stats.contacted,0) contacted,stats.last_contact_at,a.recent_activity,a.recent_activity_at
  FROM selected c LEFT JOIN contact_stats stats ON stats.group_key=c.group_key

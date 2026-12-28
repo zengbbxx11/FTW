@@ -1,6 +1,6 @@
 import type { WindowFrame } from './WindowControls'
 import { useState } from 'react'
-import { Accessibility, Activity, ArrowUpRight, Bot, ChevronRight, ClipboardList, DatabaseBackup, FilePenLine, Inbox, Mail, Monitor, Moon, PanelLeft, Search, ShieldBan, ShieldCheck, Sun, type LucideIcon } from 'lucide-react'
+import { Activity, ArrowUpRight, Bot, ChevronRight, ClipboardList, DatabaseBackup, FilePenLine, Inbox, Mail, Monitor, Moon, PanelLeft, Search, ShieldBan, ShieldCheck, Sun, type LucideIcon } from 'lucide-react'
 import './settings.css'
 
 type Destination = [string, string, LucideIcon, string, string?]
@@ -12,7 +12,7 @@ const groups: { title: string; items: Destination[] }[] = [
     ['拒发名单', '查看与管理拒发地址', ShieldBan, 'mail', 'suppression'],
   ] },
   { title: 'Agent 协作', items: [
-    ['Agent 发信权限', '人工审批、持续授权及发送限制', ShieldCheck, 'mail', 'agent'],
+    ['Agent 发信权限', '账户总额度、Agent 上限与审批', ShieldCheck, 'mail', 'agent'],
     ['Agent 数据变更', '核对资料变更与建议', Bot, 'data', 'agent-changes'],
   ] },
   { title: '数据与系统', items: [
@@ -21,12 +21,11 @@ const groups: { title: string; items: Destination[] }[] = [
     ['系统状态', '服务检测、程序更新与故障报告', Activity, 'system'],
   ] },
 ]
-export function WorkspaceSettings({ frame, navigate, dense, setDense, dark, setDark, reduced, setReduced, collapsed, setSidebar }: {
+export function WorkspaceSettings({ frame, navigate, dense, setDense, dark, setDark, collapsed, setSidebar }: {
   frame: WindowFrame
   navigate: (kind: string, child?: string) => void
   dense: boolean; setDense: (value: boolean) => void
   dark: boolean; setDark: (dark: boolean) => void
-  reduced: boolean; setReduced: (value: boolean) => void
   collapsed: boolean | null; setSidebar: (value: boolean | null) => void
 }) {
   const [search, setSearch] = useState('')
@@ -84,8 +83,6 @@ export function WorkspaceSettings({ frame, navigate, dense, setDense, dark, setD
             onClick={() => setDense(value)}>{value ? '紧凑' : '标准'}</button>)}
         </div>
         <p className="muted">用于公司表格、候选、搜索、邮件及审计等列表。客户表格沿用每个视图的行高。</p>
-        <label className="settings-motion"><Accessibility />减少动效<input type="checkbox" checked={reduced} onChange={e => setReduced(e.target.checked)} /></label>
-        <p className="muted">同时遵循 Windows 的减少动态效果偏好。</p>
         <div className="settings-keys"><h3>常用快捷键</h3>
           <p>搜索与命令<kbd>Ctrl K</kbd></p><p>客户列表内搜索<kbd>Ctrl F</kbd></p>
           <p>邮件、跟进或 Agent 列表与详情切换<kbd>F6</kbd></p><p>本页切换邮件、跟进或 Agent 任务<kbd>Alt ↑ / ↓</kbd></p>

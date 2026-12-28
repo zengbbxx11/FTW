@@ -1,0 +1,66 @@
+html:has(.ops[open]) {overflow:hidden}
+.ops[open] {
+  display:grid; grid-template-columns:10rem minmax(0,1fr); grid-template-rows:auto minmax(0,1fr);
+  width:min(78rem,96vw);height:min(55rem,94vh);margin:auto;padding:0;overflow:hidden;
+  background:#f5f7fb;color:var(--ftw-ink);border:1px solid var(--ftw-border);border-radius:16px;
+  font-size:.875rem;line-height:1.55;overflow-wrap:anywhere;box-shadow:0 22px 80px #132a4536
+}
+.ops::backdrop {background:#1f364c66}
+.ops-head,.ops-toolbar,.ops-card header,.ops-card footer,.ops-report header,.ops-filters,.ops-form footer {
+ display:flex;align-items:center;flex-wrap:wrap;gap:.6rem
+}
+.ops-head,.ops-card header,.ops-report header {justify-content:space-between}
+.ops-head {grid-column:1/-1;padding:.8rem 1.25rem;background:white;border-bottom:1px solid var(--ftw-border)}
+.ops small,.ops-hint,.ops-card dt,.ops-basis,.ops-report p {font-size:.8rem;color:#54657b}
+.ops h1,.ops h2,.ops h3 {margin:0;font-weight:650}
+.ops h1,.ops h2 {font-size:1.15rem}
+.ops h3 {font-size:1rem}
+.ops nav {background:white;overflow:auto;padding:.65rem;border-right:1px solid var(--ftw-border)}
+.ops nav button {display:block;width:100%;text-align:left;border-radius:.5rem;padding:.5rem .9rem;color:#40546d;cursor:pointer}
+.ops nav .ops-divider {margin-top:.75rem}
+.ops nav button:hover {background:#f2f6fc}
+.ops nav button[aria-current] {background:var(--ftw-accent-soft);color:var(--ftw-accent);font-weight:650}
+.ops main {padding:1.3rem;overflow:auto;min-width:0;overscroll-behavior:contain}
+.ops main>*+* {margin-top:.85rem}
+.ops-cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(24rem,100%),1fr));gap:.95rem;align-items:start}
+.ops-card,.ops-report,.ops-form {background:white;border:1px solid var(--ftw-border);border-radius:13px;padding:1rem;min-width:0;box-shadow:0 2px 5px #22385b06}
+.ops-card p,.ops-card dd {white-space:pre-wrap}
+.ops-card>*,.ops-report>* {margin-bottom:.55rem}
+.ops-card header>span {background:#e5f5ed;color:#246b53;border-radius:.45rem;font-size:.78rem;padding:.2rem .5rem}
+.ops-card[data-warning=true] header>span {background:#fff0d4;color:#864300}
+.ops-card dl,.ops-form fieldset,.ops-totals {display:grid;gap:.6rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+.ops-card dl>div {background:#f5f7fb;border-radius:7px;padding:.35rem .6rem}
+.ops-card dd {margin:0}
+.ops-card footer {padding-top:.65rem;margin:0;border-top:1px solid #e7edf3}
+.ops summary {cursor:pointer;color:var(--ftw-accent)}
+.ops input:not([type=checkbox]),.ops textarea,.ops select {
+  background:white;border:1px solid #bccada;border-radius:7px;padding:.45rem .6rem;color:var(--ftw-ink);font:inherit;width:100%;min-width:0
+}
+.ops :focus-visible {outline:2px solid var(--ftw-focus);outline-offset:2px}
+.ops-filters {align-items:end}
+.ops-filters label,.ops-form fieldset>label {display:grid;gap:.25rem;font-size:.82rem;min-width:0}
+.ops-filters label {flex:1 1 8.5rem;max-width:16rem}
+.ops-totals {grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));margin-top:.6rem}
+.ops-totals div,.ops-tip {padding:.7rem .8rem;background:#edf3fc;border-radius:.55rem;color:#304f72}
+.ops-totals div:last-child {background:#e7f6f1;color:#21634e}
+.ops-totals strong {display:block;font-size:1rem;margin-top:.35rem}
+.ops-breakdown {overflow:auto}
+.ops-breakdown table {width:100%;text-align:left;font-size:.85rem}
+.ops-breakdown :is(th,td) {padding:.45rem;border-top:1px solid #dfe6ef}
+.ops-form {max-width:51rem;margin:auto}
+.ops-form fieldset {border:none;gap:1rem;min-width:0;padding:1rem 0}
+.ops-form textarea {min-height:5rem;resize:vertical}
+.ops-wide {grid-column:1/-1}
+.ops-choices label {display:block;padding:.3rem .4rem}
+.ops-choices input[type=search] {margin:.5rem 0}
+.ops-form footer {position:sticky;bottom:-1.3rem;background:white;padding:.85rem 0;justify-content:end;border-top:1px solid var(--ftw-border)}
+.ops [role=alert] {color:#913b1f}
+@media(max-width:800px){
+ .ops[open] {grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr)}
+ .ops nav {display:flex;gap:.3rem}
+ .ops nav button {width:auto;white-space:nowrap}
+ .ops nav .ops-divider {margin-top:0}
+ .ops main {padding:.85rem}
+ .ops-form footer {bottom:-.85rem}
+}
+@media(max-width:540px){.ops-card dl,.ops-form fieldset{grid-template-columns:minmax(0,1fr)}}

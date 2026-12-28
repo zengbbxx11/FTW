@@ -892,12 +892,26 @@ impl MailService {
                 keyword,
                 offset,
             } => {
-                return data_response(
-                    crate::data::agent_runs::list(&self.pool, filter, &keyword, offset, None).await,
-                );
+                let mut result = crate::data::agent_runs::list(&self.pool, filter, &keyword, offset, None).await;
+                if let Ok(ftw_ipc::data::Result::AgentRuns { rows, .. }) = &mut result {
+                    let manager = async {
+                        let mut db = self.pool.acquire().await?;
+                        actor.manages_crm(&mut db).await
+                    }.await;
+                    match manager {
+                        Ok(true) => for row in rows {
+                            if let ftw_ipc::data::AgentRunRecord::Request { result, requires_human, .. } = &mut row.record {
+                                if result == "agent_review_pending" { *requires_human = false; }
+                            }
+                        },
+                        Err(error) => return response(Err(error.into())),
+                        Ok(false) => {}
+                    }
+                }
+                return data_response(result);
             }
-            Collaboration::UpdateMailJob { job_id, job_action } => {
-                return data_response(self.update_mail_job(actor, &job_id, job_action).await);
+            Collaboration::UpdateMailJob { job_id, job_action, expected_revision, expected_epoch } => {
+                return data_response(self.update_mail_job(actor, &job_id, job_action, expected_revision, expected_epoch.as_deref()).await);
             }
             Collaboration::ListSuppressions { offset } => self.suppressions(offset).await,
             Collaboration::ListDocuments { contact_id, offset } => {

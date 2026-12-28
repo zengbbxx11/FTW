@@ -50,8 +50,8 @@ pub async fn dispatch(
             task_id,
             offset,
         } => agent_runs::mail_jobs(pool, Some(&agent_id), &task_id, offset).await,
-        Command::UpdateMailJob { job_id, job_action } => {
-            mail.update_mail_job(crate::crm::Actor::DESKTOP, &job_id, job_action)
+        Command::UpdateMailJob { job_id, job_action, expected_revision, expected_epoch } => {
+            mail.update_mail_job(crate::crm::Actor::DESKTOP, &job_id, job_action, expected_revision, expected_epoch.as_deref())
                 .await
         }
         Command::MailAnalytics {
@@ -149,13 +149,13 @@ async fn dashboard(pool: &SqlitePool) -> Result<Reply> {
     .map_err(|_| "database_unavailable")?;
     let recent = sqlx::query(
         "SELECT a.id,a.event_type,a.source,a.summary title,c.display_name detail,a.occurred_at
-         FROM activities a JOIN contacts c ON c.id=a.contact_id ORDER BY a.occurred_at DESC,a.id LIMIT 8",
+         FROM opportunity_activities a JOIN contacts c ON c.id=a.contact_id WHERE c.archived_at IS NULL AND c.merged_into IS NULL ORDER BY a.occurred_at DESC,a.id DESC LIMIT 8",
     ).map(|row: SqliteRow| RecentActivity {
         id: row.get("id"), event_type: row.get("event_type"), source: row.get("source"), summary: summary(row),
     }).fetch_all(&mut *tx).await.map_err(|_| "database_unavailable")?;
     let issues = sqlx::query(
         "SELECT a.display_name title,s.outcome detail,s.last_sync occurred_at FROM imap_sync_state s JOIN email_accounts a ON a.id=s.account_id
-         WHERE s.outcome NOT IN ('running','ok','more_available') ORDER BY s.last_sync DESC LIMIT 8",
+         WHERE a.archived_at IS NULL AND s.outcome NOT IN ('running','ok','more_available') ORDER BY s.last_sync DESC LIMIT 8",
     ).map(summary).fetch_all(&mut *tx).await.map_err(|_| "database_unavailable")?;
     let stats = sqlx::query(
         "SELECT (SELECT count(*) FROM contacts WHERE archived_at IS NULL) contacts,

@@ -49,6 +49,8 @@ function fixtures() {
     id: 't' + i, name, revision: 1, purpose: 'other_business', subject: i ? 'Sample delivery' : 'Trade fair', archived_at: null, body: 'Hello'
   }))
   window.writes = []
+  const quotaCase = location.search === '?quota'
+  let limit = 15
   window.__TAURI_INTERNALS__ = { invoke: async (channel, { command: c = {} } = {}) => {
     if (channel === 'core_changes') return { epoch: 'test', domains: { mail: 0, contacts: 0 } }
     if (channel === 'check_for_update') return null
@@ -56,6 +58,14 @@ function fixtures() {
     if (channel === 'mcp_status') return { protocol: 'fixture', toolCount: 115 }
     if (channel === 'mcp_connection_config') return { command: 'fixture', args: [] }
     const action = c.action
+    if (action === 'automation' && c.input.operation === 'status') {
+      return { kind: 'automation', value: { autonomous: false, organize: false, revision: 1, sleeping: 0, cleaned: 0 } }
+    }
+    if (quotaCase && action === 'set_agent_mail_policy') {
+      window.writes.push(c)
+      limit = c.account_limits[0].daily_limit
+      return { kind: 'saved', id: 'profile' }
+    }
     if (action === 'mail_analytics') {
       const trend = Array.from({ length: c.days }, (_, i) => ({
         day: new Date(Date.UTC(2026, 11, 15 - c.days + 1 + i)).toISOString().slice(0, 10),
@@ -78,6 +88,9 @@ function fixtures() {
         recent: [], issues: [], trend: [], agent: [] },
       queue_summary: { kind: 'queue_summary', queue: 0, accepted: 0, failed: 0, unknown: 0 },
       agent_runs: { kind: 'agent_runs', counts: { all: 0, attention: 0, recorded: 0, active: 0 }, rows: [] },
+      audit_workspace: { kind: 'audit_workspace', has_more: false, rows: [{ id: 'audit-lead', entity: 'lead',
+        entity_id: lead.id, label: lead.input.display_name, operation: 'create_lead', source: 'manual',
+        actor: 'desktop-user', occurred_at: now, target: { record_type: 'lead', id: lead.id } }] },
       customer_quality: { kind: 'customer_quality', rows: [], counts: [], active_customers: 0, has_more: false },
       sample_workspace: { kind: 'sample_workspace', rows: [], counts: [], has_more: false },
       lead_workspace: { kind: 'lead_workspace', rows: [{ ...lead, ...lead.input, evidence_count: 0 }], has_more: false },
@@ -95,8 +108,14 @@ function fixtures() {
       list_suppression: { kind: 'suppression', rows: ['@archive.example','sales@north.example'], has_more: false },
       list_templates: { kind: 'templates', rows: templates, has_more: false },
       get_template: { kind: 'template', record: templates.find(row => row.id === c.id) },
-      agent_mail_settings: { kind: 'agent_mail_settings', policy: { revision: 2, mode: 'manual', accounts: ['a0'], purposes: ['sample_communication'],
-        task_limit: 5, daily_limit: 10, interval_seconds: 300 }, automatic_available: true,
+      agent_mail_settings: { kind: 'agent_mail_settings', policy: { revision: 2, mode: quotaCase ? 'automatic' : 'manual', accounts: ['a0'], purposes: ['sample_communication'],
+        task_limit: 5, daily_limit: quotaCase ? 50 : 10, interval_seconds: 300 }, automatic_available: true,
+        quotas: accounts.map((account, i) => ({
+          account_id: account.id, account_limit: i ? 15 : limit, account_used: 14, account_queued: 1,
+          account_remaining: i ? 0 : limit - 15, account_next_release_at: now + 600,
+          agent_used: 7, agent_queued: 1, agent_remaining: quotaCase ? 42 : 2,
+          remaining: i ? 0 : limit - 15, next_release_at: now + 600,
+        })),
         agents: [{ id: 'local-mcp', name: '本机 Agent', paused: false, revoked: false, automatic: true, last_seen_at: now }] }
     }
     if (results[action]) return results[action]
@@ -114,7 +133,8 @@ async function run() {
     page.setDefaultTimeout(5500)
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
     await page.addInitScript(fixtures)
-    await page.goto('http://127.0.0.1:' + server.address().port)
+    const quotas = process.argv.includes('--quota')
+    await page.goto('http://127.0.0.1:' + server.address().port + (quotas ? '/?quota' : '/'))
     await page.locator('.customer-data').waitFor()
     const button = name => page.getByRole('button', { name, exact: true })
     const click = name => button(name).click()
@@ -125,6 +145,32 @@ async function run() {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, name)
     }
     await nav('邮件中心')
+    if (quotas) {
+      await page.locator('.mail-folders button[aria-haspopup=menu]').last().click()
+      await page.getByRole('menuitem', { name: '发件账户' }).click()
+      await click('编辑签名')
+      assert.equal(await page.locator('.account-signature input[type=number]').count(), 0)
+      await click('前往 Agent 发信权限管理发送额度')
+      await page.getByText('Agent 实际可入队 0 封').waitFor()
+      await page.getByText(/下次释放/).first().waitFor()
+      const account = page.getByLabel('sales@forma.example 账户总上限')
+      await click('将账户上限同步为 50 封')
+      assert.equal(await account.inputValue(), '50')
+      assert.equal(await page.getByLabel('uk@forma.example 账户总上限').inputValue(), '15')
+      await click('撤销本次修改')
+      assert.equal(await account.inputValue(), '15')
+      await page.setViewportSize({ width: 920, height: 690 })
+      await snap('quota')
+      await click('将账户上限同步为 50 封')
+      await click('保存发送权限')
+      await page.getByText('Agent 实际可入队 35 封').waitFor()
+      const writes = await page.evaluate(() => window.writes)
+      assert.equal(writes.length, 1)
+      assert.deepEqual(writes[0].account_limits, [{ id: 'a0', expected_limit: 15, daily_limit: 50 }])
+      assert.deepEqual(errors, [])
+      console.log('Quota navigation, usage, per-account sync, reset and single save passed')
+      return
+    }
     const search = page.getByLabel('搜索主题或发件人')
     await search.fill('PO-2409')
     await page.locator('.mail-reading-panel h2').filter({ hasText: 'PO-2409' }).waitFor()
@@ -212,7 +258,10 @@ async function run() {
     }
     await button('新增客户').first().click()
     await page.getByRole('heading', { name: '新增客户', exact: true }).waitFor()
-    await nav('候选客户')
+    await nav('数据与审计')
+    await page.locator('.app-nav button').filter({hasText:'操作审计'}).click()
+    await click('打开关联记录')
+    await click('返回候选列表')
     await click('打开Luca Rossi的调查证据')
     await page.getByRole('heading', { name: '客户尽调与证据' }).waitFor()
     await click('返回候选列表')

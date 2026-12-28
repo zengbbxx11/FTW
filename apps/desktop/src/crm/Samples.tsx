@@ -37,11 +37,11 @@ export function SampleWorkspace({ back, openContact, openActivity, openOrders }:
       <FollowupCustomerPicker label="查找客户单据" title="选择客户查看样品与订单" icon={Package} select={id => leave(() => openOrders(id))} />
     </header>
     <div className="section-heading sample-history-heading"><div><h2>历史样品跟进</h2>
-      <p className="muted">以下统计来自历史沟通记录，单据进度请在对应客户下查看。</p></div>
+      <p className="muted">以下仅汇总历史样品跟进和旧进度。实际收款、当前进度和寄送批次请查看客户单据。</p></div>
       {!editor && <FollowupCustomerPicker label="新增样品沟通记录" primary={false} select={id => { setSelected(id); setEditor({ id }) }} />}
     </div>
     {query.data && <WorkspaceMetrics label="样品进度概览" active={status} select={filter} items={[
-      { id: '', label: byBatch ? '样品批次及未分批记录' : '样品相关客户', count: [...counts.values()].reduce((total, count) => total + count, 0), icon: Package, tone: 'teal' },
+      { id: '', label: byBatch ? '跟进批次及未分批记录' : '样品相关客户', count: [...counts.values()].reduce((total, count) => total + count, 0), icon: Package, tone: 'teal' },
       { id: 'planned', label: '待安排寄样', count: counts.get('planned') ?? 0, icon: Clock, tone: 'orange' },
       { id: 'in_transit', label: '样品在途', count: counts.get('in_transit') ?? 0, icon: Truck, tone: 'blue' },
       { id: 'evaluating', label: '样品评估中', count: counts.get('evaluating') ?? 0, icon: ClipboardList, tone: 'violet' },
@@ -65,7 +65,7 @@ export function SampleWorkspace({ back, openContact, openActivity, openOrders }:
     {query.data && <div className="sample-layout" data-selected={Boolean(current)}>
       <section className="panel sample-list"><div className="section-heading"><h2>{byBatch ? '样品批次' : '样品客户'}</h2></div>
         {rows.length ? <div className="table-wrap"><table onKeyDown={previewKeys} aria-label="样品进度列表">
-          <thead><tr><th>客户</th><th>{byBatch ? '批次' : '国家或地区'}</th><th>样品型号</th><th>数量</th><th>样品进度</th><th>最近沟通</th></tr></thead>
+          <thead><tr><th>客户</th><th>{byBatch ? '批次' : '国家或地区'}</th><th>样品型号</th><th>数量</th><th>样品进度</th><th>最近跟进</th></tr></thead>
           <tbody>{rows.map(row => <tr key={row.id} data-selected={current?.id === row.id}>
             <td><button type="button" className="text-button" data-preview="" aria-pressed={current?.id === row.id}
               aria-label={byBatch ? row.contact_name + ' · ' + (row.batch_ref || row.summary || '未分批') : undefined}
@@ -83,10 +83,10 @@ export function SampleWorkspace({ back, openContact, openActivity, openOrders }:
         <h3>{current.contact_name}</h3>
         <dl className="review-properties">
           <div><dt>国家或地区</dt><dd>{current.country_region || '—'}</dd></div>
-          {byBatch && <div><dt>批次 / 沟通次数</dt><dd>{current.batch_ref || '未分批'} · {current.events ?? 0} 条</dd></div>}
+          {byBatch && <div><dt>跟进批次 / 记录数</dt><dd>{current.batch_ref || '未分批'} · {current.events ?? 0} 条</dd></div>}
           <div><dt>样品型号</dt><dd>{current.model || '—'}</dd></div>
           <div><dt>样品数量</dt><dd>{current.quantity === null ? '—' : `${current.quantity} 件`}</dd></div>
-          <div><dt>最近沟通</dt><dd>{dateLabel(current.occurred_at)}</dd></div>
+          <div><dt>最近跟进</dt><dd>{dateLabel(current.occurred_at)}</dd></div>
         </dl>
         {current.summary && <div className="review-preview"><strong>{current.summary}</strong>
           {current.details && <p className="long-text">{current.details}</p>}</div>}

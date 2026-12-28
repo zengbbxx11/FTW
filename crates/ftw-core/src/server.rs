@@ -147,6 +147,55 @@ async fn run_requests(
     }
 }
 
+// The local pipe also serves MCP and legacy clients. A caller-supplied HWND alone
+// cannot identify an approval originating in the installed desktop.
+fn workbench_window(pipe: &NamedPipeServer, owner: isize) -> bool {
+    use std::{
+        ffi::OsString,
+        os::windows::{ffi::OsStringExt, io::AsRawHandle},
+        path::PathBuf,
+    };
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            Pipes::GetNamedPipeClientProcessId,
+            Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        },
+        UI::WindowsAndMessaging::GetWindowThreadProcessId,
+    };
+    let mut client = 0;
+    let mut window = 0;
+    // The pipe is borrowed for the entire check. Both output pointers are local.
+    if owner == 0
+        || unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &mut client) } == 0
+        || unsafe { GetWindowThreadProcessId(owner as _, &mut window) } == 0
+        || window != client
+    {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let mut path = vec![0u16; 32768];
+    let mut length = path.len() as u32;
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, client) };
+    if process.is_null() {
+        return false;
+    }
+    let found = unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) };
+    unsafe {
+        CloseHandle(process);
+    }
+    if found == 0 {
+        return false;
+    }
+    let caller = PathBuf::from(OsString::from_wide(&path[..length as usize]));
+    matches!((caller.canonicalize(), exe.with_file_name("workbench.exe").canonicalize()),
+        (Ok(actual), Ok(expected)) if actual == expected)
+}
+
 async fn respond(
     pipe: &mut NamedPipeServer,
     database: &SqlitePool,
@@ -188,7 +237,15 @@ async fn respond(
                     crm::dispatch(database, *command, crm::Actor::DESKTOP).await
                 }
                 Operation::Mail(command) => mail.desktop(*command, 0).await,
-                Operation::DesktopMail { owner, command } => mail.desktop(*command, owner).await,
+                Operation::DesktopMail { owner, command } => {
+                    if matches!(*command, ftw_ipc::mail::Command::ApproveReviewed { .. })
+                        && !workbench_window(pipe, owner)
+                    {
+                        error_response("mail_workbench_required")
+                    } else {
+                        mail.desktop(*command, owner).await
+                    }
+                }
                 Operation::Agent(command) => mail.local_agent_session(*command).await,
                 Operation::AgentInbox(command) => mail.local_agent_inbox(*command).await,
                 Operation::AgentCrm(command) => mail.local_collaborate_crm(*command).await,

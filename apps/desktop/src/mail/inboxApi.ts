@@ -23,6 +23,7 @@ export type InboxReply =
   | { kind: 'review_candidates'; rows: ReviewCandidate[] }
   | { kind: 'message'; record: InboxMessage }
   | { kind: 'thread'; messages: InboxMessage[]; has_more: boolean }
+  | { kind: 'download_started'; id: string }
   | { kind: 'saved'; id: string }
   | { kind: 'sync_started'; account_id: string }
   | { kind: 'connection_verified' }
@@ -52,8 +53,10 @@ export type InboxCommand =
   | { action: 'list_sent_folders' | 'sync_sent'; account_id: string }
   | { action: 'configure_sent'; account_id: string; folder: string; history_days: number }
   | { action: 'sent_status'; account_id: string | null }
+  | { action: 'set_external_origin'; id: string; epoch: string; revision: number; origin: string; note: string }
+  | { action: 'load_sent_evidence'; account_id: string; ids: string[] }
   | { action: 'list_external_sent'; account_id: string; offset: number }
-  | { action: 'external_sent_detail' | 'download_external_sent' | 'discovery_detail'; id: string }
+  | { action: 'external_sent_detail' | 'start_external_download' | 'download_external_sent' | 'discovery_detail'; id: string }
   | { action: 'set_external_purpose'; target: { id: string; recipient: string; epoch: string; revision: number }; purpose: ExternalPurpose; contact_id: string | null; conflict_resolution?: 'unresolved' | 'unique' | 'duplicate' }
   | { action: 'resolve_discovery'; target: DiscoveryTarget; resolution: DiscoveryResolution }
   | { action: 'read_external_sent_body'; id: string; offset: number }
@@ -82,10 +85,12 @@ export function testImapAccount(accountId: string) {
   return inboxCall({ action: 'test', account_id: accountId }, 'connection_verified')
 }
 
-export type SentStatus = { account_id: string; folder: string; history_days: number; coverage_start: number; last_sync: number | null; outcome: string | null; complete: boolean }
+export type SentStatus = { indexed: number; ftw_copies: number; external: number; duplicate_copies: number; pending_recipients: number; account_id: string; folder: string; history_days: number; coverage_start: number; last_sync: number | null; outcome: string | null; complete: boolean }
 export type ExternalPurpose = 'unknown' | 'outreach' | 'business'
 export type ExternalSent = {
-  id: string; account_id: string; sender: string; subject: string; sent_at: number; internal_date: number; sent_at_source: string; original_saved: boolean
+  origin: string; origin_revision: number; origin_note: string; client_hint: string | null; preview_only: boolean
+  message_group: string | null; tracking_group: string | null; text_hash: string | null; futern_marker: boolean; message_size: number | null
+  id: string; account_id: string; sender: string; subject: string; sent_at: number; internal_date: number; sent_at_source: string; original_saved: boolean; download_status?: string | null
   trusted: boolean; conflict: boolean; local_message_id: string | null; reference_match?: boolean
   recipients: { address: string; purpose: ExternalPurpose; contact_id: string | null; revision: number; conflict_reviewed: boolean; is_duplicate: boolean }[]
 }
@@ -93,9 +98,11 @@ export type Classification = 'business_reply' | 'ordinary_reply' | 'declined' | 
 export type DiscoveryTarget = { message_id: string; epoch: string; handling_revision: number; revision: number }
 export type DiscoveryResolution =
   | { decision: 'confirm'; classification: Classification; note: string; contact_id: string | null; contact?: ContactInput; fields?: FieldEntry[]; confirmed_relationship?: boolean; external_sent_id: string | null }
+  | { decision: 'confirm_bounce'; job_id: string; note: string }
   | { decision: 'reject'; note: string }
   | { decision: 'reopen' }
 export type DiscoveryRecord = {
+  bounce_candidate?: { job_id: string; contact_id: string; recipient: string; subject: string; submitted_at: number; status: string } | null
   target: DiscoveryTarget; state: string | null; classification: Classification | null; note: string
   contact_id: string | null; lead_id: string | null; external_sent_id: string | null
   contacts: ReviewCandidate[]; sent: ExternalSent[]; proposed: LeadInput | null

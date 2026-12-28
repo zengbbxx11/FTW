@@ -338,7 +338,7 @@ pub async fn review(
     }
     let next = if rejected { "rejected" } else { "pending" };
     if state != next {
-        if matches!(actor.source, Source::Agent) && !rejected {
+        if !rejected && !(expected.is_some() && actor.manages_crm(&mut tx).await?) && matches!(actor.source, Source::Agent) {
             let human_rejected: bool = sqlx::query_scalar(
                 "SELECT COALESCE((SELECT source='manual' FROM audit_logs
                  WHERE entity='lead' AND entity_id=? AND operation='reject' ORDER BY rowid DESC LIMIT 1),1)",

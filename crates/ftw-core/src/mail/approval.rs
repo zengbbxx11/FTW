@@ -68,6 +68,14 @@ impl MailService {
         }
     }
 
+    pub(super) async fn approve_reviewed(
+        &self, id: String, expected: ftw_ipc::mail::DraftVersion, digest: &str,
+    ) -> Result<Reply> {
+        let _guard = self.prompt.try_lock().map_err(|_| Failure::Code("approval_already_open"))?;
+        self.persist_approval(&id, expected.revision, digest, None, Some(&expected.data_epoch)).await?;
+        Ok(Reply::Saved { id })
+    }
+
     async fn record_approval(
         &self,
         id: &str,
@@ -75,7 +83,18 @@ impl MailService {
         digest: &str,
         attempt: Option<&str>,
     ) -> Result<()> {
-        let mut tx = self.pool.begin().await?;
+        self.persist_approval(id, revision, digest, attempt, None).await
+    }
+
+    async fn persist_approval(
+        &self, id: &str, revision: i64, digest: &str, attempt: Option<&str>, epoch: Option<&str>,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(epoch) = epoch {
+            let current: String = sqlx::query_scalar("SELECT epoch FROM app_change_epoch WHERE singleton=1")
+                .fetch_one(&mut *tx).await?;
+            if epoch != current { return Err(Failure::Code("mail_revision_conflict")); }
+        }
         let (current, current_revision, state) = snapshot(&mut tx, id).await?;
         if current_revision != revision
             || current.digest()? != digest
@@ -86,11 +105,17 @@ impl MailService {
         super::templates::ensure_resolved(&current.subject, &current.body)?;
         check_recipient(&mut tx, &current.contact_id, &current.recipient).await?;
         check_suppression(&mut tx, &current.recipient).await?;
+        if epoch.is_some() && state == "approved" && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM email_approvals WHERE draft_id=? AND revision=? AND content_sha256=? AND expires_at>unixepoch())"
+        ).bind(id).bind(revision).bind(digest).fetch_one(&mut *tx).await? {
+            return Ok(());
+        }
+        let method = if epoch.is_some() { "workbench-review" } else { "windows-confirmation" };
         sqlx::query("INSERT INTO email_approvals(id,draft_id,revision,content_sha256,approved_by_user,expires_at)
-            VALUES (?,?,?,?,'windows-confirmation',unixepoch()+1800)
-            ON CONFLICT(draft_id,revision) DO UPDATE SET content_sha256=excluded.content_sha256,
+            VALUES (?,?,?,?,?,unixepoch()+1800)
+            ON CONFLICT(draft_id,revision) DO UPDATE SET content_sha256=excluded.content_sha256,approved_by_user=excluded.approved_by_user,
                 approved_at=unixepoch(),expires_at=excluded.expires_at")
-            .bind(new_id()).bind(id).bind(revision).bind(digest).execute(&mut *tx).await?;
+            .bind(new_id()).bind(id).bind(revision).bind(digest).bind(method).execute(&mut *tx).await?;
         sqlx::query("UPDATE email_drafts SET state='approved',updated_at=unixepoch() WHERE id=?")
             .bind(id)
             .execute(&mut *tx)
@@ -104,7 +129,7 @@ impl MailService {
     }
 
     pub(super) async fn enqueue(&self, id: &str, actor: crate::crm::Actor<'_>) -> Result<Reply> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let (draft, revision, state) = snapshot(&mut tx, id).await?;
         if let Some((job_id, state)) = sqlx::query_as::<_, (String, String)>(
             "SELECT id,state FROM email_outbox_jobs WHERE draft_id=? AND revision=?",
@@ -135,6 +160,7 @@ impl MailService {
         let purpose: Option<String> = sqlx::query_scalar("SELECT business_purpose FROM email_drafts WHERE id=?")
             .bind(id).fetch_one(&mut *tx).await?;
         super::authorized::check_external_outreach(&mut tx,&draft,purpose.as_deref()).await?;
+        self.check_queue_quota(&mut tx, &draft.account_id, None).await?;
         let job_id = new_id();
         let message_id = format!("<{job_id}@ftw.local>");
         sqlx::query("INSERT INTO email_outbox_jobs(id,draft_id,approval_id,revision,message_id_header,state,queued_source,business_purpose,business_purpose_source)
@@ -358,7 +384,7 @@ mod tests {
         let Reply::AgentMailSettings { mut policy, .. } = service.policy_settings().await.unwrap() else { panic!("policy") };
         policy.mode = "automatic".into(); policy.accounts = vec!["acct".into()];
         policy.purposes = vec!["other_business".into(), "first_outreach".into()];
-        service.change_policy(policy, Some(vec![ftw_ipc::agent::LOCAL_AGENT_ID.into()])).await.unwrap();
+        service.change_policy(policy, Some(vec![ftw_ipc::agent::LOCAL_AGENT_ID.into()]), vec![]).await.unwrap();
         let activity = || crm::Command::SaveActivity { id: None, input: crm::ActivityInput {
             contact_id: contact.clone(), event_type: "chat".into(), occurred_at: 1_700_000_000,
             summary: "Conversation".into(), ..Default::default()
@@ -505,7 +531,7 @@ mod tests {
         policy.accounts = vec!["acct".into()];
         policy.purposes = vec!["first_outreach".into()];
         service
-            .change_policy(policy, Some(vec![ftw_ipc::agent::LOCAL_AGENT_ID.into()]))
+            .change_policy(policy, Some(vec![ftw_ipc::agent::LOCAL_AGENT_ID.into()]), vec![])
             .await
             .unwrap();
         assert!(matches!(service.local_agent_session(submission()).await,
@@ -683,7 +709,7 @@ mod tests {
         policy.mode = "automatic".into();
         policy.accounts = vec!["acct".into()];
         policy.purposes = vec!["first_outreach".into()];
-        service.change_policy(policy, Some(vec![ftw_ipc::agent::LOCAL_AGENT_ID.into()])).await.unwrap();
+        service.change_policy(policy, Some(vec![ftw_ipc::agent::LOCAL_AGENT_ID.into()]), vec![]).await.unwrap();
         let send = |revision, request: &str| AgentCommand::SendAuthorized {
             token: Secret(String::new()), id: draft.clone(), revision, purpose: "first_outreach".into(),
             task_id: "fixture".into(), request_id: request.into(),
@@ -1048,6 +1074,8 @@ mod tests {
         tx.commit().await.unwrap();
 
         let first = new_draft(&service, contact_id.clone()).await;
+        // Explicit standing authorization can submit a pending draft without a prompt.
+        submit_review(&service, &first).await;
         let submit = |id: &str, request: &str| AgentCommand::SendAuthorized {
             token: Secret(token.clone()),
             id: id.to_owned(),
@@ -1178,6 +1206,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reviewed_approval_checks_window_epoch_and_snapshot_and_never_sends() {
+        use ftw_ipc::mail::{Command, DraftVersion};
+        let (_directory, service, contact) = setup().await;
+        let draft = new_draft(&service, contact).await;
+        let (revision, digest) = submit_review(&service, &draft).await;
+        let Reply::Draft { record } = service.get(&draft).await.unwrap() else { panic!("draft") };
+        assert_eq!(record.review_digest.as_ref(), Some(&digest));
+        let epoch = record.row.data_epoch;
+        let approve = |epoch: &str, digest: &str| Command::ApproveReviewed {
+            id: draft.clone(), digest: digest.into(),
+            expected: DraftVersion { revision, data_epoch: epoch.into() },
+        };
+        for (owner, epoch, hash, expected) in [
+            (0, epoch.as_str(), digest.as_str(), "mail_workbench_required"),
+            (1, "stale", &digest, "mail_revision_conflict"),
+            (1, &epoch, "wrong", "approval_snapshot_changed"),
+        ] {
+            assert!(matches!(service.desktop(approve(epoch, hash), owner).await,
+                Response::Error { code, .. } if code == expected));
+        }
+        for _ in 0..2 {
+            assert!(matches!(service.desktop(approve(&epoch, &digest), 1).await,
+                Response::Mail { data } if matches!(*data, Reply::Saved { .. })));
+        }
+        let counts: (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM audit_logs WHERE operation='approve'),
+            (SELECT count(*) FROM email_outbox_jobs),(SELECT count(*) FROM email_approval_attempts)"
+        ).fetch_one(&service.pool).await.unwrap();
+        assert_eq!(counts, (1, 0, 0));
+    }
+
+    #[tokio::test]
     async fn cancelling_an_unattempted_job_reopens_its_draft_without_smtp() {
         use ftw_ipc::data::{MailJobAction, Result as DataReply};
         let (_directory, service, contact) = setup().await;
@@ -1201,7 +1261,7 @@ mod tests {
         };
         for actor in [peer, crate::crm::Actor::DESKTOP] {
             let stopped = service
-                .update_mail_job(actor, &job_id, MailJobAction::Cancel)
+                .update_mail_job(actor, &job_id, MailJobAction::Cancel, None, None)
                 .await
                 .unwrap();
             assert!(
@@ -1229,7 +1289,7 @@ mod tests {
         );
         assert!(matches!(
             service
-                .update_mail_job(crate::crm::Actor::DESKTOP, &job_id, MailJobAction::Reopen)
+                .update_mail_job(crate::crm::Actor::DESKTOP, &job_id, MailJobAction::Reopen, None, None)
                 .await,
             Err("mail_job_action_unavailable")
         ));
@@ -1303,7 +1363,7 @@ mod tests {
 
     #[tokio::test]
     async fn new_external_history_is_rechecked_before_both_send_modes() {
-        for automatic in [false, true] {
+        for (automatic, business) in [(false,false),(true,false),(false,true),(true,true)] {
             let (directory, service, contact) = setup().await;
             let service = service.with_send_ledger(directory.path()).await;
             let draft = new_draft(&service, contact).await;
@@ -1312,7 +1372,7 @@ mod tests {
                 policy.mode = "automatic".into();
                 policy.accounts = vec!["acct".into()];
                 policy.purposes = vec!["first_outreach".into()];
-                service.change_policy(policy, Some(vec![ftw_ipc::agent::LOCAL_AGENT_ID.into()])).await.unwrap();
+                service.change_policy(policy, Some(vec![ftw_ipc::agent::LOCAL_AGENT_ID.into()]), vec![]).await.unwrap();
                 let result = service.local_agent_session(AgentCommand::SendAuthorized {
                     token: ftw_ipc::mail::Secret(String::new()), id: draft.clone(), revision: 1,
                     purpose: "first_outreach".into(), task_id: "fixture".into(), request_id: "guard".into(),
@@ -1327,10 +1387,14 @@ mod tests {
                 VALUES('external','acct','external@test','hash','sender@example.test','Fixture',1700000000,X'00',1);
                 INSERT INTO external_sent_recipients(sent_id,recipient) VALUES('external','receiver@example.test');")
                 .execute(&service.pool).await.unwrap();
+            if business {
+                sqlx::query("UPDATE external_sent_recipients SET purpose='business' WHERE sent_id='external'")
+                    .execute(&service.pool).await.unwrap();
+            }
             service.send_next_with(|_| panic!("external evidence must be checked before SMTP")).await.unwrap();
             let outcome: String = sqlx::query_scalar("SELECT outcome FROM email_outbox_jobs WHERE draft_id=?")
                 .bind(&draft).fetch_one(&service.pool).await.unwrap();
-            assert_eq!(outcome, "outreach_external_review_required");
+            assert_eq!(outcome, if business { "outreach_external_business" } else { "outreach_external_review_required" });
             service.pool.close().await;
         }
     }
@@ -1379,6 +1443,130 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn quota_edits_are_atomic_and_pending_jobs_reserve_capacity() {
+        use ftw_ipc::{agent::LOCAL_AGENT_ID, mail::{AccountLimitChange, Command}};
+        let (directory, service, contact) = setup().await;
+        let service = service.with_send_ledger(directory.path()).await;
+        let draft = new_draft(&service, contact.clone()).await;
+        let approved = new_draft(&service, contact.clone()).await;
+        sqlx::query("INSERT INTO contact_methods(id,contact_id,kind,value,normalized,label,is_primary,is_verified,position)
+            VALUES ('other',?,'email','other@example.test','other@example.test','',0,1,1)")
+            .bind(contact).execute(&service.pool).await.unwrap();
+        sqlx::query("UPDATE email_drafts SET recipient='other@example.test' WHERE id=?")
+            .bind(&approved).execute(&service.pool).await.unwrap();
+        let (revision, digest) = submit_review(&service, &approved).await;
+        service.record_approval(&approved, revision, &digest, None).await.unwrap();
+        let settings = || async {
+            let Reply::AgentMailSettings { policy, quotas, .. } = service.policy_settings().await.unwrap()
+            else { panic!("settings") };
+            (policy, quotas.into_iter().next().unwrap())
+        };
+        let limits = |expected_limit, daily_limit| vec![AccountLimitChange {
+            id: "acct".into(), expected_limit, daily_limit,
+        }];
+        let grants = || Some(vec![LOCAL_AGENT_ID.to_owned()]);
+        let (mut policy, _) = settings().await;
+        policy.mode = "automatic".into();
+        policy.accounts = vec!["acct".into()];
+        policy.purposes = vec!["first_outreach".into()];
+        policy.daily_limit = 50;
+        service.change_policy(policy, grants(), limits(30, 1)).await.unwrap();
+        service.enqueue(&approved, super::super::agent_actor()).await.unwrap();
+        let submission = || AgentCommand::SendAuthorized {
+            token: ftw_ipc::mail::Secret(String::new()), id: draft.clone(), revision: 1,
+            purpose: "first_outreach".into(), task_id: "quota-task".into(), request_id: "quota-send".into(),
+        };
+        let (mut policy, quota) = settings().await;
+        assert_eq!((quota.account_queued, quota.agent_queued, quota.remaining), (1, 0, 0));
+        assert_eq!(quota.next_release_at, None);
+        let context = service.agent_context(LOCAL_AGENT_ID).await.unwrap();
+        assert_eq!(context["sender_accounts"][0]["quota"]["remaining"], 0);
+        assert!(matches!(service.local_agent_session(submission()).await,
+            Response::Error { code, .. } if code == "smtp_daily_limit"));
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM email_outbox_jobs")
+            .fetch_one(&service.pool).await.unwrap(), 1);
+        let revision = policy.revision;
+        policy.daily_limit = 90;
+        let mut stale = limits(1, 100);
+        stale.push(AccountLimitChange { id: "removed".into(), expected_limit: 30, daily_limit: 100 });
+        assert!(matches!(service.change_policy(policy, grants(), stale).await,
+            Err(Failure::Code("account_limit_changed"))));
+        let (policy, quota) = settings().await;
+        assert_eq!((policy.daily_limit, quota.account_limit), (50, 1));
+        service.change_policy(policy, grants(), limits(1, 2)).await.unwrap();
+        let command: Command = serde_json::from_value(serde_json::json!({
+            "action":"set_account_preferences","id":"acct","signature":"new signature"
+        })).unwrap();
+        assert!(matches!(service.desktop(command, 0).await, Response::Mail { .. }));
+        let (policy, quota) = settings().await;
+        assert_eq!((policy.revision, quota.account_limit, quota.remaining), (revision, 2, 1));
+        for _ in 0..2 {
+            assert!(matches!(service.local_agent_session(submission()).await,
+                Response::Mail { data } if matches!(*data, Reply::Queued { .. })));
+        }
+        let (_, quota) = settings().await;
+        assert_eq!((quota.account_queued, quota.agent_queued, quota.remaining), (2, 1, 0));
+    }
+
+    #[tokio::test]
+    async fn agent_daily_limit_accepts_100_and_stops_the_next_attempt() {
+        use sha2::Digest;
+
+        let (directory, service, contact_id) = setup().await;
+        let service = service.with_send_ledger(directory.path()).await;
+        let id = new_draft(&service, contact_id).await;
+        let mut db = service.pool.acquire().await.unwrap();
+        let (draft, _, _) = snapshot(&mut db, &id).await.unwrap();
+        let mut policy = crate::mail::policy::current(&mut db).await.unwrap();
+        assert_eq!(policy.daily_limit, 30);
+
+        policy.mode = "automatic".into();
+        policy.accounts = vec!["acct".into()];
+        policy.purposes = vec!["first_outreach".into()];
+        for limit in [0, 101] {
+            policy.daily_limit = limit;
+            assert!(matches!(
+                crate::mail::policy::validate(&mut db, &policy, policy.revision).await,
+                Err(Failure::Code("agent_policy_invalid"))
+            ));
+        }
+        drop(db);
+        policy.daily_limit = 100;
+        let grants = vec![ftw_ipc::agent::LOCAL_AGENT_ID.to_owned()];
+        service.change_policy(policy, Some(grants), vec![]).await.unwrap();
+        let mut db = service.pool.acquire().await.unwrap();
+        let saved = crate::mail::policy::current(&mut db).await.unwrap();
+        assert_eq!(saved.daily_limit, 100);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT daily_limit FROM email_accounts WHERE id='acct'")
+                .fetch_one(&mut *db).await.unwrap(),
+            30
+        );
+        drop(db);
+
+        let ledger = service.ledger.as_ref().unwrap();
+        let history = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect_with(sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(directory.path().join("agent-send-safety.sqlite")))
+            .await.unwrap();
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
+             INSERT INTO sends(job_id,recipient,sender,task,attempted_at)
+             SELECT i,randomblob(32),?,i,unixepoch()-i*864 FROM n",
+        )
+        .bind(sha2::Sha256::digest(draft.sender.as_bytes()).to_vec())
+        .execute(&history).await.unwrap();
+        // One record has aged out of the rolling window, leaving 99 attempts.
+        ledger.reserve("last", &draft, "last", "first_outreach", &saved).await.unwrap();
+        ledger.settle("last", "rejected").await.unwrap();
+        assert!(matches!(
+            ledger.reserve("next", &draft, "next", "first_outreach", &saved).await,
+            Err(Failure::Code("agent_daily_limit"))
+        ));
+        history.close().await;
+    }
+
+    #[tokio::test]
     async fn daily_limit_counts_unconfirmed_attempts_before_smtp_submission() {
         let (_directory, service, contact) = setup().await;
         sqlx::query("UPDATE email_accounts SET daily_limit=1 WHERE id='acct'")
@@ -1408,10 +1596,21 @@ mod tests {
             .record_approval(&second, revision, &digest, None)
             .await
             .unwrap();
-        service
-            .enqueue(&second, super::super::agent_actor())
-            .await
-            .unwrap();
+        assert!(matches!(
+            service.enqueue(&second, super::super::agent_actor()).await,
+            Err(Failure::Code("smtp_daily_limit"))
+        ));
+        let Reply::AgentMailSettings { quotas, .. } = service.policy_settings().await.unwrap()
+        else { panic!("settings") };
+        assert_eq!(quotas[0].account_remaining, 0);
+        assert_eq!(quotas[0].account_queued, 0);
+        assert!(quotas[0].account_next_release_at.is_some());
+        // A limit can also be lowered after enqueue. Keep the SMTP preflight check.
+        sqlx::query("UPDATE email_accounts SET daily_limit=2 WHERE id='acct'")
+            .execute(&service.pool).await.unwrap();
+        service.enqueue(&second, super::super::agent_actor()).await.unwrap();
+        sqlx::query("UPDATE email_accounts SET daily_limit=1 WHERE id='acct'")
+            .execute(&service.pool).await.unwrap();
         service
             .send_next_with(|_| panic!("account limit must be checked before connecting"))
             .await

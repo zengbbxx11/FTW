@@ -1,3 +1,4 @@
+import { OpportunityButton } from '../crm/OpportunityEntry'
 import type { ActivityMail } from '../crm/activityMail'
 import { ActivityOrigin } from './ActivityOrigin'
 import { MailSplit } from './MailSplit'
@@ -291,6 +292,7 @@ export function MailThread({ reviewAction, activityMail, id, threadId, attachmen
         {record && <p className="muted">{record.sender || '无可识别发件地址'} · {dateLabel(record.received_at)}</p>}
       </div>
       {record && <div className="row-actions">
+        {record.contact_id && !record.non_customer && record.message_role === "correspondence" && ["manual","thread"].includes(record.match_state) && <OpportunityButton contact={record.contact_id} mail={record.id} />}
         {record.contact_id && <button className="button" onClick={() => openContact(record.contact_id!)}><UserRound aria-hidden="true" />客户档案</button>}
         <button className="button" onClick={() => setLinking(!linking)} aria-expanded={linking}><Link2 aria-hidden="true" />{record.contact_id ? '更正关联' : '关联客户'}</button>
       </div>}

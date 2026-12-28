@@ -49,6 +49,11 @@ async function scenario(page) {
           sender: 'theo@example.test', subject: 'Carton design', received_at: time,
           body_complete: false, body: 'Confirm 120 units.', attachments: [] } }
       }
+      if (action === 'locate_activity') {
+        const rows = activities.filter(row => row.contact_id === command.contact_id)
+        return { kind: 'activity_page', offset: 0, rows: rows.some(row => row.id === command.id) ?
+          rows.map(row => window.removeSource && row.id === 'event-0' ? { ...row, mail_target_id: undefined } : row) : [], has_more: false }
+      }
       if (action === 'get_activity' || action === 'list_activities') {
         const rows = activities.filter(row => (!command.id || row.id === command.id) && (!command.source || command.source === row.source) &&
           (!command.event_type || command.event_type === row.event_type) && row.summary.includes(command.keyword || ''))
@@ -216,6 +221,7 @@ async function scenario(page) {
           id: 'job-' + index, draft_id: index === 0 && command.agent_id === 'local' ? 'older' : 'draft-' + index, contact_id: 'contact-' + index,
           contact_name: ['Theo Collins', '示例客户乙', '其他客户丙', 'Northport Studio'][index],
           subject: ['首批交付安排', '色板包装确认', '展厅灯具规格', '样品寄送 · BL-03'][index], state, purpose: 'other_business',
+          handled_at: null, handling_revision: 0, data_epoch: 'fixture-epoch',
           outcome: null, occurred_at: time - index * 300, can_cancel: state === 'queued', can_reopen: false,
         })) }
       if (action === 'agent_mail_settings') return { kind: action, policy: { mode: 'manual' }, automatic_available: false }
@@ -384,12 +390,28 @@ async function checkWorkspace(page) {
   await button('沟通跟进').click()
   await page.locator('.contact-journey button').first().click()
   await page.getByText('Please confirm the dispatch date', { exact: false }).waitFor()
-  assert.equal(await page.locator('.followup-list li').count(), 1)
-  await button('全部跟进记录').click()
+  assert.equal(await page.locator('.followup-list li').count(), 5)
+  assert.equal(await button('全部跟进记录').count(), 0)
+  assert.equal(await page.locator('.followup-list [aria-pressed="true"]').innerText(), '确认首批 120 套交期')
   await page.locator('.followup-day').nth(2).waitFor()
   assert.equal(await page.locator('.followup-day').count(), 3)
   const timeline = page.locator('.followup-list')
   const reading = page.locator('.followup-detail:visible')
+  const checkReader = async (single = false) => {
+    const left = await page.locator('.followup-panel:visible').boundingBox()
+    const right = await reading.boundingBox()
+    if (single) {
+      assert(right.y >= left.y + left.height && Math.abs(left.width - right.width) < 2)
+      assert(left.height < 220)
+    } else {
+      assert(left.height <= right.height + 2 && Math.abs(left.y - right.y) < 2, JSON.stringify({left,right}))
+      assert(Math.abs(left.width / (left.width + right.width) - .37) < .02)
+    }
+    assert.equal(await timeline.locator('.followup-content,.followup-edit').count(), 0)
+    assert.equal(await reading.locator('.activity-reading h2').innerText(), await timeline.locator('[aria-pressed="true"]').innerText())
+    console.log('Reader layout', left.width, right.width, left.height)
+  }
+  await checkReader()
   const firstEvent = timeline.locator('[data-preview]').first()
   assert.equal(await timeline.locator('[data-kind="linked"]').count(), 2)
   const sourceMail = page.locator('.activity-mail-origin:visible')
@@ -473,20 +495,25 @@ async function checkWorkspace(page) {
   await reading.locator('.activity-order:focus').waitFor()
   assert.equal(await reference.inputValue(), 'Invoice')
   assert.equal(await reading.locator('details[open]').count(), 1)
-  await button('返回时间线 ↑').click()
+  assert.equal(await reading.locator('.followup-jump').isVisible(), false)
+  await reading.press('F6')
   await timeline.locator('[data-preview]:focus').filter({ hasText: '寄出第二批色板' }).waitFor()
   await firstEvent.click()
   await button('查看客户邮件往来 →').click()
   await page.locator('.customer-mail-subject').waitFor()
   await button('返回原跟进').click()
-  await timeline.locator('button:focus').waitFor()
+  await reading.locator('button:focus').waitFor()
   await choose('筛选记录来源', 'Agent')
   await page.getByRole('searchbox', { name: '搜索跟进' }).fill('展厅')
   await page.waitForFunction(() => window.testCalls.some(c => c.action === 'list_activities' &&
     c.contact_id === 'contact-0' && c.keyword === '展厅' && c.source === 'agent' && c.offset === 0))
-  await page.locator('.followup-list .followup-tag[data-source="agent"]').waitFor()
+  await page.locator('.followup-list .followup-meta[data-source="agent"]').waitFor()
   assert.equal(await page.locator('.followup-list li').count(), 1)
+  const singleList = await page.locator('.followup-panel:visible').boundingBox()
+  const singleReader = await reading.boundingBox()
+  assert(singleReader.y >= singleList.y + singleList.height - 1 && singleList.height < 220)
   await button('清除筛选').click()
+  await timeline.getByText('寄出第二批色板').click()
   await button('查看客户样品与订单 →').click()
   await page.locator('.order-lines').nth(1).waitFor()
   const bulk = page.locator('.order-card[data-kind="bulk"]')
@@ -650,7 +677,7 @@ async function checkWorkspace(page) {
   await page.getByText('没有符合筛选条件的单据。').waitFor()
   await button('清除筛选').click()
   await page.locator('.order-card[data-kind="sample"]').waitFor()
-  assert.match(await page.locator('.order-terms').innerText(), /11520.00 USD/)
+  assert.match(await bulk.locator('.order-terms').innerText(), /11520\.00 USD/)
   await page.locator('.order-card[data-kind="bulk"]').getByRole('button', { name: /关联记录与客户文件/ }).click()
   const linkedSearch = page.getByLabel('搜索单据跟进记录')
   await linkedSearch.fill('包装')
@@ -660,7 +687,7 @@ async function checkWorkspace(page) {
   await page.locator('.order-read-activity:focus').waitFor()
   assert.equal(await linkedSearch.inputValue(), '包装')
   await button('返回原跟进').click()
-  await timeline.locator('button:focus').filter({ hasText: '查看客户样品与订单' }).waitFor()
+  await reading.locator('button:focus').filter({ hasText: '查看客户样品与订单' }).waitFor()
   assert.equal(await timeline.locator('[aria-pressed="true"]').innerText(), '寄出第二批色板')
   await section('邮件往来')
   await page.locator('.customer-mail-subject').waitFor()
@@ -851,7 +878,7 @@ async function checkWorkspace(page) {
   await button('清除筛选并定位').click()
   await page.locator('.job-events [data-job="job-3"] [data-link="draft"]:focus').waitFor()
   assert.deepEqual(await page.evaluate(() => window.testCalls.filter(c => ['update_mail_job','send_approved','open_approval'].includes(c.action))),
-    [{ action: 'update_mail_job', job_id: 'job-3', job_action: 'cancel' }])
+    [{ action: 'update_mail_job', job_id: 'job-3', job_action: 'cancel', expected_revision: 0, expected_epoch: 'fixture-epoch' }])
   await page.locator('.job-tools').getByRole('button', { name: '需核对' }).click()
   const lookup = page.getByRole('searchbox', { name: '查找本页执行记录' })
   await button('定位首条需核对').click()
@@ -918,7 +945,7 @@ async function checkWorkspace(page) {
   assert.equal(await page.getByLabel('查找本页字段变更').inputValue(), 'rfq-26084')
   assert.deepEqual(await page.evaluate(() => window.testCalls.filter(x =>
     ['resolve_agent_change', 'update_agent_run_review', 'update_mail_job', 'send_approved', 'open_approval'].includes(x.action))),
-    [{ action: 'update_mail_job', job_id: 'job-3', job_action: 'cancel' }])
+    [{ action: 'update_mail_job', job_id: 'job-3', job_action: 'cancel', expected_revision: 0, expected_epoch: 'fixture-epoch' }])
   await button('客户附件').click()
   const files = page.locator('.file-workspace')
   const search = files.getByLabel('搜索客户附件')
@@ -1083,6 +1110,17 @@ async function checkWorkspace(page) {
   await choose('筛选记录来源', '系统')
   await findActivity.fill('确认首批')
   await page.locator('.followup-list [data-preview]').filter({ hasText: '确认首批' }).waitFor()
+  await page.locator('.followup-layout[data-single="true"]').waitFor()
+  await checkReader(true)
+  await reading.locator('.activity-order').first().click()
+  await button('返回跟进记录').click()
+  assert.equal(await findActivity.inputValue(), '确认首批')
+  await reading.getByText('确认首批 120 套交期').waitFor()
+  await page.setViewportSize({width:700,height:650})
+  await reading.locator('.followup-jump').waitFor()
+  await reading.locator('.followup-jump').click()
+  await timeline.locator('[data-preview]:focus').waitFor()
+  await page.setViewportSize({width:1440,height:900})
   await page.waitForFunction(() => window.testCalls.some(c => c.action === 'list_activities' &&
     c.contact_id === null && c.keyword === '确认首批' && c.source === 'system'))
   await originalMail.click()

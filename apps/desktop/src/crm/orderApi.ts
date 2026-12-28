@@ -53,6 +53,16 @@ export const orderStates: Record<OrderKind, Record<string, string>> = {
   bulk: { inquiry: '初步询盘', discussing: '采购洽谈中', confirmed: '订单已确认', production: '生产中', quality: '质检中', shipping: '发货中', completed: '已完成', cancelled: '已取消' },
 }
 export const batchStates: Record<string, string> = { unknown: '未记录状态', planned: '待发出', in_transit: '运输中', delivered: '已送达', exception: '异常', cancelled: '已取消' }
+export function hasShipment(batch: BatchInput): batch is BatchInput & { id: string; shipped_at: number } {
+  return !!batch.id && batch.shipped_at != null && batch.shipped_at > 0 && batch.shipped_at <= Date.now() / 1000
+    && batch.status !== 'planned' && batch.status !== 'cancelled'
+}
+
+export function orderTitle(order: Order) {
+  const models = [...new Set(order.input.items.map(item => item.model.trim()).filter(Boolean))]
+  return order.legacy_import && models.length && order.input.title === '历史样品资料'
+    ? models.join('、') + ' · 历史样品单' : order.input.title
+}
 export function orderLabel(order: Order) { return orderStates[order.input.kind][order.input.status] ?? order.input.status }
 
 export function blankOrder(contact: string, kind: OrderKind): OrderInput {

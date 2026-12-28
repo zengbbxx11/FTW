@@ -1,6 +1,8 @@
 use super::{audit, contacts, new_id, validation, Actor, Error, Result};
+#[cfg(test)]
+use ftw_ipc::crm::Source;
 use ftw_ipc::{
-    crm::{Result as Reply, Source},
+    crm::Result as Reply,
     fields::{Access, Choice, Definition, Entry, Field, Kind, Value, ValuePatch, Values},
 };
 use serde::de::DeserializeOwned;
@@ -49,7 +51,7 @@ async fn definitions(
     actor: Actor<'_>,
     include_archived: bool,
 ) -> Result<Vec<Field>> {
-    let show_private = matches!(actor.source, Source::Manual);
+    let show_private = actor.manages_crm(db).await?;
     let rows: Vec<FieldRow> = sqlx::query_as(
         "SELECT * FROM crm_fields
         WHERE (? OR NOT archived) AND (? OR agent_access<>'hidden') ORDER BY position,id",
@@ -97,10 +99,11 @@ async fn definitions(
 
 pub async fn list(pool: &SqlitePool, actor: Actor<'_>, include_archived: bool) -> Result<Reply> {
     let mut tx = pool.begin().await?;
+    let archived = include_archived && actor.manages_crm(&mut tx).await?;
     let fields = definitions(
         &mut tx,
         actor,
-        include_archived && matches!(actor.source, Source::Manual),
+        archived,
     )
     .await?;
     tx.commit().await?;
@@ -113,7 +116,8 @@ pub(crate) async fn list_archived_for_management(
 ) -> Result<Reply> {
     let mut tx = pool.begin().await?;
     let mut fields = definitions(&mut tx, actor, true).await?;
-    fields.retain(|field| field.archived && field.agent_access == Access::Write);
+    let manager = actor.manages_crm(&mut tx).await?;
+    fields.retain(|field| field.archived && (manager || field.agent_access == Access::Write));
     tx.commit().await?;
     Ok(Reply::Fields { fields })
 }
@@ -158,7 +162,8 @@ async fn name_available(db: &mut SqliteConnection, id: &str, name: &str) -> Resu
 }
 
 pub async fn save(pool: &SqlitePool, actor: Actor<'_>, mut input: Definition) -> Result<Reply> {
-    let agent = matches!(actor.source, Source::Agent);
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let agent = !actor.manages_crm(&mut tx).await?;
     let creating = input.id.is_none();
     if agent && creating {
         input.agent_access = Access::Write;
@@ -199,7 +204,6 @@ pub async fn save(pool: &SqlitePool, actor: Actor<'_>, mut input: Definition) ->
         .map(serde_json::to_string)
         .transpose()
         .map_err(|_| Error::Invalid("field_value"))?;
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let id = input.id.unwrap_or_else(new_id);
     if agent && !creating {
         let editable: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM crm_fields WHERE id=? AND agent_access='write' AND NOT archived)")
@@ -273,7 +277,7 @@ pub async fn archive(
     archived: bool,
 ) -> Result<Reply> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    if matches!(actor.source, Source::Agent) {
+    if !actor.manages_crm(&mut tx).await? {
         let writable: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM crm_fields WHERE id=? AND agent_access='write')",
         )
@@ -326,7 +330,7 @@ pub async fn move_field(
         _ => return Err(Error::Invalid("field_direction")),
     };
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let desktop = matches!(actor.source, Source::Manual);
+    let desktop = actor.manages_crm(&mut tx).await?;
     if !desktop {
         let writable: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM crm_fields WHERE id=? AND NOT archived AND agent_access='write')")
             .bind(id).fetch_one(&mut *tx).await?;
@@ -392,7 +396,7 @@ async fn value_entries(
     id: &str,
     include_archived: bool,
 ) -> Result<Vec<Entry>> {
-    let show_private = matches!(actor.source, Source::Manual);
+    let show_private = actor.manages_crm(db).await?;
     let values: Vec<ValueRow> = sqlx::query_as("SELECT v.* FROM crm_field_values v JOIN crm_fields f ON f.id=v.field_id
         WHERE v.contact_id=? AND (? OR NOT f.archived) AND (? OR f.agent_access<>'hidden') ORDER BY f.position")
         .bind(id).bind(include_archived).bind(show_private).fetch_all(&mut *db).await?;
@@ -487,7 +491,7 @@ pub async fn apply(
             return Err(Error::Invalid("field_duplicate"));
         }
         let field = fields.get(&entry.field_id).ok_or(Error::NotFound)?;
-        if matches!(actor.source, Source::Agent) && field.agent_access != Access::Write {
+        if field.agent_access != Access::Write && !actor.manages_crm(db).await? {
             return Err(Error::ReadOnly);
         }
         if let Some(value) = &mut entry.value {
@@ -698,7 +702,8 @@ pub async fn project(
         WHERE m.contact_id=v.contact_id AND m.field_id=v.field_id) multi
         FROM crm_field_values v JOIN crm_fields f ON f.id=v.field_id WHERE NOT f.archived",
     );
-    if matches!(actor.source, Source::Agent) {
+    let mut tx = pool.begin().await?;
+    if !actor.manages_crm(&mut tx).await? {
         query.push(" AND f.agent_access<>'hidden'");
     }
     query.push(" AND v.contact_id IN (");
@@ -713,7 +718,8 @@ pub async fn project(
         fields.push_bind(field);
     }
     fields.push_unseparated(")");
-    let rows = query.build().fetch_all(pool).await?;
+    let rows = query.build().fetch_all(&mut *tx).await?;
+    tx.commit().await?;
     let mut values: HashMap<String, Vec<Entry>> = HashMap::new();
     use sqlx::Row;
     for row in rows {

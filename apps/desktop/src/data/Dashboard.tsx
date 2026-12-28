@@ -1,3 +1,7 @@
+import {entities as agentEntities,operations as agentOperations} from './auditLabels'
+import type {AuditRow} from './api'
+import { OperationsToday } from '../crm/OperationsEntry'
+import { OpportunityToday } from '../crm/OpportunityEntry'
 import { Select } from '../ui/Select'
 import { usePendingEdit } from '../ui/LeaveGuard'
 import { mailCall, mailError } from '../mail/api'
@@ -35,11 +39,7 @@ function readLayout(): Layout {
 }
 
 const eventIcons = { note: FileText, chat: MessageSquare, sample: Package, email_sent: Send, email_received: Mail }
-const agentEntities: Record<string, string> = { contact: '客户', lead: '候选客户', activity: '跟进记录', email_draft: '邮件草稿',
-  email_outbox_job: '邮件队列', customer_field: '客户字段', contact_field_values: '自定义属性' }
-const agentOperations: Record<string, string> = { create: '新建', update: '更新', patch: '补充', queue: '入队',
-  enqueue: '入队', edit: '编辑', request_approval: '提交审核', save_company_record: '保存公司档案',
-  set_company_membership: '调整公司归属', create_company_contact: '新增公司联系人' }
+
 
 function LocalClock() {
   const [now, setNow] = useState(() => new Date())
@@ -51,6 +51,17 @@ function LocalClock() {
     {now.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short' })}
     {' · '}{now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}
   </time>
+}
+
+function recentOperations(events:AuditRow[]){
+  const groups=new Map<string,AuditRow & {count:number}>()
+  for(const event of events){
+    const key=JSON.stringify([event.actor,event.entity,event.operation])
+    const existing=groups.get(key)
+    if(existing)existing.count++
+    else groups.set(key,{...event,count:1})
+  }
+  return Array.from(groups.values())
 }
 
 export function Dashboard({ navigate, openActivity }: { navigate: (link: DashboardLink) => void; openActivity: (id: string) => void }) {
@@ -116,10 +127,10 @@ export function Dashboard({ navigate, openActivity }: { navigate: (link: Dashboa
             <button type="button" className="button" onClick={() => navigate('agent')}>任务中心</button>
           </div>
         </div>
-        {data.agent.length ? <ul className="dashboard-agent">{data.agent.slice(0, current.compact ? 2 : 3).map((event, index) =>
+        {data.agent.length ? <ul className="dashboard-agent">{recentOperations(data.agent).slice(0, current.compact ? 2 : 3).map((event, index) =>
           <li key={`${event.entity_id}:${event.occurred_at}:${index}`}><Bot aria-hidden="true" /><div>
-            <strong>{agentOperations[event.operation] ?? event.operation} · {agentEntities[event.entity] ?? event.entity}</strong>
-            <small>{event.actor} · {dateLabel(event.occurred_at)}</small></div></li>)}</ul> : <Empty>尚无 Agent 操作记录。</Empty>}
+            <strong title={event.operation+' · '+event.entity}>{agentOperations[event.operation] ?? '其他操作'} · {agentEntities[event.entity] ?? '其他记录'}{event.count>1?'（最近 5 条中 '+event.count+' 次）':''}</strong>
+            <small>{event.actor_name||'本机 Agent'} · {event.count>1?'最近一次 ':''}{dateLabel(event.occurred_at)}</small></div></li>)}</ul> : <Empty>尚无 Agent 操作记录。</Empty>}
       </section>
       case 'quick': return <section className="panel dashboard-panel">
         <PanelHeading label={widgetLabels.quick} />
@@ -161,6 +172,7 @@ export function Dashboard({ navigate, openActivity }: { navigate: (link: Dashboa
         </button>
       </div>}
     </header>
+    {!editing && <><OpportunityToday /><OperationsToday /></>}
     {!editing && <section className="dashboard-dispatch" aria-label="邮件发送和同步">
       <div className="dashboard-dispatch-line">
         <h2><Send aria-hidden="true" />邮件发送</h2>

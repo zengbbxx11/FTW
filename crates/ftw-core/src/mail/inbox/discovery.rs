@@ -75,6 +75,7 @@ pub(super) async fn detail(pool: &SqlitePool, id: &str) -> Result<Reply> {
         .bind(id)
         .fetch_one(&mut *db)
         .await?;
+    let bounce_candidate = super::bounce::candidate(&mut db, id).await?;
     let refs = store::parse(&raw, true).reply_ids;
     let sent = sent::candidates(
         &mut db,
@@ -103,6 +104,7 @@ pub(super) async fn detail(pool: &SqlitePool, id: &str) -> Result<Reply> {
         unreachable!()
     };
     let record = DiscoveryRecord {
+        bounce_candidate,
         target,
         proposed,
         contacts,
@@ -278,6 +280,9 @@ pub(super) async fn resolve(
 }
 pub(crate) async fn resolve_as(pool:&SqlitePool,target:DiscoveryTarget,resolution:DiscoveryResolution,actor:Actor<'_>)->Result<Reply>{
     let mut db = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if !actor.manages_crm(&mut db).await? {
+        return Err(Failure::Code("automation_denied"));
+    }
     let (mail, current) = checked(&mut db, &target).await?;
     let id = target.message_id;
     let mut lead_id = current.as_ref().and_then(|item| item.lead_id.clone());
@@ -286,8 +291,9 @@ pub(crate) async fn resolve_as(pool:&SqlitePool,target:DiscoveryTarget,resolutio
         if !matches!(prior.state.as_str(), "confirmed" | "rejected") || mail.non_customer {
             return Err(Failure::Code("mail_discovery_read_only"));
         }
-        sqlx::query("UPDATE inbox_discoveries SET state='pending',reviewed_by=NULL,revision=revision+1,updated_at=unixepoch() WHERE message_id=?")
-            .bind(&id).execute(&mut *db).await?;
+        let unlinked = super::bounce::reopen(&mut db, &id).await?;
+        sqlx::query("UPDATE inbox_discoveries SET contact_id=CASE WHEN ? THEN NULL ELSE contact_id END,state='pending',reviewed_by=NULL,revision=revision+1,updated_at=unixepoch() WHERE message_id=?")
+            .bind(unlinked).bind(&id).execute(&mut *db).await?;
         if let Some(lead) = lead_id.clone() {
             let replacement: Option<String> = sqlx::query_scalar("SELECT other.id FROM lead_candidates old JOIN lead_candidates other
                 ON old.email_normalized<>'' AND other.email_normalized=old.email_normalized AND other.id<>old.id
@@ -309,7 +315,7 @@ pub(crate) async fn resolve_as(pool:&SqlitePool,target:DiscoveryTarget,resolutio
         }
         record_event(&mut db, &id, actor, "reopen_mail_discovery", None).await?;
         db.commit().await?;
-        return Ok(Reply::DiscoverySaved { id, contact_id: prior.contact_id, lead_id });
+        return Ok(Reply::DiscoverySaved { id, contact_id: prior.contact_id.filter(|_| !unlinked), lead_id });
     }
     if current
         .as_ref()
@@ -319,6 +325,14 @@ pub(crate) async fn resolve_as(pool:&SqlitePool,target:DiscoveryTarget,resolutio
         return Err(Failure::Code("mail_discovery_read_only"));
     }
     let (state, classification, note, linked, evidence) = match resolution {
+        DiscoveryResolution::ConfirmBounce { job_id, note } => {
+            if note.trim().is_empty() {
+                return Err(Failure::Code("mail_discovery_invalid"));
+            }
+            super::super::check_text(&note, 4000)?;
+            let contact = super::bounce::confirm(&mut db, &id, &job_id).await?;
+            ("confirmed", "bounce".to_owned(), note, Some(contact), None)
+        }
         DiscoveryResolution::Reject { note } => {
             let current = current.ok_or(Failure::Code("mail_discovery_invalid"))?;
             if !note.trim().is_empty() {
@@ -375,6 +389,7 @@ pub(crate) async fn resolve_as(pool:&SqlitePool,target:DiscoveryTarget,resolutio
                     None,
                     confirmed_relationship,
                     actor,
+                    Some(&mail.sender),
                 )
                 .await
                 .map_err(crm_error)?
@@ -558,7 +573,8 @@ async fn record_event(
 ) -> Result<()> {
     sqlx::query("INSERT INTO inbox_discovery_events(message_id,actor_id,operation,snapshot)
         SELECT message_id,?, ?,json_object('classification',classification,'state',state,'note',note,'contact_id',contact_id,
-        'suggested_contact_id',suggested_contact_id,'lead_id',lead_id,'external_sent_id',external_sent_id,'proposal',json(proposal_json))
+        'suggested_contact_id',suggested_contact_id,'lead_id',lead_id,'external_sent_id',external_sent_id,'proposal',json(proposal_json),
+        'bounce_job',(SELECT outbox_id FROM mail_delivery_events WHERE inbox_id=message_id AND review_thread_id IS NOT NULL))
         FROM inbox_discoveries WHERE message_id=?")
         .bind(actor.id).bind(operation).bind(id).execute(&mut *db).await?;
     super::super::audit_as(

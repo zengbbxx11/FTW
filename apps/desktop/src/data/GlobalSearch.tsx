@@ -86,7 +86,7 @@ export function GlobalSearch({ keyword, setKeyword, focus, initial, open }: {
               <span className="dashboard-symbol" data-type={row.category}><Icon aria-hidden="true" /></span>
               <span className="search-result-title"><strong><MatchText text={hitTitle(row)} term={keyword} /></strong><small>{recordNames[row.target.record_type]}
                 {row.detail && <> · <MatchText text={row.detail} term={keyword} /></>}</small></span>
-              <time>{dateLabel(row.occurred_at)}</time>
+              {row.occurred_at>0&&<time>{row.category==='customer'?'资料更新 · ':''}{dateLabel(row.occurred_at)}</time>}
             </button></li>
           })}</ul> : <Empty>没有找到和「{keyword}」匹配的{category === 'all' ? '记录' : categories[category]}。</Empty>}
           <Pagination offset={offset} more={query.data.counts[category] > offset + 20} change={next => { setOffset(next); setSelection('') }} />

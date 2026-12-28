@@ -15,9 +15,12 @@ export const states = {
   draft: '草稿', pending_approval: '待人工审批', approved: '已批准',
   queued: '等待发送', sending: '发送中', smtp_accepted: 'SMTP 已接受', failed: '发送失败', delivery_unknown: '发送结果未知',
 } as const
-export type DraftFolder = 'drafts' | 'returned' | 'trash' | 'submissions' | 'accepted' | 'queue' | 'failed' | 'unknown' | 'bounced'
+export type DraftFolder = 'drafts' | 'returned' | 'trash' | 'submissions' | 'accepted' | 'queue' | 'failed' | 'unknown' | 'bounced' | 'handled' | 'unclassified'
 
 export type DraftRow = {
+  handled_at: number | null; handling_revision: number
+  bounced?: boolean; bounce_status?: string | null; bounce_message_id?: string | null
+  bounce_reason?: string | null; bounce_origin?: string | null; submission_source?: string | null
   id: string; contact_id: string; account_id: string; recipient: string; subject: string
   state: keyof typeof states; revision: number; source: string; updated_at: number; approval_expired: boolean
   purpose: string; job_id: string | null; task_id: string | null; agent_name: string | null
@@ -29,6 +32,7 @@ export type DraftEvent = {
   source: string; created_at: number
 }
 export type Draft = DraftRow & {
+  review_digest?: string
   rejected_revision?: number | null; recent_events?: DraftEvent[]
   account_active: boolean; sender: string; body: string; attachments: { asset_id: string | null; filename: string; size: number; sha256: string }[]
   approval_attempt: { id: string; revision: number; state: 'waiting' | 'approved' | 'cancelled' | 'failed' | 'interrupted'; outcome: string | null } | null
@@ -63,9 +67,17 @@ export type AgentMailPolicy = {
 }
 export type RegisteredAgent = { id: string; name: string; revoked: boolean; automatic: boolean; paused: boolean; last_seen_at: number | null }
 
+export type AccountLimitChange = { id: string; expected_limit: number; daily_limit: number }
+export type SendQuota = {
+  account_id: string; account_limit: number; account_used: number; account_queued: number
+  account_remaining: number; account_next_release_at: number | null
+  agent_used: number; agent_queued: number; agent_remaining: number
+  remaining: number; next_release_at: number | null
+}
 export type AgentMailSettings = {
   kind: 'agent_mail_settings'; policy: AgentMailPolicy; automatic_available: boolean
   agents: RegisteredAgent[]
+  quotas: SendQuota[]
 
 
   review: { id: string; state: 'waiting' | 'saved' | 'cancelled' | 'failed'; outcome: string | null } | null
@@ -87,7 +99,7 @@ export type MailCommand =
   | { action: 'set_asset_access'; id: string; allowed: boolean }
   | { action: 'save_draft_with_assets'; id: string | null; input: DraftInput; asset_ids: string[] }
   | { action: 'update_draft'; id: string; expected_revision: number; input: DraftInput; asset_ids: string[] | null }
-  | { action: 'set_agent_mail_policy'; policy: AgentMailPolicy; agent_ids: string[] }
+  | { action: 'set_agent_mail_policy'; policy: AgentMailPolicy; agent_ids: string[]; account_limits: AccountLimitChange[] }
   | { action: 'cancel_mail_policy_review'; id: string }
   | { action: 'register_mail_agent'; name: string; token: string }
   | { action: 'set_agent_paused'; id: string; paused: boolean }
@@ -97,9 +109,10 @@ export type MailCommand =
   | { action: 'update_account'; input: Omit<AccountInput, 'password'> & { id: string; password: string | null } }
   | { action: 'delete_account'; id: string }
   | { action: 'set_default_sender'; id: string }
-  | { action: 'set_account_preferences'; id: string; daily_limit: number; signature: string }
+  | { action: 'set_account_preferences'; id: string; daily_limit?: number; signature: string }
   | { action: 'replace_password'; id: string; password: string }
-  | { action: 'test_account' | 'get_draft' | 'open_approval' | 'send_approved'; id: string }
+  | { action: 'test_account' | 'get_draft' | 'send_approved'; id: string }
+  | { action: 'approve_reviewed'; id: string; expected: { revision: number; data_epoch: string }; digest: string }
   | { action: 'request_approval'; id: string; expected: { revision: number; data_epoch: string } }
   | { action: 'reject_draft'; id: string; expected_revision: number; expected_epoch: string; reason: string }
   | { action: 'set_draft_trashed'; id: string; expected_revision: number; expected_epoch: string; trashed: boolean }
@@ -153,6 +166,7 @@ const mailErrorLabels: Record<string, string> = {
   mail_agent_selection_required: '请至少选择一个允许自动发信的 Agent。',
   agent_policy_review_expired: '权限确认已过期，请重新发起。',
   agent_policy_changed: '权限设置已更新，请重新打开后再保存。',
+  account_limit_changed: '该邮箱或额度已变更。请刷新后重新核对，未保存本次修改。',
   mail_revision_conflict: '草稿已被其他操作更新。请保留所需内容，关闭编辑后重新打开最新草稿。',
   mail_purpose_human_confirmed: '这封邮件的用途已由人工确认，请先与用户核对。',
   agent_policy_invalid: '请检查发送限额、发件邮箱和授权用途。',
@@ -161,7 +175,8 @@ const mailErrorLabels: Record<string, string> = {
   agent_send_disabled: '工作台已禁止 Agent 发送邮件。',
   agent_policy_not_authorized: '当前 Agent 或邮件用途不在有效授权范围内。',
   agent_task_limit: '已达到该任务的发送数量上限。',
-  agent_daily_limit: '已达到 Agent 的发件账户近 24 小时发送上限。',
+  agent_daily_limit: 'Agent 近 24 小时额度已用完或被排队邮件占用。请在「Agent 发信权限」查看剩余额度。',
+  outreach_external_business: '该邮箱已有外部业务往来，请核对历史后按真实用途联系，不能作为首次开发。',
   outreach_external_review_required: '该邮箱已有用途待核对的外部发信。请先在「外部已发送」确认用途。',
   mail_discovery_changed: '邮件、建议或工作台数据已变化。请重新打开并核对。',
   mail_discovery_read_only: '此邮件已处理，请查看审核记录。',
@@ -178,6 +193,7 @@ const mailErrorLabels: Record<string, string> = {
   imap_tls_failed: 'IMAP TLS 握手或证书校验失败。',
   imap_login_failed: 'IMAP 登录失败，请核对登录名和授权码。',
   attachment_destination_unavailable: '无法保存附件。请选择一个新的本地文件名。',
+  imap_sent_download_limit: '已发送原件超过 32 MiB，可尝试获取正文节选。',
   imap_download_limit: '完整邮件超过 16 MiB，已保留邮件头。',
   imap_download_incomplete: '邮件服务器返回的正文不完整，请稍后重新下载。',
   imap_body_not_loaded: '请先下载完整邮件。',
@@ -191,7 +207,7 @@ const mailErrorLabels: Record<string, string> = {
   invalid_smtp_host_or_domain: '请输入有效的 SMTP 主机名或域名。',
   smtp_configuration_invalid: 'SMTP 端口或加密配置无效。',
   invalid_account_preferences: '发送上限须在 1 到 500 封之间，签名最多 2,000 UTF-8 字节。',
-  smtp_daily_limit: '该账户已达到近 24 小时发送上限。',
+  smtp_daily_limit: '账户总额度已用完或被排队邮件占用。请在「Agent 发信权限」查看该邮箱的额度和释放时间。',
   restored_without_resend: '从备份恢复，发送结果需要人工核对。',
   invalid_mail_password: '请输入有效的邮箱授权码或密码。',
   credential_unavailable: 'Windows 无法保护或解锁凭据。换机后请重新保存授权码。',
@@ -202,6 +218,7 @@ const mailErrorLabels: Record<string, string> = {
   mail_account_changed: '发件账户已变更，原发送任务已停止，请重新核对邮件。',
   mail_account_removed: '发件账户已删除，原发送任务已停止。',
   mail_read_only: '当前邮件状态不允许修改。',
+  mail_workbench_required: '请在当前版本的 FTW 工作台内核对并批准。',
   mail_draft_action_unavailable: '邮件状态已变化，请刷新后重试。',
   invalid_rejection_reason: '驳回说明不能超过 2,000 字节。',
   mail_human_review_required: '这封邮件曾被退回，需要重新提交并由人工批准。',
@@ -220,6 +237,9 @@ const mailErrorLabels: Record<string, string> = {
   approval_expired: '批准已过期，请重新审核。',
   approval_snapshot_changed: '邮件内容已变化，请重新审核。',
   recipient_not_on_contact: '收件邮箱须属于未归档客户的联系渠道。',
+  mail_duplicate_primary_required: '请先确认同一收件人、相同邮件编号的独立原件，再排除重复副本。',
+  mail_bounce_mismatch: '无法唯一核对原发件，请重新读取来信及投递报告。',
+  recipient_invalid_address: '此地址有失效标记或退信记录，请核实原因，勿自动重发。',
   recipient_suppressed: '收件邮箱或域名在拒发名单中。',
   invalid_attachments: '附件名称或内容无效。',
   attachment_limit: '最多选择 4 个 PDF 或图片附件，合计上限 10 MiB。',

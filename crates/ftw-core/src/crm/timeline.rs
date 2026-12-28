@@ -5,7 +5,7 @@ use futures_util::TryStreamExt;
 use sqlx::{sqlite::SqliteRow, QueryBuilder, Row, SqlitePool};
 
 // Resolve only verified same-customer records by primary key. Do not load mail bodies.
-const ACTIVITY_SELECT: &str = "SELECT a.*, c.display_name AS contact_name,
+pub(super) const ACTIVITY_SELECT: &str = "SELECT a.*, c.display_name AS contact_name,
     CASE WHEN a.source='system' AND a.event_type='email_received' THEN
         (SELECT i.id FROM inbox_messages i WHERE i.id=a.related_message_id AND i.contact_id=a.contact_id
          AND i.message_role='correspondence' AND i.non_customer=0 AND i.match_state IN ('thread','manual'))
@@ -14,7 +14,7 @@ const ACTIVITY_SELECT: &str = "SELECT a.*, c.display_name AS contact_name,
          JOIN email_drafts d ON d.id=j.draft_id
          WHERE m.id=a.related_message_id AND m.contact_id=a.contact_id AND d.contact_id=a.contact_id)
     END AS mail_target_id
-    FROM activities a JOIN contacts c ON c.id=a.contact_id WHERE ";
+    FROM crm_business_activities a JOIN contacts c ON c.id=a.contact_id WHERE ";
 
 pub async fn list(
     pool: &SqlitePool,
@@ -66,7 +66,7 @@ pub async fn list(
     }
     if quotes {
         // Skip damaged legacy payloads before counting the requested page.
-        query.push(" ORDER BY a.occurred_at DESC,a.created_at DESC,a.rowid DESC");
+        query.push(" ORDER BY a.occurred_at DESC,a.created_at DESC,(SELECT x.rowid FROM activities x WHERE x.id=a.id) DESC");
         let mut stream = query.build().fetch(pool);
         let mut skip = offset;
         let mut rows = Vec::with_capacity(PAGE_SIZE + 1);
@@ -94,6 +94,40 @@ pub async fn list(
     let rows = query.build().map(activity).fetch_all(pool).await?;
     let (rows, has_more) = page(rows);
     Ok(Reply::Activities { rows, has_more })
+}
+
+// A customer deep link opens the same page as the unfiltered timeline. Resolve
+// rank and page in one read transaction so simultaneous edits cannot split them.
+pub async fn locate(pool: &SqlitePool, contact: &str, id: &str) -> Result<Reply> {
+    let mut tx = pool.begin().await?;
+    let rank: Option<i64> = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM crm_business_activities a
+            WHERE a.contact_id=t.contact_id AND (a.occurred_at>t.occurred_at
+               OR (a.occurred_at=t.occurred_at AND a.id<t.id)))
+         FROM crm_business_activities t WHERE t.contact_id=? AND t.id=?",
+    )
+    .bind(contact)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(rank) = rank else {
+        return Ok(Reply::ActivityPage { rows: vec![], has_more: false, offset: 0 });
+    };
+    let offset = (rank / PAGE_SIZE as i64) * PAGE_SIZE as i64;
+    let rows = QueryBuilder::new(ACTIVITY_SELECT)
+        .push("a.contact_id=")
+        .push_bind(contact)
+        .push(" ORDER BY a.occurred_at DESC,a.id LIMIT ")
+        .push_bind((PAGE_SIZE + 1) as i64)
+        .push(" OFFSET ")
+        .push_bind(offset)
+        .build()
+        .map(activity)
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let (rows, has_more) = page(rows);
+    Ok(Reply::ActivityPage { rows, has_more, offset: offset as u32 })
 }
 
 pub async fn get(pool: &SqlitePool, id: &str) -> Result<Reply> {
@@ -125,7 +159,10 @@ fn activity(row: SqliteRow) -> Activity {
         channel: row.get("channel"),
         followup_category: row.get("followup_category"),
         customer_feedback: row.get("customer_feedback"),
-        counts_as_contact: row.get("counts_as_contact"),
+        counts_as_contact: Some(row.get("is_contact")),
+        contact_basis: match (row.get::<&str,_>("event_type"),row.get::<Option<bool>,_>("counts_as_contact")) {
+            ("email_received",_)=>"inbox_verification",("email_sent",None)=>"system_mail",(_,None)=>"legacy_rule",(_,Some(true))=>"communication",_=>"internal"
+        }.into(),
         source: row.get("source"),
         sample: {
             let model: String = row.get("sample_model");
@@ -196,6 +233,9 @@ pub(super) async fn save_guarded(
             return Err(Error::Conflict(revision));
         }
     }
+    if actor.source.as_str() == "agent" && feedback_is_status(&input.customer_feedback) {
+        return Err(Error::Invalid("customer_feedback"));
+    }
     let has_sample = input.sample.is_some();
     let relationship_activity = (
         input.contact_id.clone(),
@@ -203,7 +243,7 @@ pub(super) async fn save_guarded(
         input.occurred_at,
     );
     let sample = input.sample.unwrap_or_default();
-    sqlx::query(
+    let change = sqlx::query(
         "INSERT INTO activities(id,contact_id,event_type,occurred_at,summary,details,source,actor_id,agent_run_id,channel,followup_category,customer_feedback,counts_as_contact,sample_model,sample_quantity,sample_batch_ref,sample_progress)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(?16,''),COALESCE(?17,''))
          ON CONFLICT(id) DO UPDATE SET event_type=excluded.event_type,occurred_at=excluded.occurred_at,
@@ -213,7 +253,15 @@ pub(super) async fn save_guarded(
            sample_quantity=CASE WHEN excluded.event_type<>'sample' OR ?18 THEN excluded.sample_quantity ELSE activities.sample_quantity END,
            sample_batch_ref=CASE WHEN excluded.event_type<>'sample' THEN '' ELSE COALESCE(?16,activities.sample_batch_ref) END,
            sample_progress=CASE WHEN excluded.event_type<>'sample' THEN '' ELSE COALESCE(?17,activities.sample_progress) END,
-           updated_at=unixepoch(),record_revision=activities.record_revision+1",
+           updated_at=unixepoch(),record_revision=activities.record_revision+1
+         WHERE (activities.event_type,activities.occurred_at,activities.summary,activities.details,
+           activities.channel,activities.followup_category,activities.customer_feedback,activities.counts_as_contact)
+         IS NOT (excluded.event_type,excluded.occurred_at,excluded.summary,excluded.details,excluded.channel,
+           excluded.followup_category,excluded.customer_feedback,coalesce(excluded.counts_as_contact,activities.counts_as_contact))
+         OR ((excluded.event_type<>'sample' OR ?18) AND
+           (activities.sample_model,activities.sample_quantity) IS NOT (excluded.sample_model,excluded.sample_quantity))
+         OR activities.sample_batch_ref IS NOT CASE WHEN excluded.event_type<>'sample' THEN '' ELSE coalesce(?16,activities.sample_batch_ref) END
+         OR activities.sample_progress IS NOT CASE WHEN excluded.event_type<>'sample' THEN '' ELSE coalesce(?17,activities.sample_progress) END",
     ).bind(&id).bind(input.contact_id).bind(input.event_type).bind(input.occurred_at)
         .bind(input.summary).bind(input.details).bind(actor.source.as_str()).bind(actor.id)
         .bind(actor.agent_run_id)
@@ -221,6 +269,13 @@ pub(super) async fn save_guarded(
     .bind(input.followup_category)
     .bind(input.customer_feedback).bind(input.counts_as_contact)
     .bind(sample.model).bind(sample.quantity).bind(sample.batch_ref).bind(sample.progress).bind(has_sample).execute(&mut *tx).await?;
+    if change.rows_affected() == 0 {
+        tx.commit().await?;
+        if actor.source.as_str()=="agent" {
+            if let Some(revision)=expected_revision { return Ok(Reply::NoChange{id,revision}); }
+        }
+        return Ok(Reply::Saved { id });
+    }
     let counts_as_contact: Option<bool> =
         sqlx::query_scalar("SELECT counts_as_contact FROM activities WHERE id=?")
             .bind(&id)
@@ -246,4 +301,24 @@ pub(super) async fn save_guarded(
     .await?;
     tx.commit().await?;
     Ok(Reply::Saved { id })
+}
+
+fn feedback_is_status(value: &str) -> bool {
+    let value = value.trim_end_matches(['。', '.', '！', '!']).trim();
+    let opening = value.split(['；', ';', '。', '\n']).next().unwrap_or("").trim();
+    matches!(opening, "无新增客户反馈" | "无新增反馈" | "客户暂无新回复" | "暂无客户反馈")
+        || matches!(value, "无回复" | "暂未回复" | "客户未回复" | "客户暂未回复" | "客户尚未回复"
+            | "暂无回复" | "等待客户回复" | "平台显示未读" | "已读未回" | "未读")
+        || value.eq_ignore_ascii_case("no response")
+        || value.eq_ignore_ascii_case("no reply")
+}
+
+#[test]
+fn only_unambiguous_status_placeholders_are_rejected() {
+    for text in ["无回复", "无新增客户反馈；我方已发资料", "No reply.", "客户暂无新回复；已催促"] {
+        assert!(feedback_is_status(text));
+    }
+    for text in ["", "客户称货代尚未回复", "客户要求提供报价", "客户反馈设备无回复。"] {
+        assert!(!feedback_is_status(text));
+    }
 }

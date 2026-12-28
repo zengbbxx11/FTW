@@ -214,6 +214,8 @@ pub enum Command {
         key: String,
         color: Option<String>,
     },
+    Operations { command: Box<crate::operations::Command> },
+    Opportunities { command: Box<crate::opportunities::Command> },
     Orders {
         command: Box<crate::orders::Command>,
     },
@@ -460,6 +462,10 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<String>,
     },
+    LocateActivity {
+        contact_id: String,
+        id: String,
+    },
     GetActivity {
         id: String,
     },
@@ -488,6 +494,8 @@ pub enum Result {
     StatusColors {
         colors: std::collections::BTreeMap<String, String>,
     },
+    Operations { data: Box<crate::operations::Reply> },
+    Opportunities { data: Box<crate::opportunities::Reply> },
     Orders {
         data: Box<crate::orders::Result>,
     },
@@ -526,6 +534,10 @@ pub enum Result {
     AgentReviewPending {
         id: String,
         count: usize,
+        #[serde(default)]
+        change_ids: Vec<String>,
+        #[serde(default)]
+        reviewable_by_agent: bool,
     },
     AgentChanges {
         rows: Vec<AgentChange>,
@@ -606,6 +618,11 @@ pub enum Result {
         has_more: bool,
         epoch: String,
     },
+    ActivityPage {
+        rows: Vec<Activity>,
+        has_more: bool,
+        offset: u32,
+    },
     Activities {
         rows: Vec<Activity>,
         has_more: bool,
@@ -618,6 +635,7 @@ pub enum Result {
     Saved {
         id: String,
     },
+    NoChange { id:String, revision:i64 },
     Duplicates {
         matches: Vec<Duplicate>,
     },
@@ -662,6 +680,9 @@ pub struct LevelOptionsRequest {
 
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 pub struct MailOutreach {
+    #[serde(default)] pub address_issue: Option<String>,
+    #[serde(default)] pub invalid_address:bool,
+    #[serde(default)] pub stale_inbox:bool,
     pub status: String,
     pub last_sent_at: Option<i64>,
     pub last_reply_at: Option<i64>,
@@ -700,6 +721,16 @@ pub struct AgentSendAccess {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct DevelopmentOverview {
+    /// Active decision with the earliest dated commitment, then most recently updated active decision.
+    #[serde(default)]
+    pub focus_opportunity_id: Option<String>,
+    #[serde(default)]
+    pub focus_opportunity_title: Option<String>,
+    #[serde(default)]
+    pub activities_has_more: bool,
+    pub open_opportunities: i64,
+    pub opportunity_progress: Option<String>,
+    pub next_commitment_at: Option<i64>,
     pub id: String,
     pub record_revision: i64,
     pub data_epoch: String,
@@ -728,6 +759,11 @@ pub struct DevelopmentOverview {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct DevelopmentActivity {
+    #[serde(default)]
+    pub source: String,
+    /// True only when this activity contributes to contact dates.
+    #[serde(default)]
+    pub counts_as_contact: bool,
     pub id: String,
     pub event_type: String,
     pub summary: String,
@@ -852,6 +888,8 @@ pub struct Lead {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct Activity {
+    #[serde(default)]
+    pub contact_basis:String,
     /// Inbox message for email_received, original draft for email_sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mail_target_id: Option<String>,

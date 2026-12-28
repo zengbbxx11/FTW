@@ -1,6 +1,6 @@
 use super::{contacts, Actor, Error, Result};
 use ftw_ipc::{
-    crm::{ContactQuery, Source},
+    crm::ContactQuery,
     fields::Kind,
     views::{Filter, Logic, Operator},
 };
@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 pub struct Catalog(HashMap<String, Kind>);
 
 pub(super) async fn catalog_on(db: &mut SqliteConnection, actor: Actor<'_>) -> Result<Catalog> {
-    let desktop = matches!(actor.source, Source::Manual);
+    let desktop = actor.manages_crm(db).await?;
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT id,kind FROM crm_fields WHERE NOT archived AND (? OR agent_access<>'hidden')",
     )

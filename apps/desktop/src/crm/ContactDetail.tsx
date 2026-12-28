@@ -1,3 +1,4 @@
+import { OpportunityButton } from './OpportunityEntry'
 import { SleepNotice } from '../mail/Automation'
 import { QuoteRecords } from './Quotes'
 import { useWorkspaceCommands } from '../ui/workspaceCommands'
@@ -5,7 +6,7 @@ import { CompanyPager, type CompanyNavigation } from './CompanyPager'
 import { useLeave } from '../ui/LeaveGuard'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { dateLabel, findState, methodKinds, outreachLabels, request, sourceLabel, stages, type Contact, type Outreach, type VisitFiles } from './api'
+import { dateLabel, findState, methodKinds, addressIssueLabel, outreachLabels, request, sourceLabel, stages, type Contact, type Outreach, type VisitFiles } from './api'
 import { ConfirmButton, Empty, Pagination, Problem } from './components'
 import type { ActivityLinks } from './ActivityContext'
 import { Timeline } from './Timeline'
@@ -37,6 +38,7 @@ const quickFields = [
 ] as const
 
 function outreachSyncLabel(outreach: Outreach) {
+  if(outreach.stale_inbox)return outreach.sync_at?'最近同步 · '+dateLabel(outreach.sync_at)+'，请更新收件':'待同步'
   if (outreach.outreach_last_sent_at === null) return '暂无主动开发发信'
   if (outreach.outreach_sync_at === null) return '尚未同步'
   const time = dateLabel(outreach.outreach_sync_at)
@@ -45,6 +47,7 @@ function outreachSyncLabel(outreach: Outreach) {
 }
 
 function generalSyncLabel(outreach: Outreach) {
+  if(outreach.stale_inbox)return '请更新收件后再核对回复'
   if (outreach.last_sent_at === null) return '暂无关联发信'
   if (outreach.sync_at === null) return '尚未同步'
   const time = dateLabel(outreach.sync_at)
@@ -254,6 +257,7 @@ export function ContactDetail({ id, entry, companyPage, initialSection, initialA
         {!archived && <button type="button" className="button customer-priority-toggle" aria-pressed={record.is_priority} disabled={priority.isPending}
           onClick={() => priority.mutate({ target: targetFor(record), mark: !record.is_priority })}><CustomerIcon name="star" />{record.is_priority ? '已标记重点' : '标记重点'}</button>}
         {!archived && primaryEmail && <button className="button primary" onClick={() => leave(() => compose(record))}><CustomerIcon name="send" />写邮件</button>}
+        <OpportunityButton contact={id} />
         {!drawer && !archived && <button className="button" onClick={() => setEditing('basic')}><CustomerIcon name="edit" />编辑资料</button>}
         <button className="button" onClick={() => leave(() => company(id))}><CustomerIcon name="building" />公司联系人</button>
         {!archived && section !== 'activity' && <button className="button" onClick={() => leave(() => { setSummarySource(undefined); setOrigin(undefined); setInspection(undefined); setJourney(initialJourney); setActivityId(undefined); setStartFollowup(true); setSection('activity') })}>
@@ -300,13 +304,16 @@ export function ContactDetail({ id, entry, companyPage, initialSection, initialA
       initialIncludeArchived={!summarySource && Boolean(showArchivedOrders)} />
     </div>}
     {!drawer && section === 'overview' && <ContactOverview record={record} summary={summary} journey={<CustomerJourney {...journeyProps} />} overview={overview.data?.record} loading={overview.isPending}
-      failed={overview.isError} catalog={catalog} customerSource={stateLabel(catalog, 'customer_source', input.customer_source)} sync={overview.data ? generalSyncLabel(overview.data.record.mail_outreach) : ''}
+      failed={overview.isError} customerSource={stateLabel(catalog, 'customer_source', input.customer_source)} sync={overview.data ? generalSyncLabel(overview.data.record.mail_outreach) : ''}
       open={openSection} company={() => company(id)} files={() => files(id)} copy={copyChannel} />}
     <div hidden={section!==(drawer ? 'overview' : 'basic')}>
     {overview.isError && <p className="alert warning" role="status">开发概况暂不可用，请稍后重试。</p>}
     {overview.data && <section className="panel customer-development-summary">
-      <div className="section-heading"><h2>开发概况</h2><button type="button" className="text-button" onClick={() => openSection('mail')}>查看邮件</button></div>
+      <div className="section-heading"><h2>开发概况</h2>{overview.data && <OpportunityButton contact={id} activeOnly label={'办理中商机 · ' + overview.data.record.open_opportunities} />}<button type="button" className="text-button" onClick={() => openSection('mail')}>查看邮件</button></div>
       <dl className="profile-grid">
+        {overview.data.record.focus_opportunity_id&&<div><dt>当前商机</dt><dd><OpportunityButton initial={overview.data.record.focus_opportunity_id} label={overview.data.record.focus_opportunity_title||'查看商机'}/></dd></div>}
+        {overview.data.record.opportunity_progress&&<div><dt>该商机进展</dt><dd>{overview.data.record.opportunity_progress}</dd></div>}
+        {!!overview.data.record.next_commitment_at&&<div><dt>该商机最近承诺期限</dt><dd>{dateLabel(overview.data.record.next_commitment_at)}</dd></div>}
         <div><dt>邮件开发</dt><dd><span className="customer-status" data-status={overview.data.record.mail_outreach.status}>{overview.data.record.mail_outreach.status === 'not_started' ? '暂无主动开发记录' : outreachLabels[overview.data.record.mail_outreach.status]}</span></dd></div>
         <div><dt>最近发信</dt><dd>{dateLabel(overview.data.record.mail_outreach.last_sent_at)}</dd></div>
         <div><dt>最近回复</dt><dd>{dateLabel(overview.data.record.mail_outreach.last_reply_at)}</dd></div>
@@ -433,6 +440,7 @@ function CustomerMail({ contactId, outreach, open, openFiles, openDraft }: { ope
       <button className="button" onClick={openFiles}><CustomerIcon name="note" />查看客户附件</button></div>
   </div>
     <dl className="profile-grid">
+      {outreach.invalid_address&&<div><dt>地址异常</dt><dd>{addressIssueLabel(outreach.address_issue)}</dd></div>}
       <div><dt>开发状态</dt><dd><span className="customer-status" data-status={outreach.status}>{outreach.status === 'not_started' ? '暂无主动开发记录' : outreachLabels[outreach.status]}</span></dd></div>
       <div><dt>最近发信</dt><dd>{dateLabel(outreach.last_sent_at)}</dd></div>
       <div><dt>最近回复</dt><dd>{dateLabel(outreach.last_reply_at)}</dd></div>

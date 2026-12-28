@@ -21,7 +21,10 @@ const GENERAL_SYNC_COLUMNS: &str =
           FROM external_sent_recipients x JOIN external_sent_messages e ON e.id=x.sent_id
           WHERE x.contact_id=c.id AND x.purpose IN ('outreach','business') AND e.trusted AND e.local_message_id IS NULL AND NOT x.is_duplicate AND (x.conflict_reviewed OR e.header_id='' OR NOT EXISTS(SELECT 1 FROM external_sent_messages other WHERE other.account_id=e.account_id AND other.header_id=e.header_id AND other.id<>e.id))
     ) latest LEFT JOIN imap_sync_state s ON s.account_id=latest.account_id AND s.folder='INBOX'
-    ORDER BY latest.sent_at DESC,latest.id DESC LIMIT 1) general_sync_at";
+    ORDER BY latest.sent_at DESC,latest.id DESC LIMIT 1) general_sync_at,
+    (SELECT reason FROM ops_address_issues v WHERE v.contact_id=c.id) address_issue,
+    EXISTS(SELECT 1 FROM ops_invalid_addresses v WHERE v.contact_id=c.id) invalid_address,
+    EXISTS(SELECT 1 FROM ops_sync_gaps s WHERE s.contact_id=c.id) stale_inbox";
 
 fn priority_filter() -> String {
     "c.is_priority=1".to_owned()
@@ -202,6 +205,8 @@ async fn append_match_conditions(
     filters: &ContactQuery,
     query: &mut QueryBuilder<'_, sqlx::Sqlite>,
 ) -> Result<Option<query::Catalog>> {
+    let stage=filters.stage.trim();
+    if !stage.is_empty() && stage!="sample_in_progress" && !validation::STAGES.iter().any(|x|x.eq_ignore_ascii_case(stage)) {return Err(Error::Invalid("stage"))}
     let mut keyword = filters.keyword.clone();
     validation::text(&mut keyword, "keyword", 300, false)?;
     query.push(
@@ -277,6 +282,16 @@ async fn append_match_conditions(
     ] {
         if !value.trim().is_empty() {
             let value = canonical_state(db, field, value).await?;
+            // Keep archived choices and imported historical values searchable.
+            if matches!(field, "customer_level" | "sample_status")
+                && !(field == "sample_status" && super::orders::SAMPLE_STATES.iter().any(|s| s.eq_ignore_ascii_case(&value)))
+            {
+                let sql = format!("SELECT EXISTS(SELECT 1 FROM crm_state_options WHERE field=? AND code=? COLLATE NOCASE)
+                    OR EXISTS(SELECT 1 FROM contacts WHERE {field}=? COLLATE NOCASE)");
+                if !sqlx::query_scalar::<_, bool>(&sql).bind(field).bind(&value).bind(&value).fetch_one(&mut *db).await? {
+                    return Err(Error::Invalid(if field=="sample_status" {"sample_status_filter"} else {"level_filter"}));
+                }
+            }
             query.push(" AND ");
             if field == "sample_status" {
                 query.push("((EXISTS(SELECT 1 FROM crm_orders o WHERE o.contact_id=c.id AND o.kind='sample' AND o.archived_at IS NULL AND (o.status=")
@@ -311,6 +326,9 @@ async fn append_match_conditions(
 
 fn outreach(row: &SqliteRow) -> MailOutreach {
     MailOutreach {
+        address_issue: row.get("address_issue"),
+        invalid_address: row.get("invalid_address"),
+        stale_inbox: row.get("stale_inbox"),
         status: row.get("mail_status"),
         last_sent_at: row.get("last_sent_at"),
         last_reply_at: row.get("last_reply_at"),
@@ -348,12 +366,14 @@ pub async fn development_overview(pool: &SqlitePool, id: &str) -> Result<Reply> 
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    let activities = sqlx::query(
-        "SELECT id,event_type,substr(summary,1,180) summary,occurred_at FROM activities
-         WHERE contact_id=? ORDER BY occurred_at DESC,id DESC LIMIT 5",
+    let mut activities = sqlx::query(
+        "SELECT id,event_type,source,is_contact,substr(summary,1,180) summary,occurred_at FROM opportunity_activities
+         WHERE contact_id=? ORDER BY occurred_at DESC,id DESC LIMIT 6",
     )
     .bind(id)
     .map(|row: SqliteRow| DevelopmentActivity {
+        source: row.get("source"),
+        counts_as_contact: row.get("is_contact"),
         id: row.get("id"),
         event_type: row.get("event_type"),
         summary: row.get("summary"),
@@ -382,6 +402,16 @@ pub async fn development_overview(pool: &SqlitePool, id: &str) -> Result<Reply> 
         id: row.get("id"), display_name: row.get("display_name"), company_name: row.get("company_name"),
         reason: row.get("reason"), last_contact_at: row.get("effective_last"), mail_status: row.get("mail_status"),
     }).fetch_all(&mut *tx).await?;
+    let activities_has_more = activities.len() > 5;
+    activities.truncate(5);
+    let focus = sqlx::query(
+        "SELECT o.id,json_extract(o.input,'$.title') title,o.next_due,
+         substr(json_extract(o.input,'$.progress'),1,180) progress,count(*) OVER() total
+         FROM opportunity_members m JOIN crm_opportunities o ON o.id=m.opportunity_id
+         JOIN opportunity_ownership v ON v.id=o.id WHERE m.contact_id=? AND NOT v.blocked AND NOT o.archived
+         AND o.status NOT IN ('pending','paused','won','lost')
+         ORDER BY o.next_due IS NULL,o.next_due,o.updated_at DESC,o.id LIMIT 1",
+    ).bind(id).fetch_optional(&mut *tx).await?;
     tx.commit().await?;
     let related_has_more = rows.len() > 20;
     let email = contact
@@ -409,6 +439,12 @@ pub async fn development_overview(pool: &SqlitePool, id: &str) -> Result<Reply> 
         .collect();
     Ok(Reply::DevelopmentOverview {
         record: Box::new(DevelopmentOverview {
+            open_opportunities: focus.as_ref().map_or(0, |r| r.get("total")),
+            focus_opportunity_id: focus.as_ref().map(|r| r.get("id")),
+            focus_opportunity_title: focus.as_ref().map(|r| r.get("title")),
+            opportunity_progress: focus.as_ref().and_then(|r| r.get("progress")),
+            next_commitment_at: focus.as_ref().and_then(|r| r.get("next_due")),
+            activities_has_more,
             id: contact.id,
             record_revision: contact.record_revision,
             data_epoch: contact.data_epoch,
@@ -546,9 +582,21 @@ pub(crate) async fn patch_profile(
 pub async fn save(
     connection: &mut SqliteConnection,
     id: Option<String>,
+    input: ContactInput,
+    allow_duplicate: bool,
+    actor: Actor<'_>,
+) -> Result<Reply> {
+    save_checked(connection, id, input, allow_duplicate, actor, None).await
+}
+
+// Only the version-checked discovery resolution may supply its own sender.
+pub(super) async fn save_checked(
+    connection: &mut SqliteConnection,
+    id: Option<String>,
     mut input: ContactInput,
     allow_duplicate: bool,
     actor: Actor<'_>,
+    reviewed_sender: Option<&str>,
 ) -> Result<Reply> {
     let (domain, normalized) = validation::contact(&mut input)?;
     let (id, inserting) = id_or_new(id)?;
@@ -622,6 +670,7 @@ pub async fn save(
             .zip(&normalized)
             .filter(|(method, _)| method.kind == "email")
             .map(|(_, email)| email)
+            .filter(|email| Some(email.as_str()) != reviewed_sender)
             .collect::<Vec<_>>();
         let pending: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM inbox_discoveries d
             JOIN inbox_messages i ON i.id=d.message_id WHERE d.state='pending' AND d.proposal_json IS NOT NULL

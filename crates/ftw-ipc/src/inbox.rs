@@ -56,6 +56,18 @@ pub enum Command {
     ExternalSentDetail {
         id: String,
     },
+    LoadSentEvidence {
+        account_id: String,
+        ids: Vec<String>,
+    },
+    SetExternalOrigin {
+        id: String,
+        epoch: String,
+        revision: i64,
+        origin: String,
+        note: String,
+    },
+    StartExternalDownload { id: String },
     DownloadExternalSent {
         id: String,
     },
@@ -273,6 +285,7 @@ pub enum Result {
     SentStatus {
         rows: Vec<SentStatus>,
     },
+    DownloadStarted { id: String },
     ExternalSentRows {
         rows: Vec<ExternalSent>,
         has_more: bool,
@@ -398,6 +411,10 @@ pub struct DiscoverySubmission {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "decision", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DiscoveryResolution {
+    ConfirmBounce {
+        job_id: String,
+        note: String,
+    },
     Confirm {
         classification: DiscoveryClassification,
         note: String,
@@ -416,7 +433,19 @@ pub enum DiscoveryResolution {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+pub struct BounceCandidate {
+    pub job_id: String,
+    pub contact_id: String,
+    pub recipient: String,
+    pub subject: String,
+    pub submitted_at: i64,
+    pub status: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 pub struct DiscoveryRecord {
+    #[serde(default)]
+    pub bounce_candidate: Option<BounceCandidate>,
     pub target: DiscoveryTarget,
     pub state: Option<String>,
     pub classification: Option<String>,
@@ -437,6 +466,11 @@ pub struct SentFolder {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct SentStatus {
+    #[serde(default)] pub indexed: i64,
+    #[serde(default)] pub ftw_copies: i64,
+    #[serde(default)] pub external: i64,
+    #[serde(default)] pub duplicate_copies: i64,
+    #[serde(default)] pub pending_recipients: i64,
     pub account_id: String,
     pub folder: String,
     pub history_days: u16,
@@ -474,6 +508,16 @@ impl ExternalPurpose {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct ExternalSent {
+    #[serde(default)] pub origin: String,
+    #[serde(default)] pub origin_note: String,
+    #[serde(default)] pub origin_revision: i64,
+    #[serde(default)] pub client_hint: Option<String>,
+    #[serde(default)] pub message_group: Option<String>,
+    #[serde(default)] pub tracking_group: Option<String>,
+    #[serde(default)] pub text_hash: Option<String>,
+    #[serde(default)] pub preview_only: bool,
+    #[serde(default)] pub futern_marker: bool,
+    #[serde(default)] pub message_size: Option<i64>,
     pub id: String,
     pub account_id: String,
     pub sender: String,
@@ -484,6 +528,8 @@ pub struct ExternalSent {
     #[serde(default)]
     pub sent_at_source: String,
     pub original_saved: bool,
+    #[serde(default)]
+    pub download_status: Option<String>,
     pub trusted: bool,
     pub conflict: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]

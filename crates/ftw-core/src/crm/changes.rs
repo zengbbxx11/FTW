@@ -1,7 +1,7 @@
 use super::{audit, contacts, detail_changes, new_id, page, validation, Actor, Error, Result};
 use ftw_ipc::{
     agent::{ContactDetailSuggestion, ContactPatch, Evidence, EvidenceKind},
-    crm::{AgentChange, ContactInput, Result as Reply, Source},
+    crm::{AgentChange, ContactInput, Result as Reply},
 };
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 
@@ -66,29 +66,30 @@ pub async fn apply(
                 !original.is_empty()
                     && field_ref(&mut input, field).is_ok_and(|value| value != original)
             }));
-    let autonomous=actor.id==ftw_ipc::agent::LOCAL_AGENT_ID && expected_revision.is_some() && expected_epoch.is_some()
-        && sqlx::query_scalar::<_,bool>("SELECT autonomous FROM workbench_automation").fetch_one(&mut *tx).await?;
+    let autonomous=expected_revision.is_some() && expected_epoch.is_some() && actor.manages_crm(&mut tx).await?;
     let review_only=patch.review_only.unwrap_or(false) || (review_only && !autonomous);
     let state = if conflict || review_only {
         "pending"
     } else {
         "applied"
     };
-    let mut changed = 0;
+    let mut change_ids = Vec::new();
     for (field, original) in edited {
         let proposed = field_ref(&mut input, field)?;
         if *proposed == original {
             continue;
         }
+        let change_id = new_id();
         sqlx::query(
             "INSERT INTO crm_agent_changes(id,contact_id,request_id,field,previous_value,proposed_value,state,evidence_kind,evidence_url,evidence_note)
              VALUES (?,?,?,?,?,?,?,?,?,?)",
-        ).bind(new_id()).bind(&id).bind(request_id).bind(field).bind(original).bind(proposed.as_str())
+        ).bind(&change_id).bind(&id).bind(request_id).bind(field).bind(original).bind(proposed.as_str())
          .bind(state).bind(patch.evidence.as_ref().map(|e| e.kind.as_str()))
          .bind(patch.evidence.as_ref().and_then(|e| e.url.as_deref()))
          .bind(patch.evidence.as_ref().and_then(|e| e.note.as_deref())).execute(&mut *tx).await?;
-        changed += 1;
+        change_ids.push(change_id);
     }
+    let changed = change_ids.len();
     if conflict {
         if changed > 0 {
             audit(&mut tx, actor, "contact", &id, "agent_field_conflict").await?;
@@ -100,8 +101,9 @@ pub async fn apply(
         if changed > 0 {
             audit(&mut tx, actor, "contact", &id, "propose_agent_fields").await?;
         }
+        let reviewable_by_agent = actor.manages_crm(&mut tx).await?;
         tx.commit().await?;
-        return Ok(Reply::AgentReviewPending { id, count: changed });
+        return Ok(Reply::AgentReviewPending { id, count: changed, change_ids, reviewable_by_agent });
     }
     let reply = contacts::save(&mut tx, Some(id), input, true, actor).await?;
     tx.commit().await?;
@@ -130,6 +132,8 @@ pub async fn suggest_detail(
         return Ok(Reply::AgentReviewPending {
             id: target.id,
             count: 0,
+            change_ids: Vec::new(),
+            reviewable_by_agent: actor.manages_crm(&mut tx).await?,
         });
     }
     validation::contact(&mut input)?;
@@ -157,10 +161,19 @@ pub async fn suggest_detail(
         )
         .await?;
     }
+    let change_ids = if count > 0 {
+        vec![change_id]
+    } else {
+        sqlx::query_scalar("SELECT id FROM crm_agent_changes WHERE contact_id=? AND field=? AND state='pending' AND proposed_value=?")
+            .bind(&target.id).bind(field).bind(&proposed).fetch_all(&mut *tx).await?
+    };
+    let reviewable_by_agent = actor.manages_crm(&mut tx).await?;
     tx.commit().await?;
     Ok(Reply::AgentReviewPending {
         id: target.id,
         count,
+        change_ids,
+        reviewable_by_agent,
     })
 }
 
@@ -240,11 +253,8 @@ pub async fn list(pool: &SqlitePool, offset: u32, scope: &str) -> Result<Reply> 
 }
 
 pub async fn resolve(pool: &SqlitePool, actor: Actor<'_>, id: &str, accept: bool) -> Result<Reply> {
-    if !matches!(actor.source, Source::Manual) &&
-        !(actor.id==ftw_ipc::agent::LOCAL_AGENT_ID && sqlx::query_scalar::<_,bool>("SELECT autonomous FROM workbench_automation").fetch_one(pool).await?) {
-        return Err(Error::ReadOnly);
-    }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if !actor.manages_crm(&mut tx).await? { return Err(Error::ReadOnly); }
     let row = sqlx::query(
         "SELECT contact_id,field,previous_value,proposed_value,current_value,state,detail_key FROM crm_agent_change_versions WHERE id=?",
     ).bind(id).fetch_optional(&mut *tx).await?.ok_or(Error::NotFound)?;

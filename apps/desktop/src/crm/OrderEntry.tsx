@@ -54,11 +54,10 @@ export function ProductLines({ input, original, batches, update }: {
   input: OrderInput; original: OrderInput; batches: Order['batches']; update: (rows: OrderItem[]) => void
 }) {
   const list = useRef<HTMLDivElement>(null)
-  const bulk = input.kind === 'bulk'
   const previous = new Map(original.items.map(row => [row.id, row]))
   const used = new Set(batches.flatMap(batch => batch.input.items.map(item => item.item_id)))
-  const total = bulk ? amount(input.items) : undefined
-  const gaps = input.items.filter(row => !row.quantity || (bulk && !row.unit_price)).length
+  const total = amount(input.items)
+  const gaps = input.items.filter(row => !row.quantity || !row.unit_price).length
   function patch(index: number, changes: Partial<OrderItem>) {
     update(input.items.map((row, i) => i === index ? { ...row, ...changes } : row))
   }
@@ -70,9 +69,9 @@ export function ProductLines({ input, original, batches, update }: {
     <div className="entry-head"><strong>产品明细 <span>{input.items.length} 行</span></strong>
       <button type="button" className="text-button" data-review="add" onClick={add} aria-label="添加型号">＋ 添加型号</button></div>
     {!input.items.length && <p className="order-placeholder">添加产品型号后，可在寄送批次中分别登记数量。</p>}
-    <div className="entry-sheet" ref={list} onKeyDown={advance} data-bulk={bulk}>
+    <div className="entry-sheet" ref={list} onKeyDown={advance} data-prices="true">
       {!!input.items.length && <div className="entry-grid entry-labels"><span>行</span><span>产品型号 *</span><span>数量</span>
-        {bulk && <span>单价</span>}<span>操作</span></div>}
+        <span>单价</span><span>操作</span></div>}
       {input.items.map((row, i) => {
         const old = row.id ? previous.get(row.id) : undefined
         const pinned = row.id && used.has(row.id)
@@ -85,23 +84,23 @@ export function ProductLines({ input, original, batches, update }: {
           </div>
           <DecimalEntry label={'第 ' + (i + 1) + ' 行数量'} field={'quantity-' + i} value={row.quantity} original={old?.quantity ?? null}
             change={value => patch(i, { quantity: value || null })} />
-          {bulk && <DecimalEntry label={'第 ' + (i + 1) + ' 行单价'} field={'price-' + i} value={row.unit_price} original={old?.unit_price ?? null}
-            change={value => patch(i, { unit_price: value || null })} />}
+          <DecimalEntry label={'第 ' + (i + 1) + ' 行单价'} field={'price-' + i} value={row.unit_price} original={old?.unit_price ?? null}
+            change={value => patch(i, { unit_price: value || null })} />
           {pinned ? <span className="entry-bound" title="已关联寄送批次，请先调整对应批次">已关联</span> :
             <button type="button" className="text-button" aria-label={'移除第 ' + (i + 1) + ' 行'}
               onClick={() => update(input.items.filter((_, index) => i !== index))}>移除</button>}
         </div>
       })}
     </div>
-    {bulk && <div className="entry-totals" aria-label="订单金额预览">
+    <div className="entry-totals" aria-label="订单金额预览">
       <div><span>明细合计</span><strong>{total === undefined ? '—' : total + ' ' + input.currency}</strong></div>
       <div><span>{input.total_override !== null ? '手动总额' : '总额来源'}</span>
         <strong>{input.total_override !== null ? (scaled(input.total_override) === null ? '格式待核对' : input.total_override + ' ' + input.currency) : '按明细计算'}</strong></div>
-    </div>}
+    </div>
     {gaps > 0 && <button type="button" className="text-button entry-gap" onClick={() => {
       const cells = list.current?.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')
       if (cells) Array.from(cells).find(cell => !cell.value)?.focus()
-    }}>{gaps} 行未填{bulk ? '数量或单价' : '数量'} · 定位首个空项</button>}
+    }}>{gaps} 行未填数量或单价 · 定位首个空项</button>}
     <p className="entry-help">Enter 向下录入同列，Shift + Enter 向上。数量和金额最多四位小数。{used.size > 0 && '已关联的型号须先调整对应批次才能移除。'}</p>
   </section>
 }

@@ -14,6 +14,7 @@ use tokio::{
 };
 
 pub const LIMIT: usize = 10 * 1024 * 1024;
+pub const SENT_ORIGINAL_LIMIT: usize = 32 * 1024 * 1024;
 pub const INBOX_LIMIT: usize = 16 * 1024 * 1024;
 
 impl MailService {
@@ -362,7 +363,7 @@ pub async fn store(root: &Path, data: &[u8]) -> io::Result<String> {
 
 pub async fn read_object(root: &Path, sha: &str, size: usize) -> io::Result<Vec<u8>> {
     let path = object_path(root, sha).await?;
-    let data = read_bounded(&path, size.min(INBOX_LIMIT)).await?;
+    let data = read_bounded(&path, size.min(SENT_ORIGINAL_LIMIT)).await?;
     if data.len() != size || hash(&data) != sha {
         return Err(io::Error::other("mail object checksum mismatch"));
     }
@@ -432,4 +433,13 @@ fn mime_for(name: &str, data: &[u8]) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+#[tokio::test]
+async fn verified_store_can_read_sent_original_above_inbox_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = vec![3u8; INBOX_LIMIT + 1];
+    let hash = store(dir.path(), &bytes).await.unwrap();
+    assert!(read_object(dir.path(), &hash, bytes.len()).await.unwrap() == bytes);
+    assert!(read_object(dir.path(), &hash, INBOX_LIMIT).await.is_err());
 }

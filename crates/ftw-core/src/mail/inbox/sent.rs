@@ -107,11 +107,26 @@ impl MailService {
 
     pub(super) async fn sent_status(&self, account: Option<&str>) -> Result<Reply> {
         let rows = sqlx::query(
-            "SELECT s.* FROM imap_sent_settings s JOIN email_accounts a ON a.id=s.account_id
+            "SELECT s.*,
+            (SELECT count(*) FROM external_sent_messages e WHERE e.account_id=s.account_id) indexed_total,
+            (SELECT count(local_message_id) FROM external_sent_messages e WHERE e.account_id=s.account_id) ftw_copies,
+            (SELECT count(*) FROM external_sent_messages e WHERE e.account_id=s.account_id AND e.local_message_id IS NULL
+                AND EXISTS(SELECT 1 FROM external_sent_recipients r WHERE r.sent_id=e.id)
+                AND NOT EXISTS(SELECT 1 FROM external_sent_recipients r WHERE r.sent_id=e.id AND NOT r.is_duplicate)) duplicate_copies,
+            (SELECT count(*) FROM external_sent_messages e JOIN external_sent_recipients r ON r.sent_id=e.id
+              WHERE e.account_id=s.account_id AND e.local_message_id IS NULL AND NOT r.is_duplicate AND
+              (r.purpose='unknown' OR (NOT r.conflict_reviewed AND e.header_id<>'' AND EXISTS(
+               SELECT 1 FROM external_sent_messages x WHERE x.account_id=e.account_id AND x.header_id=e.header_id AND x.id<>e.id)))) pending_recipients
+            FROM imap_sent_settings s JOIN email_accounts a ON a.id=s.account_id
             WHERE a.archived_at IS NULL AND (?1 IS NULL OR s.account_id=?1) ORDER BY s.account_id",
         )
         .bind(account)
         .map(|r: sqlx::sqlite::SqliteRow| SentStatus {
+            indexed: r.get("indexed_total"),
+            ftw_copies: r.get("ftw_copies"),
+            external: r.get::<i64,_>("indexed_total") - r.get::<i64,_>("ftw_copies"),
+            duplicate_copies: r.get("duplicate_copies"),
+            pending_recipients: r.get("pending_recipients"),
             account_id: r.get("account_id"),
             folder: r.get("folder"),
             history_days: r.get("history_days"),
@@ -180,6 +195,10 @@ impl MailService {
     }
 
     pub(super) async fn external_sent_body(&self, id: &str, offset: u32) -> Result<Reply> {
+        if let Some(text) = sqlx::query_scalar::<_,String>("SELECT preview FROM external_sent_evidence p JOIN external_sent_messages e ON e.id=p.sent_id WHERE p.sent_id=? AND p.preview IS NOT NULL AND e.object_hash IS NULL")
+            .bind(id).fetch_optional(&self.pool).await? {
+            return super::store::text_page(&text, offset);
+        }
         super::store::body_page(&self.external_original(id).await?, offset)
     }
 
@@ -189,11 +208,32 @@ impl MailService {
         Ok(Reply::Saved { id: id.to_owned() })
     }
 
-    pub(super) async fn download_external_sent(&self, id: &str) -> Result<Reply> {
-        let _guard = self
-            .imap
-            .try_lock()
-            .map_err(|_| Failure::Code("imap_busy"))?;
+    pub(super) async fn start_external_download(&self, id: String, actor: crate::crm::Actor<'_>) -> Result<Reply> {
+        let guard = self.imap.clone().try_lock_owned().map_err(|_| Failure::Code("imap_busy"))?;
+        let saved: Option<bool> = sqlx::query_scalar("SELECT object_hash IS NOT NULL FROM external_sent_messages WHERE id=? AND local_message_id IS NULL")
+            .bind(&id).fetch_optional(&self.pool).await?;
+        if saved.ok_or(Failure::Code("mail_not_found"))? {
+            return Ok(Reply::Saved { id });
+        }
+        let service = self.clone();
+        let key = id.clone();
+        let source = actor.source;
+        let actor_id = actor.id.to_owned();
+        let task = actor.agent_run_id.map(str::to_owned);
+        *self.sent_download.lock().await = Some((id.clone(), "running".into()));
+        tokio::spawn(async move {
+            let _guard = guard;
+            let actor = crate::crm::Actor { source, id: &actor_id, agent_run_id: task.as_deref() };
+            let status = match service.download_external_sent(&key, actor, 120).await {
+                Ok(_) => "ok",
+                Err(err) => err.code(),
+            };
+            *service.sent_download.lock().await = Some((key, status.into()));
+        });
+        Ok(Reply::DownloadStarted { id })
+    }
+
+    pub(super) async fn download_external_sent(&self, id: &str, actor: crate::crm::Actor<'_>, seconds: u64) -> Result<Reply> {
         let origin: Option<(String, String, u32, u32, Vec<u8>)> = sqlx::query_as("SELECT e.account_id,l.folder,l.uid_validity,l.uid,e.raw_header
             FROM external_sent_messages e JOIN external_sent_locations l ON l.sent_id=e.id
             JOIN imap_sent_settings s ON s.account_id=e.account_id AND s.folder=l.folder AND s.uid_validity=l.uid_validity
@@ -202,31 +242,29 @@ impl MailService {
             origin.ok_or(Failure::Code("imap_uid_changed"))?;
         let settings = self.settings(&account).await?;
         let raw = tokio::time::timeout(
-            Duration::from_secs(11),
+            Duration::from_secs(seconds),
             transport::full_message_in_folder(&settings, &folder, validity, uid),
         )
         .await
         .unwrap_or(Err(Failure::Code("imap_timeout")))?;
-        if !raw.starts_with(&header) {
-            return Err(Failure::Code("imap_uid_changed"));
-        }
+        let (_, digest, marker) = super::sent_evidence::extract(&raw, &header)?;
         let hash = super::super::attachments::store(self.objects()?, &raw)
             .await
             .map_err(super::super::attachments::file_error)?;
-        let mut db = self.pool.begin().await?;
+        let mut db = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if !actor.manages_crm(&mut db).await? {
+            return Err(Failure::Code("automation_denied"));
+        }
         sqlx::query("UPDATE external_sent_messages SET object_hash=?,object_size=? WHERE id=?")
             .bind(hash)
             .bind(raw.len() as i64)
             .bind(id)
             .execute(&mut *db)
             .await?;
-        super::audit(
-            &mut db,
-            Source::Manual,
-            "external_sent",
-            id,
-            "save_original",
-        )
+        sqlx::query("INSERT INTO external_sent_evidence(sent_id,preview,text_hash,futern_marker,size) VALUES(?,NULL,?,?,?)
+            ON CONFLICT(sent_id) DO UPDATE SET preview=NULL,text_hash=excluded.text_hash,futern_marker=excluded.futern_marker,size=excluded.size")
+            .bind(id).bind(digest).bind(marker).bind(raw.len() as i64).execute(&mut *db).await?;
+        super::super::audit_as(&mut db, actor.source, actor.id, "external_sent", id, "save_original", actor.agent_run_id)
         .await?;
         db.commit().await?;
         Ok(Reply::Saved { id: id.to_owned() })
@@ -301,6 +339,7 @@ where
             .try_collect()
             .await
             .map_err(|_| Failure::Code("imap_fetch_failed"))?;
+        let mut seen = BTreeSet::new();
         for row in rows {
             let Some(uid) = row.uid.filter(|uid| ids.contains(uid)) else {
                 continue;
@@ -308,6 +347,7 @@ where
             let Some(date) = row.internal_date().map(|d| d.timestamp()) else {
                 return Err(Failure::Code("imap_fetch_failed"));
             };
+            if !seen.insert(uid) { continue; }
             if date < cursor.coverage_start {
                 continue;
             }
@@ -321,6 +361,7 @@ where
             });
             headers.push((uid, date, header.to_vec(), summary));
         }
+        if seen.len() != ids.len() { return Err(Failure::Code("imap_fetch_failed")); }
     }
     let mut db = pool.begin_with("BEGIN IMMEDIATE").await?;
     for (uid, date, raw, header) in headers {
@@ -442,10 +483,11 @@ pub(super) async fn save_header(
     Ok(())
 }
 
-const SUMMARY: &str = "SELECT e.*,EXISTS(SELECT 1 FROM external_sent_messages other WHERE other.account_id=e.account_id AND other.header_id=e.header_id
-    AND e.header_id<>'' AND other.id<>e.id) conflict FROM external_sent_messages e";
+pub(super) const SUMMARY: &str = "SELECT e.*,p.text_hash,p.futern_marker,p.size message_size,
+    (p.preview IS NOT NULL AND e.object_hash IS NULL) preview_only,EXISTS(SELECT 1 FROM external_sent_messages other WHERE other.account_id=e.account_id AND other.header_id=e.header_id
+    AND e.header_id<>'' AND other.id<>e.id) conflict FROM external_sent_messages e LEFT JOIN external_sent_evidence p ON p.sent_id=e.id";
 
-async fn records(
+pub(super) async fn records(
     db: &mut SqliteConnection,
     rows: Vec<sqlx::sqlite::SqliteRow>,
 ) -> Result<Vec<ExternalSent>> {
@@ -473,7 +515,17 @@ async fn records(
         .into_iter()
         .map(|row| {
             let id: String = row.get("id");
+            let (client_hint, tracking_group) = super::sent_evidence::client(row.get("raw_header"));
             ExternalSent {
+                client_hint, tracking_group,
+                message_group: super::sent_evidence::group(row.get("header_id")),
+                origin: row.get("origin"),
+                origin_note: row.get("origin_note"),
+                origin_revision: row.get("origin_revision"),
+                text_hash: row.get("text_hash"),
+                message_size: row.get("message_size"),
+                preview_only: row.get("preview_only"),
+                futern_marker: row.get::<Option<bool>,_>("futern_marker").unwrap_or(false),
                 recipients: recipients.remove(&id).unwrap_or_default(),
                 id,
                 account_id: row.get("account_id"),
@@ -488,6 +540,7 @@ async fn records(
                     .try_get::<bool, _>("reference_match")
                     .ok(),
                 local_message_id: row.get("local_message_id"),
+                download_status: None,
                 original_saved: row.get::<Option<String>, _>("object_hash").is_some(),
             }
         })
@@ -582,6 +635,15 @@ pub(super) async fn set_purpose(
             WHERE e.id=? AND e.header_id<>'')").bind(&target.id).fetch_one(&mut *db).await?;
         if !conflict { return Err(Failure::Code("mail_discovery_invalid")); }
     }
+    // Never allow excluding the last copy or an unrelated recipient from first-contact checks.
+    if duplicate == Some(true) {
+        let primary: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM external_sent_messages e
+            JOIN external_sent_messages x ON x.account_id=e.account_id AND x.header_id=e.header_id AND x.id<>e.id
+            JOIN external_sent_recipients r ON r.sent_id=x.id AND r.recipient=? AND NOT r.is_duplicate
+            WHERE e.id=? AND x.trusted AND x.local_message_id IS NULL AND r.conflict_reviewed)")
+            .bind(&target.recipient).bind(&target.id).fetch_one(&mut *db).await?;
+        if !primary { return Err(Failure::Code("mail_duplicate_primary_required")); }
+    }
     let updated = sqlx::query("UPDATE external_sent_recipients SET purpose=?,contact_id=?,conflict_reviewed=coalesce(?,conflict_reviewed),is_duplicate=coalesce(?,is_duplicate),revision=revision+1 WHERE sent_id=? AND recipient=? AND revision=?
         AND EXISTS(SELECT 1 FROM external_sent_messages e WHERE e.id=sent_id AND e.local_message_id IS NULL)")
         .bind(purpose.as_str()).bind(contact).bind(reviewed).bind(duplicate).bind(&target.id).bind(target.recipient).bind(target.revision).execute(&mut *db).await?.rows_affected();
@@ -605,7 +667,7 @@ pub(in crate::mail) async fn external_history(
     recipient: &str,
     contact: &str,
     account: &str,
-) -> Result<(bool, bool, bool)> {
+) -> Result<(bool, bool, bool, bool)> {
     Ok(sqlx::query_as(
         "WITH history AS (SELECT r.*,e.account_id,
           EXISTS(SELECT 1 FROM external_sent_messages other WHERE other.account_id=e.account_id AND other.header_id=e.header_id
@@ -614,7 +676,8 @@ pub(in crate::mail) async fn external_history(
          WHERE r.recipient=?1 AND e.trusted AND e.local_message_id IS NULL AND NOT r.is_duplicate)
         SELECT coalesce(max(purpose='unknown' OR (conflict AND NOT conflict_reviewed)),0),
           coalesce(max(purpose='outreach' AND (NOT conflict OR conflict_reviewed)),0),
-          coalesce(max(purpose='outreach' AND (NOT conflict OR conflict_reviewed) AND contact_id=?2 AND account_id=?3),0)
+          coalesce(max(purpose='outreach' AND (NOT conflict OR conflict_reviewed) AND contact_id=?2 AND account_id=?3),0),
+          coalesce(max(purpose='business' AND (NOT conflict OR conflict_reviewed)),0)
         FROM history",
     )
     .bind(recipient)

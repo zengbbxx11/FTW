@@ -1,6 +1,6 @@
 use super::{page, Actor, Result, PAGE_SIZE};
 use ftw_ipc::crm::{
-    ContactRevision, ContactRevisionField, CustomFieldChange, Result as Reply, Source,
+    ContactRevision, ContactRevisionField, CustomFieldChange, Result as Reply,
 };
 use serde_json::{Map, Value};
 use sqlx::{sqlite::SqliteRow, FromRow, Row, SqlitePool};
@@ -68,6 +68,7 @@ pub async fn custom_fields(
     id: &str,
     offset: u32,
 ) -> Result<Reply> {
+    let mut tx = pool.begin().await?;
     let rows = sqlx::query(
         "SELECT h.*,coalesce(a.name,h.actor_id) actor_name
         FROM contact_custom_history h JOIN crm_fields f ON f.id=h.field_id
@@ -76,7 +77,7 @@ pub async fn custom_fields(
         ORDER BY h.revision DESC,h.field_id LIMIT ? OFFSET ?",
     )
     .bind(id)
-    .bind(matches!(actor.source, Source::Manual))
+    .bind(actor.manages_crm(&mut tx).await?)
     .bind((PAGE_SIZE + 1) as i64)
     .bind(i64::from(offset))
     .try_map(|row: SqliteRow| {
@@ -97,8 +98,9 @@ pub async fn custom_fields(
             occurred_at: row.get("occurred_at"),
         })
     })
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
     let (rows, has_more) = page(rows);
     Ok(Reply::CustomFieldHistory { rows, has_more })
 }

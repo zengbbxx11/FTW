@@ -9,9 +9,10 @@ const stateIcons = {
 
 export function MailStatus({ row, bounced = false }: { row: DraftRow; bounced?: boolean }) {
   const returned = row.state === 'draft' && row.manual_review_required
+  bounced = row.bounced ?? bounced
   const Icon = bounced || row.trashed_at ? Archive : row.approval_expired ? Clock : stateIcons[row.state]
   return <span className="mail-status" data-status={bounced ? 'bounced' : row.trashed_at ? 'trashed' : returned ? 'returned' : row.approval_expired ? 'expired' : row.state}>
-    <Icon aria-hidden="true" />{bounced ? '已退信' : row.trashed_at ? '回收站' : returned ? '已退回' : row.approval_expired ? '批准已过期' : states[row.state]}
+    <Icon aria-hidden="true" />{bounced ? '已退信' : row.trashed_at ? '回收站' : returned ? '已退回' : row.approval_expired ? '批准已过期' : states[row.state]}{row.handled_at ? " · 已处理" : ""}
   </span>
 }
 
