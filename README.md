@@ -10,9 +10,9 @@ FTW 是一款在 Windows 上运行的外贸客户管理软件。你可以在同�
 
 **当前源码为 FTW 3.6.10，数据库版本为 56。** [使用手册](docs/USER_GUIDE.md) · [Agent 接入](docs/FTW-Agent-Quickstart.txt) · [任务示例](docs/FTW-Agent-Workflows.txt) · [接口和权限](docs/MCP_MAIL.md) · [项目状态与验收](docs/PROJECT_STATUS.md)
 
-以下为历史发行资源。使用前请在「系统状态」核对实际版本，旧版缺少本文介绍的部分功能。
+已有工作台请先备份，再到「系统状态 → 软件更新」检查更新。首次使用请下载并完整解压便携包。
 
-[下载 FTW 2.1.0 · Windows x64 便携版](https://github.com/zengbbxx11/FTW/releases/download/v2.1.0/FTW-Portable-win-x64.zip) · [2.1.0 版本说明](https://github.com/zengbbxx11/FTW/releases/tag/v2.1.0) · [2.0.0 界面截图](docs/ui-review/v2.0.0/README.md)
+[下载 FTW 3.6.10 · Windows x64 便携版](https://github.com/zengbbxx11/FTW/releases/download/v3.6.10/FTW-Portable-win-x64.zip) · [3.6.10 版本说明](https://github.com/zengbbxx11/FTW/releases/tag/v3.6.10) · [2.0.0 界面截图](docs/ui-review/v2.0.0/README.md)
 
 ![FTW 客户工作清单，可同时查看客户列表和选中客户的资料](docs/ui-review/v2.0.0/customers.png)
 

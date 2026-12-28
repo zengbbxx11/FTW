@@ -1,6 +1,6 @@
 # 当前项目状态
 
-当前源码和本地体验版均为 **3.6.10 / Schema 56**。下列构建与验收按版本倒序记录，历史限制仅描述当时行为。正式发行和本地验收分别记录，不能根据本地构建推断 GitHub 上的发行版本。
+当前源码、本地体验版和 [GitHub 正式版](https://github.com/zengbbxx11/FTW/releases/tag/v3.6.10) 均为 **3.6.10 / Schema 56**。下列构建与验收按版本倒序记录，历史限制仅描述当时行为。
 
 | 要查的内容 | 入口 |
 | --- | --- |
@@ -8,11 +8,19 @@
 | 数据含义与权限 | [CRM 接口](CRM_API.md) · [MCP 操作](MCP_MAIL.md) · [桌面与 Agent 对照](ui-review/HUMAN_AGENT_PARITY.md) |
 | 维护与交付 | [架构与迁移](ARCHITECTURE.md) · [变更记录](CHANGELOG.md) · [验收用例](ACCEPTANCE_TESTS.md) · [发行流程](RELEASING.md) |
 
+## 3.6.10 正式发行 · 2026-12-28
+
+标签 [v3.6.10](https://github.com/zengbbxx11/FTW/releases/tag/v3.6.10) 指向提交 `198314a`。使用 `scripts/build-portable.ps1 -ForRelease` 生成构建 `20261228-233442-289aeb`。便携包、更新清单和 Ed25519 签名保存在 `.ftw-dev/packages/v3.6.10`。ZIP 的 SHA-256 为 `19c93a10bbd4758d415822f50cffb0d92a6695bfce0cf4fe9ee628d150e5eebd`。
+
+GitHub 已将该版列为最新正式版，三个附件的大小和摘要与本地一致。用 FTW 更新器以 2.1.0 为当前版本在线检查更新并下载，清单签名、ZIP 摘要和四个程序均通过核验。
+
+隔离数据验证了从 2.1.0（Schema 41）和 3.6.9（Schema 56）升级、重启与备份复核。随包 MCP 通过 2025-06-18 和 2025-11-25 两版协议测试。未通过真实 WorkBuddy 客户端或真实邮箱发信，未覆盖所有 Windows 环境。
+
 ## 3.6.10 客户跟进定位
 
 从客户动态或单据打开跟进时，工作台直接定位到目标在该客户时间线中的位置。左侧可查看同页其他跟进，单条结果用整行显示。数据结构仍为 Schema 56。
 
-本地构建 `20261228-224751-ce8189` 已校验程序、随包指南、ZIP 摘要和签名。用隔离数据完成 3.6.9 → 3.6.10 升级、重启和备份复核。`cargo test --locked -p ftw-core --test core_process` 共 16 项通过，包括同一秒内的排序、跨页定位和客户归属。`npm run typecheck`、`npm run lint`、`scripts/test-customer-workspace.cjs` 和随包程序的两版 MCP 协议测试通过。界面使用隔离模拟数据和前端构建，未操作日常桌面窗口。未发布 GitHub Release。
+本地构建 `20261228-224751-ce8189` 已校验程序、随包指南、ZIP 摘要和签名。用隔离数据完成 3.6.9 → 3.6.10 升级、重启和备份复核。`cargo test --locked -p ftw-core --test core_process` 共 16 项通过，包括同一秒内的排序、跨页定位和客户归属。`npm run typecheck`、`npm run lint`、`scripts/test-customer-workspace.cjs` 和随包程序的两版 MCP 协议测试通过。界面使用隔离模拟数据和前端构建，未操作日常桌面窗口。
 
 固定体验目录已用本次构建的更新器从 3.6.9 原位升级至 3.6.10。更新前已完成一致性备份，更新后核对四个程序及随包资料，业务文件哈希、103 张表的行数和已有备份均与更新前一致。SQLite 快速检查和外键检查通过。56 份迁移文件与源码提交逐字节一致。未自动启动日常工作台。
 
